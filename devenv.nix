@@ -15,6 +15,7 @@
     pkgs.git
     pkgs.fontconfig
     pkgs.libxkbcommon
+    pkgs.cage
     inputs.ghostty.packages.${pkgs.stdenv.system}.libghostty-vt
   ];
 
@@ -45,6 +46,9 @@
     else
       cargo run --release -p terminal
     fi
+  '';
+  scripts.hidden.exec = ''
+    WLR_BACKENDS=headless WLR_LIBINPUT_NO_DEVICES=1 exec cage -- "$@"
   '';
   scripts.chain.exec = ''
     nohup setsid "$DEVENV_ROOT/tools/chain.sh" "$@" > /tmp/chain.out 2>&1 < /dev/null &

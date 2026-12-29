@@ -15,4 +15,6 @@
 - Builders and reviewers only get `tools/builder.md`, the code, ARCHITECTURE.md and their own ticket. Their worktree does not show the rest.
 - End a round where the user has to feel how something works.
 - Only one agent works in a worktree.
+- Agents never open a window on the screen of the user, also the main agent. They use `hidden <command>` in devenv.
+- The user tests with one script. It asks for each function if it is good, and the main agent reads the answers.
 - The reports are in `~/.worktrees/terminal/logs`. The message comes from `.pi/extensions/chain-signal.ts`.
