@@ -256,3 +256,11 @@ fn missing_file_is_named() {
 
     assert!(error.contains("/missing/config.toml"), "{error}");
 }
+
+#[test]
+fn scrolling_without_time_is_named() {
+    let error =
+        parse(&VALID.replace("scroll_milliseconds = 50", "scroll_milliseconds = 0")).unwrap_err();
+
+    assert!(error.contains("expected a nonzero u64"), "{error}");
+}

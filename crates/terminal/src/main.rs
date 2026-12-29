@@ -41,7 +41,7 @@ fn main() {
         font_step: settings.font.step,
         wheel_lines: f32::from(settings.scrollback.wheel_lines),
         copy_on_select: settings.selection.copy_on_select,
-        autoscroll_interval: Duration::from_millis(settings.selection.scroll_milliseconds),
+        autoscroll_interval: Duration::from_millis(settings.selection.scroll_milliseconds.get()),
         middle_click_paste: settings.paste.middle_click,
         select_modifier: match settings.mouse.select_modifier {
             settings::Modifier::Ctrl => Modifier::Control,

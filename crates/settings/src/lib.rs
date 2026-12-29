@@ -105,7 +105,7 @@ pub struct Selection {
     pub copy_on_select: bool,
     pub clear_on_typing: bool,
     pub word_separators: String,
-    pub scroll_milliseconds: u64,
+    pub scroll_milliseconds: NonZeroU64,
 }
 
 #[derive(Debug, Deserialize, PartialEq)]
