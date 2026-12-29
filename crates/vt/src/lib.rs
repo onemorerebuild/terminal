@@ -1,3 +1,4 @@
+mod alert;
 mod clipboard;
 mod focus;
 mod frame;
@@ -20,6 +21,7 @@ use libghostty_vt::{
 };
 use parking_lot::Mutex;
 
+pub use alert::Alert;
 pub use clipboard::{Clipboard, ClipboardQuestion, ClipboardRequest};
 use frame::{Camera, Highlight};
 pub use frame::{Capture, Cell, Cursor, CursorShape, Frame, Underline, UnderlineShape, capture};
@@ -72,6 +74,7 @@ struct Effects {
     replies: Sender<Vec<u8>>,
     clipboard: async_channel::Sender<ClipboardRequest>,
     camera: Arc<Mutex<Camera>>,
+    alerts: async_channel::Sender<Alert>,
 }
 
 impl OnPtyWrite for Effects {
@@ -104,6 +107,7 @@ impl Vt {
         scrollback: Scrollback,
         replies: Sender<Vec<u8>>,
         clipboard: Clipboard,
+        alerts: async_channel::Sender<Alert>,
     ) -> Result<Self> {
         let mut terminal = Terminal::new(columns, rows)?;
         let selection = Highlight {
@@ -117,9 +121,12 @@ impl Vt {
                 replies,
                 clipboard: clipboard.requests,
                 camera: Arc::clone(&camera),
+                alerts,
             })?
             .with_on_pty_write()?
-            .with_on_render_hold()?;
+            .with_on_render_hold()?
+            .with_on_bell()?
+            .with_on_desktop_notification()?;
         if clipboard.programs_write {
             effects = effects.with_on_clipboard_write()?;
         }

@@ -85,6 +85,12 @@ const VALID: &str = r##"
     bottom_on_typing = true
     bottom_on_output = false
     wheel_as_arrows = true
+
+    [notifications]
+    bell = "attention"
+    bell_command = "play ding.wav"
+    programs = true
+    when_active = false
 "##;
 
 #[test]
@@ -196,6 +202,19 @@ fn reads_clipboard() {
         programs_read: false,
     };
     assert_eq!(settings.clipboard, expected);
+}
+
+#[test]
+fn reads_notifications() {
+    let settings = parse(VALID).unwrap();
+
+    let expected = Notifications {
+        bell: Bell::Attention,
+        bell_command: "play ding.wav".into(),
+        programs: true,
+        when_active: false,
+    };
+    assert_eq!(settings.notifications, expected);
 }
 
 #[test]

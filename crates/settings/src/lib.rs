@@ -17,6 +17,7 @@ pub struct Settings {
     pub mouse: Mouse,
     pub links: Links,
     pub search: Search,
+    pub notifications: Notifications,
     pub shortcuts: Shortcuts,
 }
 
@@ -170,6 +171,22 @@ pub enum LinkModifier {
 pub struct Search {
     pub ignore_case: bool,
     pub bottom_on_close: bool,
+}
+
+#[derive(Debug, Deserialize, PartialEq)]
+pub struct Notifications {
+    pub bell: Bell,
+    pub bell_command: String,
+    pub programs: bool,
+    pub when_active: bool,
+}
+
+#[derive(Debug, Clone, Copy, Deserialize, PartialEq)]
+#[serde(rename_all = "lowercase")]
+pub enum Bell {
+    Attention,
+    Command,
+    Nothing,
 }
 
 #[derive(Debug, Deserialize)]

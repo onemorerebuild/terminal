@@ -37,7 +37,16 @@ const WAIT: Duration = Duration::from_secs(60);
 
 #[test]
 fn escape_codes_are_applied() {
-    let mut vt = Vt::new(3, 20, THEME, SCROLLBACK, channel().0, no_clipboard()).unwrap();
+    let mut vt = Vt::new(
+        3,
+        20,
+        THEME,
+        SCROLLBACK,
+        channel().0,
+        no_clipboard(),
+        no_alerts(),
+    )
+    .unwrap();
 
     vt.write(b"\x1b[31mred\x1b[0m text\x1b[3;5Hmoved");
 
@@ -46,7 +55,16 @@ fn escape_codes_are_applied() {
 
 #[test]
 fn lines_follow_the_width() {
-    let mut vt = Vt::new(3, 10, THEME, SCROLLBACK, channel().0, no_clipboard()).unwrap();
+    let mut vt = Vt::new(
+        3,
+        10,
+        THEME,
+        SCROLLBACK,
+        channel().0,
+        no_clipboard(),
+        no_alerts(),
+    )
+    .unwrap();
     vt.write(b"0123456789");
 
     vt.resize(3, 5).unwrap();
@@ -59,7 +77,16 @@ fn lines_follow_the_width() {
 #[test]
 fn cursor_position_is_answered() {
     let (sender, replies) = channel();
-    let mut vt = Vt::new(3, 20, THEME, SCROLLBACK, sender, no_clipboard()).unwrap();
+    let mut vt = Vt::new(
+        3,
+        20,
+        THEME,
+        SCROLLBACK,
+        sender,
+        no_clipboard(),
+        no_alerts(),
+    )
+    .unwrap();
 
     vt.write(b"\x1b[2;5H\x1b[6n");
 
@@ -68,7 +95,16 @@ fn cursor_position_is_answered() {
 
 #[test]
 fn frame_keeps_what_was_captured() {
-    let mut vt = Vt::new(3, 20, THEME, SCROLLBACK, channel().0, no_clipboard()).unwrap();
+    let mut vt = Vt::new(
+        3,
+        20,
+        THEME,
+        SCROLLBACK,
+        channel().0,
+        no_clipboard(),
+        no_alerts(),
+    )
+    .unwrap();
     vt.write(b"\x1b[1;38;2;255;0;0mR\x1b[0mn");
 
     let frame = frame(&vt);
@@ -109,7 +145,16 @@ fn frame_keeps_what_was_captured() {
 
 #[test]
 fn every_style_is_in_the_frame() {
-    let mut vt = Vt::new(3, 20, THEME, SCROLLBACK, channel().0, no_clipboard()).unwrap();
+    let mut vt = Vt::new(
+        3,
+        20,
+        THEME,
+        SCROLLBACK,
+        channel().0,
+        no_clipboard(),
+        no_alerts(),
+    )
+    .unwrap();
     vt.write(b"\x1b[1mb\x1b[0;3mi\x1b[0;2mf\x1b[0;8mh\x1b[0;9ms\x1b[0mn");
 
     let frame = frame(&vt);
@@ -141,7 +186,16 @@ fn every_style_is_in_the_frame() {
 
 #[test]
 fn every_underline_shape_is_in_the_frame() {
-    let mut vt = Vt::new(3, 20, THEME, SCROLLBACK, channel().0, no_clipboard()).unwrap();
+    let mut vt = Vt::new(
+        3,
+        20,
+        THEME,
+        SCROLLBACK,
+        channel().0,
+        no_clipboard(),
+        no_alerts(),
+    )
+    .unwrap();
     vt.write(b"\x1b[4ms\x1b[4:2md\x1b[4:3mc\x1b[4:4mo\x1b[4:5ma\x1b[24mn");
 
     let frame = frame(&vt);
@@ -165,7 +219,16 @@ fn every_underline_shape_is_in_the_frame() {
 
 #[test]
 fn underline_has_its_own_color() {
-    let mut vt = Vt::new(3, 20, THEME, SCROLLBACK, channel().0, no_clipboard()).unwrap();
+    let mut vt = Vt::new(
+        3,
+        20,
+        THEME,
+        SCROLLBACK,
+        channel().0,
+        no_clipboard(),
+        no_alerts(),
+    )
+    .unwrap();
     vt.write(b"\x1b[4mt\x1b[58:2::255:0:0mr\x1b[58:5:1mp\x1b[59mt");
 
     let frame = frame(&vt);
@@ -179,7 +242,16 @@ fn underline_has_its_own_color() {
 
 #[test]
 fn program_changes_the_cursor() {
-    let mut vt = Vt::new(3, 20, THEME, SCROLLBACK, channel().0, no_clipboard()).unwrap();
+    let mut vt = Vt::new(
+        3,
+        20,
+        THEME,
+        SCROLLBACK,
+        channel().0,
+        no_clipboard(),
+        no_alerts(),
+    )
+    .unwrap();
     let shape = |vt: &Vt| frame(vt).cursor.map(|cursor| cursor.shape);
 
     vt.write(b"\x1b[2 q");
@@ -192,7 +264,16 @@ fn program_changes_the_cursor() {
 
 #[test]
 fn program_switches_blinking_on_and_off() {
-    let mut vt = Vt::new(3, 20, THEME, SCROLLBACK, channel().0, no_clipboard()).unwrap();
+    let mut vt = Vt::new(
+        3,
+        20,
+        THEME,
+        SCROLLBACK,
+        channel().0,
+        no_clipboard(),
+        no_alerts(),
+    )
+    .unwrap();
     let blinking = |vt: &Vt| frame(vt).cursor.map(|cursor| cursor.blinking);
 
     for (output, expected) in [
@@ -210,7 +291,16 @@ fn program_switches_blinking_on_and_off() {
 
 #[test]
 fn basic_colors_come_from_the_theme() {
-    let mut vt = Vt::new(3, 20, THEME, SCROLLBACK, channel().0, no_clipboard()).unwrap();
+    let mut vt = Vt::new(
+        3,
+        20,
+        THEME,
+        SCROLLBACK,
+        channel().0,
+        no_clipboard(),
+        no_alerts(),
+    )
+    .unwrap();
     vt.write(b"\x1b[31mr\x1b[91mR");
 
     let frame = frame(&vt);
@@ -221,7 +311,16 @@ fn basic_colors_come_from_the_theme() {
 
 #[test]
 fn inverse_swaps_colors() {
-    let mut vt = Vt::new(3, 20, THEME, SCROLLBACK, channel().0, no_clipboard()).unwrap();
+    let mut vt = Vt::new(
+        3,
+        20,
+        THEME,
+        SCROLLBACK,
+        channel().0,
+        no_clipboard(),
+        no_alerts(),
+    )
+    .unwrap();
     vt.write(b"\x1b[7mx");
 
     let frame = frame(&vt);
@@ -233,8 +332,18 @@ fn inverse_swaps_colors() {
 
 #[test]
 fn waiting_thread_gets_its_turn() {
-    let shared =
-        SharedVt::new(Vt::new(24, 80, THEME, SCROLLBACK, channel().0, no_clipboard()).unwrap());
+    let shared = SharedVt::new(
+        Vt::new(
+            24,
+            80,
+            THEME,
+            SCROLLBACK,
+            channel().0,
+            no_clipboard(),
+            no_alerts(),
+        )
+        .unwrap(),
+    );
     let chunk = b"some output\r\n".repeat(1000);
     let written = AtomicUsize::new(0);
     let done = AtomicBool::new(false);
@@ -262,7 +371,16 @@ fn waiting_thread_gets_its_turn() {
 
 #[test]
 fn keys_become_bytes() {
-    let vt = Vt::new(3, 20, THEME, SCROLLBACK, channel().0, no_clipboard()).unwrap();
+    let vt = Vt::new(
+        3,
+        20,
+        THEME,
+        SCROLLBACK,
+        channel().0,
+        no_clipboard(),
+        no_alerts(),
+    )
+    .unwrap();
     let key = |key: &str| KeyPress {
         key: key.into(),
         ..KeyPress::default()
@@ -312,7 +430,16 @@ fn keys_become_bytes() {
 
 #[test]
 fn arrows_follow_the_mode_of_the_program() {
-    let mut vt = Vt::new(3, 20, THEME, SCROLLBACK, channel().0, no_clipboard()).unwrap();
+    let mut vt = Vt::new(
+        3,
+        20,
+        THEME,
+        SCROLLBACK,
+        channel().0,
+        no_clipboard(),
+        no_alerts(),
+    )
+    .unwrap();
     let up = KeyPress {
         key: "up".into(),
         ..KeyPress::default()
@@ -325,7 +452,16 @@ fn arrows_follow_the_mode_of_the_program() {
 
 #[test]
 fn busy_program_is_not_captured() {
-    let mut vt = Vt::new(3, 20, THEME, SCROLLBACK, channel().0, no_clipboard()).unwrap();
+    let mut vt = Vt::new(
+        3,
+        20,
+        THEME,
+        SCROLLBACK,
+        channel().0,
+        no_clipboard(),
+        no_alerts(),
+    )
+    .unwrap();
 
     vt.write(b"old\x1b[?2026h\x1b[Hhalf");
     let busy = capture(&vt, WAIT).unwrap();
@@ -340,7 +476,16 @@ fn busy_program_is_not_captured() {
 
 #[test]
 fn busy_program_is_captured_after_the_wait() {
-    let mut vt = Vt::new(3, 20, THEME, SCROLLBACK, channel().0, no_clipboard()).unwrap();
+    let mut vt = Vt::new(
+        3,
+        20,
+        THEME,
+        SCROLLBACK,
+        channel().0,
+        no_clipboard(),
+        no_alerts(),
+    )
+    .unwrap();
     let wait = Duration::from_millis(20);
 
     vt.write(b"\x1b[?2026hhalf");
@@ -353,7 +498,16 @@ fn busy_program_is_captured_after_the_wait() {
 
 #[test]
 fn next_busy_time_starts_again() {
-    let mut vt = Vt::new(3, 20, THEME, SCROLLBACK, channel().0, no_clipboard()).unwrap();
+    let mut vt = Vt::new(
+        3,
+        20,
+        THEME,
+        SCROLLBACK,
+        channel().0,
+        no_clipboard(),
+        no_alerts(),
+    )
+    .unwrap();
     let wait = Duration::from_millis(200);
 
     vt.write(b"\x1b[?2026h");
@@ -365,7 +519,16 @@ fn next_busy_time_starts_again() {
 
 #[test]
 fn finished_frame_is_captured_when_the_next_one_has_started() {
-    let mut vt = Vt::new(3, 20, THEME, SCROLLBACK, channel().0, no_clipboard()).unwrap();
+    let mut vt = Vt::new(
+        3,
+        20,
+        THEME,
+        SCROLLBACK,
+        channel().0,
+        no_clipboard(),
+        no_alerts(),
+    )
+    .unwrap();
 
     vt.write(b"\x1b[?2026h1\x1b[?2026l\x1b[?2026h\x1b[H2");
 
@@ -374,7 +537,16 @@ fn finished_frame_is_captured_when_the_next_one_has_started() {
 
 #[test]
 fn scrolled_frame_stays_when_output_arrives() {
-    let mut vt = Vt::new(3, 20, THEME, SCROLLBACK, channel().0, no_clipboard()).unwrap();
+    let mut vt = Vt::new(
+        3,
+        20,
+        THEME,
+        SCROLLBACK,
+        channel().0,
+        no_clipboard(),
+        no_alerts(),
+    )
+    .unwrap();
     vt.write(b"1\r\n2\r\n3\r\n4\r\n5");
 
     Keyboard::new()
@@ -389,7 +561,16 @@ fn scrolled_frame_stays_when_output_arrives() {
 
 #[test]
 fn top_without_history_follows_new_output() {
-    let mut vt = Vt::new(3, 20, THEME, SCROLLBACK, channel().0, no_clipboard()).unwrap();
+    let mut vt = Vt::new(
+        3,
+        20,
+        THEME,
+        SCROLLBACK,
+        channel().0,
+        no_clipboard(),
+        no_alerts(),
+    )
+    .unwrap();
     vt.write(b"1");
 
     Keyboard::new()
@@ -403,7 +584,16 @@ fn top_without_history_follows_new_output() {
 
 #[test]
 fn broken_line_is_copied_as_one_line() {
-    let mut vt = Vt::new(4, 10, THEME, SCROLLBACK, channel().0, no_clipboard()).unwrap();
+    let mut vt = Vt::new(
+        4,
+        10,
+        THEME,
+        SCROLLBACK,
+        channel().0,
+        no_clipboard(),
+        no_alerts(),
+    )
+    .unwrap();
     let line = "a line that the window breaks";
     vt.write(line.as_bytes());
     let mut selector = Selector::new(" ").unwrap();
@@ -428,7 +618,16 @@ fn broken_line_is_copied_as_one_line() {
 
 #[test]
 fn empty_line_has_no_text_to_copy() {
-    let vt = Vt::new(4, 10, THEME, SCROLLBACK, channel().0, no_clipboard()).unwrap();
+    let vt = Vt::new(
+        4,
+        10,
+        THEME,
+        SCROLLBACK,
+        channel().0,
+        no_clipboard(),
+        no_alerts(),
+    )
+    .unwrap();
     let mut selector = Selector::new(" ").unwrap();
     let at = Pointer {
         row: 0,
@@ -447,7 +646,16 @@ fn empty_line_has_no_text_to_copy() {
 
 #[test]
 fn selected_text_has_its_own_color() {
-    let mut vt = Vt::new(3, 20, THEME, SCROLLBACK, channel().0, no_clipboard()).unwrap();
+    let mut vt = Vt::new(
+        3,
+        20,
+        THEME,
+        SCROLLBACK,
+        channel().0,
+        no_clipboard(),
+        no_alerts(),
+    )
+    .unwrap();
     vt.write(b"a\x1b[7mb\x1b[0m");
 
     select(&vt, 3, 0, 0);
@@ -461,7 +669,16 @@ fn selected_text_has_its_own_color() {
 
 #[test]
 fn selected_faint_text_is_not_faint() {
-    let mut vt = Vt::new(3, 20, THEME, SCROLLBACK, channel().0, no_clipboard()).unwrap();
+    let mut vt = Vt::new(
+        3,
+        20,
+        THEME,
+        SCROLLBACK,
+        channel().0,
+        no_clipboard(),
+        no_alerts(),
+    )
+    .unwrap();
     vt.write(b"\x1b[2ma");
     assert!(frame(&vt).rows[0][0].faint);
 
@@ -472,7 +689,16 @@ fn selected_faint_text_is_not_faint() {
 
 #[test]
 fn wide_character_is_selected_completely() {
-    let mut vt = Vt::new(3, 10, THEME, SCROLLBACK, channel().0, no_clipboard()).unwrap();
+    let mut vt = Vt::new(
+        3,
+        10,
+        THEME,
+        SCROLLBACK,
+        channel().0,
+        no_clipboard(),
+        no_alerts(),
+    )
+    .unwrap();
     vt.write("a中b".as_bytes());
 
     select(&vt, 1, 0, 1);
@@ -484,7 +710,16 @@ fn wide_character_is_selected_completely() {
 
 #[test]
 fn block_cursor_covers_a_wide_character() {
-    let mut vt = Vt::new(3, 10, THEME, SCROLLBACK, channel().0, no_clipboard()).unwrap();
+    let mut vt = Vt::new(
+        3,
+        10,
+        THEME,
+        SCROLLBACK,
+        channel().0,
+        no_clipboard(),
+        no_alerts(),
+    )
+    .unwrap();
     vt.write("\x1b[2 qa中".as_bytes());
     let cursor = |vt: &Vt| {
         let cursor = frame(vt).cursor.unwrap();
@@ -499,7 +734,16 @@ fn block_cursor_covers_a_wide_character() {
 
 #[test]
 fn triple_click_stops_at_the_end_of_the_text() {
-    let mut vt = Vt::new(3, 10, THEME, SCROLLBACK, channel().0, no_clipboard()).unwrap();
+    let mut vt = Vt::new(
+        3,
+        10,
+        THEME,
+        SCROLLBACK,
+        channel().0,
+        no_clipboard(),
+        no_alerts(),
+    )
+    .unwrap();
     vt.write(b"  hello");
 
     let mut selector = select(&vt, 3, 3, 3);
@@ -512,7 +756,16 @@ fn triple_click_stops_at_the_end_of_the_text() {
 
 #[test]
 fn triple_click_on_an_empty_row_selects_nothing() {
-    let vt = Vt::new(3, 10, THEME, SCROLLBACK, channel().0, no_clipboard()).unwrap();
+    let vt = Vt::new(
+        3,
+        10,
+        THEME,
+        SCROLLBACK,
+        channel().0,
+        no_clipboard(),
+        no_alerts(),
+    )
+    .unwrap();
 
     select(&vt, 3, 0, 0);
 
@@ -522,7 +775,16 @@ fn triple_click_on_an_empty_row_selects_nothing() {
 #[test]
 fn paste_is_marked_when_the_program_asks() {
     let (sender, replies) = channel();
-    let mut vt = Vt::new(3, 20, THEME, SCROLLBACK, sender, no_clipboard()).unwrap();
+    let mut vt = Vt::new(
+        3,
+        20,
+        THEME,
+        SCROLLBACK,
+        sender,
+        no_clipboard(),
+        no_alerts(),
+    )
+    .unwrap();
 
     vt.paste("ls").unwrap();
     assert_eq!(replies.try_iter().collect::<Vec<_>>().concat(), b"ls");
@@ -537,7 +799,16 @@ fn paste_is_marked_when_the_program_asks() {
 
 #[test]
 fn click_becomes_bytes_when_the_program_asks() {
-    let mut vt = Vt::new(3, 20, THEME, SCROLLBACK, channel().0, no_clipboard()).unwrap();
+    let mut vt = Vt::new(
+        3,
+        20,
+        THEME,
+        SCROLLBACK,
+        channel().0,
+        no_clipboard(),
+        no_alerts(),
+    )
+    .unwrap();
     let mut mouse = Mouse::new().unwrap();
     let mut click = MouseEvent {
         action: MouseAction::Press,
@@ -561,7 +832,16 @@ fn click_becomes_bytes_when_the_program_asks() {
 
 #[test]
 fn mouse_is_free_after_the_program_stops_asking() {
-    let mut vt = Vt::new(3, 20, THEME, SCROLLBACK, channel().0, no_clipboard()).unwrap();
+    let mut vt = Vt::new(
+        3,
+        20,
+        THEME,
+        SCROLLBACK,
+        channel().0,
+        no_clipboard(),
+        no_alerts(),
+    )
+    .unwrap();
 
     vt.write(b"\x1b[?1002h\x1b[?1003h\x1b[?1003l");
 
@@ -570,7 +850,16 @@ fn mouse_is_free_after_the_program_stops_asking() {
 
 #[test]
 fn focus_becomes_bytes_when_the_program_asks() {
-    let mut vt = Vt::new(3, 20, THEME, SCROLLBACK, channel().0, no_clipboard()).unwrap();
+    let mut vt = Vt::new(
+        3,
+        20,
+        THEME,
+        SCROLLBACK,
+        channel().0,
+        no_clipboard(),
+        no_alerts(),
+    )
+    .unwrap();
     assert_eq!(vt.focus(false).unwrap(), b"");
 
     vt.write(b"\x1b[?1004h");
@@ -583,7 +872,16 @@ fn focus_becomes_bytes_when_the_program_asks() {
 
 #[test]
 fn title_from_a_program_is_passed_on() {
-    let mut vt = Vt::new(3, 20, THEME, SCROLLBACK, channel().0, no_clipboard()).unwrap();
+    let mut vt = Vt::new(
+        3,
+        20,
+        THEME,
+        SCROLLBACK,
+        channel().0,
+        no_clipboard(),
+        no_alerts(),
+    )
+    .unwrap();
     assert_eq!(vt.title().unwrap(), None);
 
     vt.write(b"\x1b]2;nvim\x07");
@@ -653,6 +951,49 @@ fn paste_sends_the_text_when_the_program_asks_for_events() {
     assert_eq!(replies.try_iter().collect::<Vec<_>>().concat(), b"ls");
 }
 
+#[test]
+fn bell_is_passed_on() {
+    let (mut vt, alerts) = with_alerts();
+
+    vt.write(b"\x07");
+
+    assert_eq!(alerts.try_recv(), Ok(Alert::Bell));
+}
+
+#[test]
+fn notification_of_a_program_is_passed_on() {
+    let (mut vt, alerts) = with_alerts();
+
+    vt.write(b"\x1b]9;done\x07\x1b]777;notify;build;failed\x1b\\");
+
+    let notification = |title: &str, body: &str| Alert::Notification {
+        title: title.into(),
+        body: body.into(),
+    };
+    assert_eq!(alerts.try_recv(), Ok(notification("", "done")));
+    assert_eq!(alerts.try_recv(), Ok(notification("build", "failed")));
+    assert!(alerts.is_empty());
+}
+
+fn no_alerts() -> async_channel::Sender<Alert> {
+    async_channel::unbounded().0
+}
+
+fn with_alerts() -> (Vt, async_channel::Receiver<Alert>) {
+    let (sender, alerts) = async_channel::unbounded();
+    let vt = Vt::new(
+        3,
+        20,
+        THEME,
+        SCROLLBACK,
+        channel().0,
+        no_clipboard(),
+        sender,
+    )
+    .unwrap();
+    (vt, alerts)
+}
+
 fn no_clipboard() -> Clipboard {
     Clipboard {
         programs_write: false,
@@ -676,7 +1017,7 @@ fn with_clipboard(
         programs_read,
         requests: requests_sender,
     };
-    let vt = Vt::new(3, 20, THEME, SCROLLBACK, sender, clipboard).unwrap();
+    let vt = Vt::new(3, 20, THEME, SCROLLBACK, sender, clipboard, no_alerts()).unwrap();
     (vt, replies, requests)
 }
 
@@ -734,7 +1075,16 @@ fn screen(vt: &Vt) -> String {
 
 #[test]
 fn address_is_found_over_two_lines_without_the_dot() {
-    let mut vt = Vt::new(3, 20, THEME, SCROLLBACK, channel().0, no_clipboard()).unwrap();
+    let mut vt = Vt::new(
+        3,
+        20,
+        THEME,
+        SCROLLBACK,
+        channel().0,
+        no_clipboard(),
+        no_alerts(),
+    )
+    .unwrap();
     vt.write(b"see https://example.com/page.");
 
     let link = vt.link_at(1, 2).unwrap().unwrap();
@@ -749,7 +1099,16 @@ fn address_is_found_over_two_lines_without_the_dot() {
 
 #[test]
 fn address_inside_an_address_is_one_link() {
-    let mut vt = Vt::new(3, 40, THEME, SCROLLBACK, channel().0, no_clipboard()).unwrap();
+    let mut vt = Vt::new(
+        3,
+        40,
+        THEME,
+        SCROLLBACK,
+        channel().0,
+        no_clipboard(),
+        no_alerts(),
+    )
+    .unwrap();
     vt.write(b"https://example.com/http://example.org");
 
     let link = vt.link_at(0, 30).unwrap().unwrap();
@@ -759,7 +1118,16 @@ fn address_inside_an_address_is_one_link() {
 
 #[test]
 fn matches_are_found_in_old_output() {
-    let mut vt = Vt::new(3, 20, THEME, SCROLLBACK, channel().0, no_clipboard()).unwrap();
+    let mut vt = Vt::new(
+        3,
+        20,
+        THEME,
+        SCROLLBACK,
+        channel().0,
+        no_clipboard(),
+        no_alerts(),
+    )
+    .unwrap();
     vt.write(b"needle\r\n2\r\n3\r\n4\r\n5");
 
     vt.find(Find::Text("needle".into()), true, true).unwrap();
@@ -776,7 +1144,16 @@ fn matches_are_found_in_old_output() {
 
 #[test]
 fn match_is_readable_on_its_own_color() {
-    let mut vt = Vt::new(3, 20, THEME, SCROLLBACK, channel().0, no_clipboard()).unwrap();
+    let mut vt = Vt::new(
+        3,
+        20,
+        THEME,
+        SCROLLBACK,
+        channel().0,
+        no_clipboard(),
+        no_alerts(),
+    )
+    .unwrap();
     vt.write(b"\x1b[48;2;0;255;0mneedle");
 
     vt.find(Find::Text("needle".into()), true, true).unwrap();
@@ -788,7 +1165,16 @@ fn match_is_readable_on_its_own_color() {
 
 #[test]
 fn letter_with_a_loose_accent_is_found_with_exact_case() {
-    let mut vt = Vt::new(3, 20, THEME, SCROLLBACK, channel().0, no_clipboard()).unwrap();
+    let mut vt = Vt::new(
+        3,
+        20,
+        THEME,
+        SCROLLBACK,
+        channel().0,
+        no_clipboard(),
+        no_alerts(),
+    )
+    .unwrap();
     vt.write("A\u{301}a\u{301}".as_bytes());
 
     vt.find(Find::Text("a".into()), false, true).unwrap();

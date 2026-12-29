@@ -17,7 +17,7 @@ use vt::{
     Clipboard, CursorShape, Keyboard, Mouse, PasteConfirm, Scrollback, Selector, SharedVt, Theme,
     Vt,
 };
-use window::{GridSize, InactiveCursor, Modifier, Session, Shortcut, Shortcuts, Style};
+use window::{Bell, GridSize, InactiveCursor, Modifier, Session, Shortcut, Shortcuts, Style};
 
 fn main() {
     let settings = settings::load(&settings_path()).unwrap_or_else(|error| stop_with(&error));
@@ -58,6 +58,13 @@ fn main() {
             settings::LinkModifier::Super => Some(Modifier::Platform),
             settings::LinkModifier::None => None,
         },
+        bell: match settings.notifications.bell {
+            settings::Bell::Attention => Bell::Attention,
+            settings::Bell::Command => Bell::Command,
+            settings::Bell::Nothing => Bell::Nothing,
+        },
+        program_notifications: settings.notifications.programs,
+        alert_when_active: settings.notifications.when_active,
         shortcuts: Shortcuts {
             font_larger: shortcuts(&settings.shortcuts.font_larger),
             font_smaller: shortcuts(&settings.shortcuts.font_smaller),
@@ -116,6 +123,7 @@ fn start_session(settings: &Settings, size: GridSize) -> Session {
         wheel_as_arrows: settings.scrollback.wheel_as_arrows,
     };
     let (clipboard_sender, clipboard) = async_channel::unbounded();
+    let (alert_sender, alerts) = async_channel::unbounded();
     let vt = Vt::new(
         size.rows,
         size.columns,
@@ -127,6 +135,7 @@ fn start_session(settings: &Settings, size: GridSize) -> Session {
             programs_read: settings.clipboard.programs_read,
             requests: clipboard_sender,
         },
+        alert_sender,
     )
     .unwrap();
     let vt = SharedVt::new(vt);
@@ -171,6 +180,7 @@ fn start_session(settings: &Settings, size: GridSize) -> Session {
     };
     let title_from_programs = settings.window.title_from_programs;
     let open_with = settings.links.open_with.clone();
+    let bell_command = settings.notifications.bell_command.clone();
     let ignore_case = settings.search.ignore_case;
     let bottom_on_close = settings.search.bottom_on_close;
     Session {
@@ -225,7 +235,8 @@ fn start_session(settings: &Settings, size: GridSize) -> Session {
             let vt = vt.clone();
             move |row, column| vt.lock().link_at(row, column).unwrap()
         }),
-        open_link: Box::new(move |address| open_link(&open_with, address)),
+        open_link: Box::new(move |address| start(&open_with, &[address])),
+        run_bell_command: Box::new(move || start("sh", &["-c", &bell_command])),
         answer_clipboard: Box::new({
             let input_sender = input_sender.clone();
             move |bytes| {
@@ -264,13 +275,14 @@ fn start_session(settings: &Settings, size: GridSize) -> Session {
             vt.paste(text).unwrap();
         }),
         clipboard,
+        alerts,
         redraw,
         exit,
     }
 }
 
-fn open_link(program: &str, address: &str) {
-    match Command::new(program).arg(address).spawn() {
+fn start(program: &str, arguments: &[&str]) {
+    match Command::new(program).args(arguments).spawn() {
         Ok(mut child) => {
             thread::spawn(move || child.wait());
         }
