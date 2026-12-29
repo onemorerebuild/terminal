@@ -1,10 +1,30 @@
 use std::{io, os::fd::OwnedFd};
 
-use rustix::pty::{OpenptFlags, ioctl_tiocgptpeer, openpt, unlockpt};
+use rustix::{
+    pty::{OpenptFlags, ioctl_tiocgptpeer, openpt, unlockpt},
+    termios::{Winsize, tcsetwinsize},
+};
 
 pub struct Pty {
     pub terminal: OwnedFd,
     pub shell: OwnedFd,
+}
+
+pub struct Size {
+    pub rows: u16,
+    pub columns: u16,
+}
+
+impl Pty {
+    pub fn resize(&self, size: Size) -> io::Result<()> {
+        let winsize = Winsize {
+            ws_row: size.rows,
+            ws_col: size.columns,
+            ws_xpixel: 0,
+            ws_ypixel: 0,
+        };
+        Ok(tcsetwinsize(&self.terminal, winsize)?)
+    }
 }
 
 pub fn open() -> io::Result<Pty> {
@@ -30,5 +50,19 @@ mod tests {
         let mut buffer = [0; 16];
         let length = rustix::io::read(&pty.terminal, &mut buffer).unwrap();
         assert_eq!(&buffer[..length], b"hello");
+    }
+
+    #[test]
+    fn shell_sees_the_size() {
+        let pty = open().unwrap();
+
+        pty.resize(Size {
+            rows: 30,
+            columns: 100,
+        })
+        .unwrap();
+
+        let winsize = rustix::termios::tcgetwinsize(&pty.shell).unwrap();
+        assert_eq!((winsize.ws_row, winsize.ws_col), (30, 100));
     }
 }
