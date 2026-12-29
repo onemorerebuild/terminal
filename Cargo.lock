@@ -4761,6 +4761,7 @@ name = "terminal"
 version = "0.1.0"
 dependencies = [
  "settings",
+ "vt",
  "window",
 ]
 
@@ -5700,6 +5701,7 @@ version = "0.1.0"
 dependencies = [
  "gpui",
  "gpui_platform",
+ "vt",
 ]
 
 [[package]]
