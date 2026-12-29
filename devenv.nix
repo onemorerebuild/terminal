@@ -46,6 +46,11 @@
       cargo run --release -p terminal
     fi
   '';
+  scripts.chain.exec = ''
+    nohup setsid "$DEVENV_ROOT/tools/chain.sh" "$@" > /tmp/chain.out 2>&1 < /dev/null &
+    sleep 2
+    cat /tmp/chain.out
+  '';
   scripts.hello.exec = ''
     echo hello from $GREET
   '';
