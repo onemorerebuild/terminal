@@ -68,6 +68,9 @@ fn main() {
             bottom: shortcuts(&settings.shortcuts.bottom),
             copy: shortcuts(&settings.shortcuts.copy),
             paste: shortcuts(&settings.shortcuts.paste),
+            search: shortcuts(&settings.shortcuts.search),
+            search_previous: shortcuts(&settings.shortcuts.search_previous),
+            search_next: shortcuts(&settings.shortcuts.search_next),
         },
     };
     window::run(style, move |size| start_session(&settings, size));
@@ -103,6 +106,7 @@ fn start_session(settings: &Settings, size: GridSize) -> Session {
         cursor_blink: settings.cursor.blink,
         selection: settings.colors.selection,
         selection_text: settings.colors.selection_text,
+        search_match: settings.colors.search_match,
     };
     let (input_sender, input) = channel();
     let scrollback = Scrollback {
@@ -167,6 +171,8 @@ fn start_session(settings: &Settings, size: GridSize) -> Session {
     };
     let title_from_programs = settings.window.title_from_programs;
     let open_with = settings.links.open_with.clone();
+    let ignore_case = settings.search.ignore_case;
+    let bottom_on_close = settings.search.bottom_on_close;
     Session {
         capture: Box::new({
             let vt = vt.clone();
@@ -232,6 +238,10 @@ fn start_session(settings: &Settings, size: GridSize) -> Session {
                 let bytes = wheel_keyboard.scroll(vt.lock(), scroll).unwrap();
                 let _ = input_sender.send(bytes);
             }
+        }),
+        find: Box::new({
+            let vt = vt.clone();
+            move |find| vt.lock().find(find, ignore_case, bottom_on_close).unwrap()
         }),
         select: Box::new({
             let vt = vt.clone();

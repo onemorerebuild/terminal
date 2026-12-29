@@ -12,7 +12,7 @@ use gpui::{
     Window, WindowOptions, canvas, div, fill, font, outline, point, prelude::*, px, rgb, size,
 };
 use vt::{
-    Capture, Cell, ClipboardRequest, Cursor, CursorShape, Frame, KeyPress, Link, MouseAction,
+    Capture, Cell, ClipboardRequest, Cursor, CursorShape, Find, Frame, KeyPress, Link, MouseAction,
     MouseEvent, Pointer, Scroll, Select, Underline, UnderlineShape,
 };
 
@@ -100,6 +100,9 @@ pub struct Shortcuts {
     pub bottom: Vec<Shortcut>,
     pub copy: Vec<Shortcut>,
     pub paste: Vec<Shortcut>,
+    pub search: Vec<Shortcut>,
+    pub search_previous: Vec<Shortcut>,
+    pub search_next: Vec<Shortcut>,
 }
 
 pub struct Shortcut {
@@ -138,6 +141,7 @@ pub struct Session {
     pub resize: Box<dyn FnMut(GridSize)>,
     pub press_key: Box<dyn FnMut(KeyPress)>,
     pub scroll: Box<dyn FnMut(Scroll)>,
+    pub find: Box<dyn FnMut(Find)>,
     pub program_takes_mouse: Box<dyn FnMut() -> bool>,
     pub mouse: Box<dyn FnMut(MouseEvent)>,
     /// Told when the window becomes active or inactive.
@@ -171,7 +175,10 @@ struct TerminalView {
     /// The title the window has now.
     title: String,
     text: TextStyle,
+    foreground: u32,
     background: u32,
+    /// What the search field holds, while it is open.
+    search: Option<String>,
     inactive_cursor: InactiveCursor,
     cursor_thickness: Pixels,
     blink_interval: Duration,
@@ -281,7 +288,8 @@ impl TerminalView {
             return;
         }
         self.ignore_repeats = false;
-        if let Some(font_size) = self.shortcut_font_size(&event.keystroke) {
+        if self.search_key(&event.keystroke, cx) {
+        } else if let Some(font_size) = self.shortcut_font_size(&event.keystroke) {
             // A font without a size has no cells to count.
             if font_size > px(0.) {
                 self.text.font_size = font_size;
@@ -294,6 +302,8 @@ impl TerminalView {
             self.paste(cx.read_from_clipboard(), window, cx);
         } else if let Some(scroll) = self.shortcut_scroll(&event.keystroke) {
             self.scroll(scroll, cx);
+        } else if self.search.is_some() {
+            self.type_in_search(&event.keystroke, cx);
         } else if let Some(session) = &mut self.session {
             let modifiers = event.keystroke.modifiers;
             (session.press_key)(KeyPress {
@@ -308,6 +318,77 @@ impl TerminalView {
             // Typing can scroll to the bottom, also when the program shows nothing.
             cx.notify();
         }
+    }
+
+    // Returns whether the key opens, steers or closes the search.
+    fn search_key(&mut self, keystroke: &Keystroke, cx: &mut Context<Self>) -> bool {
+        if pressed(&self.shortcuts.search, keystroke) {
+            self.search.get_or_insert_default();
+        } else if self.search.is_none() {
+            return false;
+        } else if keystroke.key == "escape" {
+            self.search = None;
+            self.find(Find::Close);
+        } else if pressed(&self.shortcuts.search_previous, keystroke) {
+            self.find(Find::Previous);
+        } else if pressed(&self.shortcuts.search_next, keystroke) {
+            self.find(Find::Next);
+        } else {
+            return false;
+        }
+        cx.notify();
+        true
+    }
+
+    // While searching no key goes to the shell.
+    fn type_in_search(&mut self, keystroke: &Keystroke, cx: &mut Context<Self>) {
+        let modifiers = keystroke.modifiers;
+        let Some(text) = &mut self.search else {
+            return;
+        };
+        if keystroke.key == "backspace" {
+            text.pop();
+        } else if let Some(typed) = &keystroke.key_char
+            && !(modifiers.control || modifiers.platform)
+            && !typed.chars().any(char::is_control)
+        {
+            text.push_str(typed);
+        } else {
+            return;
+        }
+        self.find_text(cx);
+    }
+
+    fn find_text(&mut self, cx: &mut Context<Self>) {
+        if let Some(text) = self.search.clone() {
+            self.find(Find::Text(text));
+            cx.notify();
+        }
+    }
+
+    fn find(&mut self, find: Find) {
+        if let Some(session) = &mut self.session {
+            (session.find)(find);
+        }
+    }
+
+    // Over the last row, at the right, so the grid does not change.
+    fn search_field(&self, text: &str) -> impl IntoElement {
+        let space = self.text.font_size / 2.;
+        div()
+            .absolute()
+            .bottom_0()
+            .right_0()
+            .min_w(self.text.font_size * 12.)
+            .px(space)
+            .bg(rgb(self.background))
+            .border_1()
+            .border_color(rgb(self.foreground))
+            .text_color(rgb(self.foreground))
+            .font_family(self.text.font.family.clone())
+            .text_size(self.text.font_size)
+            .occlude()
+            .child(format!("{text}▏"))
     }
 
     fn wheel(&mut self, event: &ScrollEvent, window: &Window, cx: &mut Context<Self>) {
@@ -528,6 +609,11 @@ impl TerminalView {
         let Some(text) = item.and_then(|item| item.text()) else {
             return;
         };
+        if let Some(search) = &mut self.search {
+            search.extend(text.chars().filter(|character| !character.is_control()));
+            self.find_text(cx);
+            return;
+        }
         let Some(session) = &mut self.session else {
             return;
         };
@@ -688,6 +774,7 @@ impl Render for TerminalView {
                 )
                 .size_full(),
             )
+            .children(self.search.as_deref().map(|text| self.search_field(text)))
             // The question does not stop the mouse itself.
             .when(window.has_active_prompt(), |terminal| {
                 terminal.child(div().absolute().inset_0().occlude())
@@ -1100,7 +1187,9 @@ pub fn run(style: Style, start: impl FnOnce(GridSize) -> Session + 'static) {
                         faint: style.faint,
                         draw_boxes: style.draw_boxes,
                     },
+                    foreground: style.foreground,
                     background: style.background,
+                    search: None,
                     inactive_cursor: style.inactive_cursor,
                     cursor_thickness: px(style.cursor_thickness),
                     blink_interval: style.blink_interval,

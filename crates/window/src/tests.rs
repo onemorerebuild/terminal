@@ -1,4 +1,9 @@
-use std::{cell::Cell, rc::Rc, sync::mpsc, time::Duration};
+use std::{
+    cell::{Cell, RefCell},
+    rc::Rc,
+    sync::mpsc,
+    time::Duration,
+};
 
 use gpui::{Modifiers, TestAppContext, VisualTestContext, WindowHandle};
 
@@ -308,6 +313,7 @@ fn cursor_after(cursor_shape: CursorShape, output: &str) -> Option<Cursor> {
         cursor_blink: false,
         selection: 0x444444,
         selection_text: 0xffffff,
+        search_match: 0x777777,
     };
     let scrollback = vt::Scrollback {
         lines: 0,
@@ -343,6 +349,7 @@ fn session() -> Session {
         resize: Box::new(|_| {}),
         press_key: Box::new(|_| {}),
         scroll: Box::new(|_| {}),
+        find: Box::new(|_| {}),
         program_takes_mouse: Box::new(|| false),
         mouse: Box::new(|_| {}),
         focus: Box::new(|_| {}),
@@ -380,7 +387,9 @@ fn open_window(cx: &mut TestAppContext) -> WindowHandle<TerminalView> {
             faint: 0.5,
             draw_boxes: true,
         },
+        foreground: 0xffffff,
         background: 0,
+        search: None,
         inactive_cursor: InactiveCursor::Hollow,
         cursor_thickness: px(2.),
         blink_interval: Duration::from_millis(500),
@@ -412,6 +421,9 @@ fn open_window(cx: &mut TestAppContext) -> WindowHandle<TerminalView> {
             bottom: vec![shortcut("end")],
             copy: vec![shortcut("c")],
             paste: vec![shortcut("v")],
+            search: vec![shortcut("f")],
+            search_previous: vec![shortcut("p")],
+            search_next: vec![shortcut("n")],
         },
         session: None,
         wake: None,
@@ -587,4 +599,71 @@ fn faint_color_is_not_transparent() {
         blinking: false,
     });
     assert_eq!(text_color(&frame, 0, 0, 0.2), rgb(0xcccccc).into());
+}
+
+#[test]
+fn paste_while_searching_goes_into_the_search_field() {
+    let mut cx = TestAppContext::single();
+    let window = open_window(&mut cx);
+    let pasted = Rc::new(Cell::new(false));
+    let found = Rc::new(RefCell::new(Vec::new()));
+
+    window
+        .update(&mut cx, |view, window, cx| {
+            view.session = Some(Session {
+                paste: Box::new({
+                    let pasted = pasted.clone();
+                    move |_| pasted.set(true)
+                }),
+                find: Box::new({
+                    let found = found.clone();
+                    move |find| found.borrow_mut().push(find)
+                }),
+                ..session()
+            });
+            view.search = Some("a".into());
+            view.paste(Some(ClipboardItem::new_string("bc\n".into())), window, cx);
+            assert_eq!(view.search.as_deref(), Some("abc"));
+        })
+        .unwrap();
+
+    assert!(!pasted.get());
+    assert_eq!(*found.borrow(), [Find::Text("abc".into())]);
+}
+
+#[test]
+fn click_on_the_search_field_does_not_reach_the_terminal() {
+    let mut cx = TestAppContext::single();
+    let window = open_window(&mut cx);
+    let selected = Rc::new(Cell::new(0));
+    window
+        .update(&mut cx, |view, _, cx| {
+            view.size = Some(GridSize {
+                rows: 24,
+                columns: 80,
+            });
+            view.session = Some(Session {
+                select: Box::new({
+                    let selected = selected.clone();
+                    move |_| {
+                        selected.set(selected.get() + 1);
+                        false
+                    }
+                }),
+                ..session()
+            });
+            view.search = Some(String::new());
+            cx.notify();
+        })
+        .unwrap();
+    cx.run_until_parked();
+
+    let mut cx = VisualTestContext::from_window(window.into(), &cx);
+    let corner = cx.update(|window, _| window.viewport_size());
+    let field = point(corner.width - px(5.), corner.height - px(5.));
+    cx.simulate_click(field, Modifiers::default());
+    assert_eq!(selected.get(), 0);
+
+    cx.simulate_click(point(px(5.), px(5.)), Modifiers::default());
+    assert_eq!(selected.get(), 1);
 }

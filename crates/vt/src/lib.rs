@@ -5,6 +5,7 @@ mod keyboard;
 mod link;
 mod mouse;
 mod paste;
+mod search;
 mod selection;
 mod shared;
 
@@ -26,6 +27,7 @@ pub use keyboard::{KeyPress, Keyboard};
 pub use link::Link;
 pub use mouse::{Mouse, MouseAction, MouseButton, MouseEvent};
 pub use paste::PasteConfirm;
+pub use search::Find;
 pub use selection::{Pointer, Select, Selector};
 pub use shared::SharedVt;
 
@@ -61,6 +63,7 @@ pub struct Theme {
     pub cursor_blink: bool,
     pub selection: u32,
     pub selection_text: u32,
+    pub search_match: u32,
 }
 
 const USE_DEFAULT_CURSOR: &[u8] = b"\x1b[0 q";
@@ -103,10 +106,12 @@ impl Vt {
         clipboard: Clipboard,
     ) -> Result<Self> {
         let mut terminal = Terminal::new(columns, rows)?;
-        let camera = Arc::new(Mutex::new(Camera::new(Highlight {
+        let selection = Highlight {
             background: color_from_u32(theme.selection),
             text: color_from_u32(theme.selection_text),
-        })?));
+        };
+        let search_match = color_from_u32(theme.search_match);
+        let camera = Arc::new(Mutex::new(Camera::new(selection, search_match)?));
         let mut effects = terminal
             .register_effects(Effects {
                 replies,

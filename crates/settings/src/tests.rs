@@ -20,6 +20,7 @@ const VALID: &str = r##"
     bright = ["#4c566a", "#bf616a", "#a3be8c", "#ebcb8b", "#81a1c1", "#b48ead", "#8fbcbb", "#eceff4"]
     selection = "#434c5e"
     selection_text = "#eceff4"
+    match = "#ebcb8b"
 
     [cursor]
     shape = "bar"
@@ -51,6 +52,13 @@ const VALID: &str = r##"
     bottom = ["shift-end"]
     copy = ["ctrl-shift-c"]
     paste = ["ctrl-shift-v"]
+    search = ["ctrl-shift-f"]
+    search_previous = ["enter"]
+    search_next = ["shift-enter"]
+
+    [search]
+    ignore_case = true
+    bottom_on_close = true
 
     [selection]
     copy_on_select = false
@@ -109,6 +117,7 @@ fn reads_colors() {
         ],
         selection: 0x434c5e,
         selection_text: 0xeceff4,
+        search_match: 0xebcb8b,
     };
     assert_eq!(settings.colors, expected);
 }
