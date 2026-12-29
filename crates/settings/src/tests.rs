@@ -19,6 +19,7 @@ const VALID: &str = r##"
     [cursor]
     shape = "bar"
     color = "#d8dee9"
+    inactive = "hollow"
 
     [shell]
     program = "zsh"
@@ -116,6 +117,7 @@ fn reads_cursor() {
     let expected = Cursor {
         shape: CursorShape::Bar,
         color: 0xd8dee9,
+        inactive: InactiveCursor::Hollow,
     };
     assert_eq!(settings.cursor, expected);
 }

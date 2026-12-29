@@ -66,6 +66,7 @@ pub enum CursorShape {
     Block,
     Bar,
     Underline,
+    Hollow,
 }
 
 impl From<CursorShape> for CursorStyle {
@@ -74,6 +75,7 @@ impl From<CursorShape> for CursorStyle {
             CursorShape::Block => Self::Block,
             CursorShape::Bar => Self::Bar,
             CursorShape::Underline => Self::Underline,
+            CursorShape::Hollow => Self::BlockHollow,
         }
     }
 }
@@ -83,6 +85,7 @@ impl From<CursorStyle> for CursorShape {
         match style {
             CursorStyle::Bar => Self::Bar,
             CursorStyle::Underline => Self::Underline,
+            CursorStyle::BlockHollow => Self::Hollow,
             _ => Self::Block,
         }
     }

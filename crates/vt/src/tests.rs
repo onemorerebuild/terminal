@@ -542,6 +542,19 @@ fn mouse_is_free_after_the_program_stops_asking() {
     assert!(!vt.program_takes_mouse().unwrap());
 }
 
+#[test]
+fn focus_becomes_bytes_when_the_program_asks() {
+    let mut vt = Vt::new(3, 20, THEME, SCROLLBACK, channel().0).unwrap();
+    assert_eq!(vt.focus(false).unwrap(), b"");
+
+    vt.write(b"\x1b[?1004h");
+    assert_eq!(vt.focus(false).unwrap(), b"\x1b[O");
+    assert_eq!(vt.focus(true).unwrap(), b"\x1b[I");
+
+    vt.write(b"\x1b[?1004l");
+    assert_eq!(vt.focus(true).unwrap(), b"");
+}
+
 fn frame(vt: &Vt) -> Frame {
     capture(vt, WAIT).unwrap().frame
 }

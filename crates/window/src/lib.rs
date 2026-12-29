@@ -4,11 +4,11 @@ mod question;
 
 use async_channel::Receiver;
 use gpui::{
-    App, Bounds, ClipboardItem, Context, CursorHideMode, DispatchPhase, Entity, FocusHandle, Font,
-    Hsla, KeyDownEvent, Keystroke, Modifiers, MouseButton, MouseDownEvent, MouseMoveEvent,
-    MouseUpEvent, Pixels, Point, PromptLevel, ScrollDelta, ScrollEvent, Size, Task, TextAlign,
-    TextRun, UnderlineStyle, Window, WindowOptions, canvas, div, fill, font, point, prelude::*, px,
-    rgb, size,
+    App, BorderStyle, Bounds, ClipboardItem, Context, CursorHideMode, DispatchPhase, Entity,
+    FocusHandle, Font, Hsla, KeyDownEvent, Keystroke, Modifiers, MouseButton, MouseDownEvent,
+    MouseMoveEvent, MouseUpEvent, Pixels, Point, PromptLevel, ScrollDelta, ScrollEvent, Size, Task,
+    TextAlign, TextRun, UnderlineStyle, Window, WindowOptions, canvas, div, fill, font, outline,
+    point, prelude::*, px, rgb, size,
 };
 use vt::{
     Capture, Cell, Cursor, CursorShape, Frame, KeyPress, MouseAction, MouseEvent, Pointer, Scroll,
@@ -26,6 +26,7 @@ pub struct Style {
     pub foreground: u32,
     pub background: u32,
     pub selection: u32,
+    pub inactive_cursor: InactiveCursor,
     pub font_step: f32,
     pub wheel_lines: f32,
     pub copy_on_select: bool,
@@ -35,6 +36,27 @@ pub struct Style {
     pub select_modifier: Modifier,
     pub hide_pointer_while_typing: bool,
     pub shortcuts: Shortcuts,
+}
+
+/// The cursor in a window that is not active.
+#[derive(Clone, Copy)]
+pub enum InactiveCursor {
+    Hollow,
+    Same,
+    Hidden,
+}
+
+impl InactiveCursor {
+    fn apply(self, cursor: Option<Cursor>) -> Option<Cursor> {
+        match self {
+            Self::Hollow => cursor.map(|cursor| Cursor {
+                shape: CursorShape::Hollow,
+                ..cursor
+            }),
+            Self::Same => cursor,
+            Self::Hidden => None,
+        }
+    }
 }
 
 /// Held down, the mouse selects, also in a program that asks for the mouse.
@@ -105,6 +127,8 @@ pub struct Session {
     pub scroll: Box<dyn FnMut(Scroll)>,
     pub program_takes_mouse: Box<dyn FnMut() -> bool>,
     pub mouse: Box<dyn FnMut(MouseEvent)>,
+    /// Told when the window becomes active or inactive.
+    pub focus: Box<dyn FnMut(bool)>,
     /// Returns whether ticks are needed to scroll along.
     pub select: Box<dyn FnMut(Select) -> bool>,
     pub selected_text: Box<dyn FnMut() -> Option<String>>,
@@ -125,6 +149,7 @@ struct TextStyle {
 struct TerminalView {
     text: TextStyle,
     background: u32,
+    inactive_cursor: InactiveCursor,
     size: Option<GridSize>,
     configured_font_size: Pixels,
     font_step: Pixels,
@@ -166,6 +191,13 @@ impl TerminalView {
         let capture = (self.session.as_mut()?.capture)();
         self.wake = capture.busy.map(|left| redraw_after(left, cx));
         Some(capture.frame)
+    }
+
+    fn activation_changed(&mut self, window: &Window, cx: &mut Context<Self>) {
+        if let Some(session) = &mut self.session {
+            (session.focus)(window.is_window_active());
+        }
+        cx.notify();
     }
 
     fn resize(&mut self, size: GridSize) {
@@ -446,7 +478,12 @@ impl TerminalView {
 
 impl Render for TerminalView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let frame = self.capture(cx);
+        let mut frame = self.capture(cx);
+        if let Some(frame) = &mut frame
+            && !window.is_window_active()
+        {
+            frame.cursor = self.inactive_cursor.apply(frame.cursor);
+        }
         let text = self.text.clone();
         let view = cx.entity();
 
@@ -719,6 +756,10 @@ fn draw_cursor(cursor: &Cursor, cell: Size<Pixels>, bounds: Bounds<Pixels>, wind
             area.origin.y += area.size.height - thickness;
             area.size.height = thickness;
         }
+        CursorShape::Hollow => {
+            window.paint_quad(outline(area, rgb(cursor.color), BorderStyle::Solid));
+            return;
+        }
     }
     window.paint_quad(fill(area, rgb(cursor.color)));
 }
@@ -781,6 +822,10 @@ pub fn run(style: Style, start: impl FnOnce(GridSize) -> Session + 'static) {
                     view.resize(view.grid_size(window));
                 })
                 .detach();
+                cx.observe_window_activation(window, |view, window, cx| {
+                    view.activation_changed(window, cx);
+                })
+                .detach();
                 TerminalView {
                     text: TextStyle {
                         font: font(style.font_family),
@@ -789,6 +834,7 @@ pub fn run(style: Style, start: impl FnOnce(GridSize) -> Session + 'static) {
                         faint: style.faint,
                     },
                     background: style.background,
+                    inactive_cursor: style.inactive_cursor,
                     size: None,
                     configured_font_size: px(style.font_size),
                     font_step: px(style.font_step),

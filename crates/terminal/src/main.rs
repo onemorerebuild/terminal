@@ -14,7 +14,7 @@ use async_channel::Sender;
 use pty::Pty;
 use settings::Settings;
 use vt::{CursorShape, Keyboard, Mouse, PasteConfirm, Scrollback, Selector, SharedVt, Theme, Vt};
-use window::{GridSize, Modifier, Session, Shortcut, Shortcuts, Style};
+use window::{GridSize, InactiveCursor, Modifier, Session, Shortcut, Shortcuts, Style};
 
 fn main() {
     let settings = settings::load(&settings_path()).unwrap_or_else(|error| stop_with(&error));
@@ -27,6 +27,11 @@ fn main() {
         foreground: settings.colors.foreground,
         background: settings.colors.background,
         selection: settings.colors.selection,
+        inactive_cursor: match settings.cursor.inactive {
+            settings::InactiveCursor::Hollow => InactiveCursor::Hollow,
+            settings::InactiveCursor::Same => InactiveCursor::Same,
+            settings::InactiveCursor::Hidden => InactiveCursor::Hidden,
+        },
         font_step: settings.font.step,
         wheel_lines: f32::from(settings.scrollback.wheel_lines),
         copy_on_select: settings.selection.copy_on_select,
@@ -173,6 +178,13 @@ fn start_session(settings: &Settings, size: GridSize) -> Session {
             let (vt, input_sender) = (vt.clone(), input_sender.clone());
             move |event| {
                 let bytes = mouse.encode(vt.lock(), &event).unwrap();
+                let _ = input_sender.send(bytes);
+            }
+        }),
+        focus: Box::new({
+            let (vt, input_sender) = (vt.clone(), input_sender.clone());
+            move |active| {
+                let bytes = vt.lock().focus(active).unwrap();
                 let _ = input_sender.send(bytes);
             }
         }),

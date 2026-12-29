@@ -1,3 +1,4 @@
+mod focus;
 mod frame;
 mod keyboard;
 mod mouse;

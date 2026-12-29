@@ -16,6 +16,7 @@ selection_text = "#eceff4"
 [cursor]
 shape = "block"
 color = "#d8dee9"
+inactive = "hollow" # in a window that is not active: hollow, same or hidden
 
 [shell]
 program = "zsh"
