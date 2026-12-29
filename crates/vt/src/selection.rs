@@ -129,7 +129,7 @@ impl Vt {
             .set_trim(true)?
             .set_selection(Some(selection))?;
         let text = formatter.format_alloc(None)?;
-        Ok(Some(String::from_utf8_lossy(&text).into_owned()))
+        Ok((!text.is_empty()).then(|| String::from_utf8_lossy(&text).into_owned()))
     }
 
     pub fn clear_selection(&mut self) -> Result<()> {

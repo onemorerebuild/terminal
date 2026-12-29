@@ -401,6 +401,25 @@ fn broken_line_is_copied_as_one_line() {
     assert_eq!(vt.selected_text().unwrap().unwrap(), line);
 }
 
+#[test]
+fn empty_line_has_no_text_to_copy() {
+    let vt = Vt::new(4, 10, THEME, SCROLLBACK, channel().0).unwrap();
+    let mut selector = Selector::new(" ").unwrap();
+    let at = Pointer {
+        row: 0,
+        column: 0,
+        across: 0.,
+        y: 40.,
+        window_height: 80.,
+    };
+
+    selector
+        .select(&vt, Select::Press { at, clicks: 3 })
+        .unwrap();
+
+    assert_eq!(vt.selected_text().unwrap(), None);
+}
+
 fn frame(vt: &Vt) -> Frame {
     capture(vt, WAIT).unwrap().frame
 }
