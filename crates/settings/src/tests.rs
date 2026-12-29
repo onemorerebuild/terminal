@@ -363,3 +363,13 @@ fn unknown_font_is_an_error_that_names_it() {
 
     assert_eq!(error, "font `No Such Font` is not installed");
 }
+
+#[test]
+fn font_is_found_by_each_of_its_names() {
+    let installed = "DejaVu Sans Mono\nJetBrainsMono Nerd Font,JetBrainsMono NF\n";
+
+    for name in ["JetBrainsMono Nerd Font", "JetBrainsMono NF"] {
+        let family = family_with_name(installed, name);
+        assert_eq!(family, Some("JetBrainsMono Nerd Font"), "{name}");
+    }
+}

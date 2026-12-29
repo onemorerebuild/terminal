@@ -26,8 +26,8 @@ fn main() {
         .join(".config/terminal/config.toml");
     let settings =
         settings::load(named.as_deref(), &usual).unwrap_or_else(|error| stop_with(&error));
-    let font_family = settings::installed_font(&settings.font.family)
-        .unwrap_or_else(|error| stop_with(&error));
+    let font_family =
+        settings::installed_font(&settings.font.family).unwrap_or_else(|error| stop_with(&error));
 
     let style = Style {
         title: settings.window.title.clone(),

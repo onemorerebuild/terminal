@@ -269,12 +269,18 @@ pub fn installed_font(family: &str) -> Result<String, String> {
     if family == "monospace" {
         return fontconfig("fc-match", &[family, "--format=%{family[0]}"]);
     }
-    let installed = fontconfig("fc-list", &["--format=%{family[0]}\n"])?;
-    if installed.lines().any(|name| name == family) {
-        Ok(family.into())
-    } else {
-        Err(format!("font `{family}` is not installed"))
-    }
+    let installed = fontconfig("fc-list", &["--format=%{family}\n"])?;
+    family_with_name(&installed, family)
+        .map(Into::into)
+        .ok_or_else(|| format!("font `{family}` is not installed"))
+}
+
+fn family_with_name<'a>(installed: &'a str, name: &str) -> Option<&'a str> {
+    installed
+        .lines()
+        .find(|names| names.split(',').any(|other| other == name))?
+        .split(',')
+        .next()
 }
 
 fn fontconfig(program: &str, arguments: &[&str]) -> Result<String, String> {
