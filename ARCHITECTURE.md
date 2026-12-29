@@ -39,5 +39,20 @@ Resize:  window -> vt and pty
 
 - `pty` only passes on raw bytes.
 - `vt` turns output into terminal state, and keys into bytes.
-- `window` draws the state of `vt` and keeps no copy of its own.
+- `window` draws a copy of one frame, taken from `vt`.
 - `terminal` connects the crates. They do not call each other.
+
+# Threads
+
+| Thread | Runs |
+|---|---|
+| main | `window`: draws frames, handles keys and resize |
+| reader | Reads from `pty` and feeds the bytes to `vt` |
+| writer | Writes bytes to `pty` |
+
+- `vt` is shared between main and reader, behind one fair lock: whoever waits gets the next turn.
+- reader holds the lock for one chunk of output at a time.
+- main holds the lock only to update its frame, encode a key or resize.
+- Nobody draws, reads from `pty` or writes to `pty` while holding the lock.
+- main and reader send bytes for the shell to writer through a channel.
+- reader tells main when there is something new to draw, and when the shell has exited.
