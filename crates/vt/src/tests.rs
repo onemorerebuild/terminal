@@ -361,6 +361,20 @@ fn scrolled_frame_stays_when_output_arrives() {
     assert_eq!(first_row(&frame(&vt)), "1");
 }
 
+#[test]
+fn top_without_history_follows_new_output() {
+    let mut vt = Vt::new(3, 20, THEME, SCROLLBACK, channel().0).unwrap();
+    vt.write(b"1");
+
+    Keyboard::new()
+        .unwrap()
+        .scroll(&mut vt, Scroll::Top)
+        .unwrap();
+    vt.write(b"\r\n2\r\n3\r\n4");
+
+    assert_eq!(first_row(&frame(&vt)), "2");
+}
+
 fn frame(vt: &Vt) -> Frame {
     capture(vt, WAIT).unwrap().frame
 }

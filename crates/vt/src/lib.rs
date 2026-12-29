@@ -131,7 +131,8 @@ impl Vt {
             Scroll::Wheel(lines) => ScrollViewport::Delta(lines),
             Scroll::PageUp => ScrollViewport::Delta(-page),
             Scroll::PageDown => ScrollViewport::Delta(page),
-            Scroll::Top => ScrollViewport::Top,
+            // `ScrollViewport::Top` stays at the top, also when there is no history yet.
+            Scroll::Top => ScrollViewport::Delta(-(self.terminal.scrollback_rows()? as isize)),
             Scroll::Bottom => ScrollViewport::Bottom,
         })
     }
