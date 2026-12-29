@@ -1,10 +1,12 @@
 mod frame;
+mod shared;
 
 use std::sync::mpsc::Sender;
 
 use libghostty_vt::{Terminal, color::Rgb, effect::OnPtyWrite, error::Result};
 
 pub use frame::{Camera, Cell, Frame, Position};
+pub use shared::SharedVt;
 
 pub struct Vt {
     terminal: Terminal<'static>,
