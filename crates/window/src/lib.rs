@@ -595,7 +595,7 @@ fn text_color(frame: &Frame, row: usize, column: usize, faint: f32) -> Hsla {
     let under_block = frame.cursor.is_some_and(|cursor| {
         cursor.shape == CursorShape::Block
             && cursor.row as usize == row
-            && (cursor.column..cursor.column + cursor.width).contains(&(column as u16))
+            && cursor_columns(&cursor).contains(&column)
     });
     let mut color = rgb(if under_block {
         cell.background
@@ -739,16 +739,20 @@ fn draw_backgrounds(
     }
 }
 
+fn cursor_columns(cursor: &Cursor) -> Range<usize> {
+    let (column, width) = match cursor.shape {
+        CursorShape::Block | CursorShape::Hollow => {
+            (cursor.character_column, cursor.character_width)
+        }
+        CursorShape::Bar | CursorShape::Underline => (cursor.column, 1),
+    };
+    usize::from(column)..usize::from(column + width)
+}
+
 fn draw_cursor(cursor: &Cursor, cell: Size<Pixels>, bounds: Bounds<Pixels>, window: &mut Window) {
     let thickness = (cell.width / 8.).max(px(1.));
-    let column = cursor.column as usize;
-    let mut area = grid_area(
-        cursor.row as usize,
-        column..column + cursor.width as usize,
-        cell,
-        bounds,
-        window,
-    );
+    let columns = cursor_columns(cursor);
+    let mut area = grid_area(cursor.row as usize, columns, cell, bounds, window);
     match cursor.shape {
         CursorShape::Block => {}
         CursorShape::Bar => area.size.width = thickness,

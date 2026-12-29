@@ -1,4 +1,4 @@
-use std::{cell::Cell, rc::Rc, time::Duration};
+use std::{cell::Cell, rc::Rc, sync::mpsc, time::Duration};
 
 use gpui::{Modifiers, TestAppContext, VisualTestContext, WindowHandle};
 
@@ -211,6 +211,39 @@ fn one_notch_of_the_wheel_is_one_event_for_the_program() {
         .unwrap();
 
     assert_eq!(events.get(), 1);
+}
+
+#[test]
+fn hollow_cursor_covers_a_wide_character() {
+    for shape in [CursorShape::Block, CursorShape::Bar, CursorShape::Underline] {
+        for column in ["\x1b[2G", "\x1b[3G"] {
+            let cursor = cursor_after(shape, &format!("a中{column}"));
+            let hollow = InactiveCursor::Hollow.apply(cursor).unwrap();
+            assert_eq!(cursor_columns(&hollow), 1..3, "{shape:?}");
+        }
+    }
+}
+
+fn cursor_after(cursor_shape: CursorShape, output: &str) -> Option<Cursor> {
+    let theme = vt::Theme {
+        foreground: 0xffffff,
+        background: 0,
+        palette: [0; 16],
+        cursor_color: 0xffffff,
+        cursor_shape,
+        selection: 0x444444,
+        selection_text: 0xffffff,
+    };
+    let scrollback = vt::Scrollback {
+        lines: 0,
+        bottom_on_typing: false,
+        bottom_on_output: false,
+        wheel_as_arrows: false,
+    };
+    let mut vt = vt::Vt::new(3, 10, theme, scrollback, mpsc::channel().0).unwrap();
+    vt.write(output.as_bytes());
+    let vt = vt::SharedVt::new(vt);
+    vt::capture(vt.lock(), Duration::ZERO).unwrap().frame.cursor
 }
 
 fn empty_capture() -> Capture {

@@ -96,7 +96,8 @@ fn frame_keeps_what_was_captured() {
         Some(Cursor {
             row: 0,
             column: 2,
-            width: 1,
+            character_column: 2,
+            character_width: 1,
             shape: CursorShape::Bar,
             color: 0xffcc00,
         })
@@ -463,11 +464,14 @@ fn wide_character_is_selected_completely() {
 fn block_cursor_covers_a_wide_character() {
     let mut vt = Vt::new(3, 10, THEME, SCROLLBACK, channel().0).unwrap();
     vt.write("\x1b[2 qa中".as_bytes());
-    let cursor = |vt: &Vt| frame(vt).cursor.map(|cursor| (cursor.column, cursor.width));
+    let cursor = |vt: &Vt| {
+        let cursor = frame(vt).cursor.unwrap();
+        (cursor.character_column, cursor.character_width)
+    };
 
     for column in [b"\x1b[2G", b"\x1b[3G"] {
         vt.write(column);
-        assert_eq!(cursor(&vt), Some((1, 2)));
+        assert_eq!(cursor(&vt), (1, 2));
     }
 }
 
