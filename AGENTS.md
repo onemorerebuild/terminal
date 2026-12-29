@@ -1,3 +1,15 @@
+# HOW WE WORK:
+
+   - Read PLAN.md and ARCHITECTURE.md before the first ticket.
+   - Every ticket: short spec in the chat, wait for approval, then build.
+   - Build on `ticket/<number>-<name>`, made from the feature branch.
+   - A ticket with a human test is only merged after I tested it.
+   - Nothing personal is fixed in the code: fonts, colors and programs are settings,
+ without hidden defaults.
+   - Measure before you name a cause. Say it when you were wrong.
+   - New ideas become a ticket, but not on tickets/ORDER.md until I say so.
+   - Explain in simple words, with an example.
+
 # RULES:
 
 - One item get's build. Verified and committed.
