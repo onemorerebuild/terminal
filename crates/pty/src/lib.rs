@@ -1,4 +1,8 @@
-use std::{io, os::fd::OwnedFd};
+use std::{
+    io,
+    os::fd::OwnedFd,
+    process::{Child, Command},
+};
 
 use rustix::{
     pty::{OpenptFlags, ioctl_tiocgptpeer, openpt, unlockpt},
@@ -6,8 +10,7 @@ use rustix::{
 };
 
 pub struct Pty {
-    pub terminal: OwnedFd,
-    pub shell: OwnedFd,
+    terminal: OwnedFd,
 }
 
 pub struct Size {
@@ -27,14 +30,22 @@ impl Pty {
     }
 }
 
-pub fn open() -> io::Result<Pty> {
+pub fn open() -> io::Result<(Pty, OwnedFd)> {
     let flags = OpenptFlags::RDWR | OpenptFlags::NOCTTY | OpenptFlags::CLOEXEC;
 
     let terminal = openpt(flags)?;
     unlockpt(&terminal)?;
     let shell = ioctl_tiocgptpeer(&terminal, flags)?;
 
-    Ok(Pty { terminal, shell })
+    Ok((Pty { terminal }, shell))
+}
+
+pub fn spawn(shell: OwnedFd, mut command: Command) -> io::Result<Child> {
+    command
+        .stdin(shell.try_clone()?)
+        .stdout(shell.try_clone()?)
+        .stderr(shell)
+        .spawn()
 }
 
 #[cfg(test)]
@@ -43,9 +54,9 @@ mod tests {
 
     #[test]
     fn terminal_reads_what_shell_writes() {
-        let pty = open().unwrap();
+        let (pty, shell) = open().unwrap();
 
-        rustix::io::write(&pty.shell, b"hello").unwrap();
+        rustix::io::write(&shell, b"hello").unwrap();
 
         let mut buffer = [0; 16];
         let length = rustix::io::read(&pty.terminal, &mut buffer).unwrap();
@@ -54,7 +65,7 @@ mod tests {
 
     #[test]
     fn shell_sees_the_size() {
-        let pty = open().unwrap();
+        let (pty, shell) = open().unwrap();
 
         pty.resize(Size {
             rows: 30,
@@ -62,7 +73,18 @@ mod tests {
         })
         .unwrap();
 
-        let winsize = rustix::termios::tcgetwinsize(&pty.shell).unwrap();
+        let winsize = rustix::termios::tcgetwinsize(&shell).unwrap();
         assert_eq!((winsize.ws_row, winsize.ws_col), (30, 100));
+    }
+
+    #[test]
+    fn command_runs_on_the_pty() {
+        let (_pty, shell) = open().unwrap();
+        let mut command = Command::new("sh");
+        command.args(["-c", "test -t 0 && test -t 1 && test -t 2"]);
+
+        let status = spawn(shell, command).unwrap().wait().unwrap();
+
+        assert!(status.success());
     }
 }
