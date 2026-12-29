@@ -1,20 +1,57 @@
 # terminal
 
-**One place for your work, instead of ten tools tied together.**
+**One place for my work, instead of ten tools tied together.**
 
 ![The terminal](docs/screenshot.png)
 
-## Why
+## Why?
 
-A terminal. tmux inside it. A plugin to restore your sessions, another one for the clipboard, a script that ties it to your editor, and a config file for each of them. Every part is fine on its own. Together they break, and always when you need them.
+Because I am done with tying things together.
 
-And every tool has its own way of doing things that you have to follow.
+My setup was a terminal with tmux inside it. Around that came plugins, scripts and workarounds, such as one that moves the status line of my editor into tmux. Each of them has its own config file, its own keys and its own idea of how I should work. Each of them is fine. It is the space between them where things break.
 
-We are tired of that. So we build it once, as one whole: the parts know each other, and you decide how it behaves.
+A real example: closing my editor took a full second, every time. The editor was not slow. A status line plugin saw a variable that tmux had left behind, believed it was running inside tmux, and waited for an answer that never came. Three good tools, one second of nothing, and no clue where it came from.
 
-## Where this goes
+That is what a pile of loose parts does. Nobody is wrong, and it still does not work. And when I want something different, I first have to learn how that one tool wants it to be done.
 
-Your work should not live inside a window. Close a terminal, and everything in it is gone. tmux solves that by putting a terminal inside your terminal. We think it belongs underneath.
+So I am building it as one thing. The parts know each other, and I decide how it behaves.
+
+## What it is now
+
+A complete terminal for Linux, written from scratch around a proven engine.
+
+- **It is fast.** Everything is drawn on the GPU. A full screen takes about 4 milliseconds on my machine.
+- **It draws what programs mean.** True color, ligatures, emoji, curly underlines in their own color, and table lines that connect without gaps. A program that redraws its screen does not flicker.
+- **It works with the mouse and without it.** Select, copy, paste, scroll back, search and open links. Programs such as `nvim` and `tmux` get the mouse when they ask for it.
+- **It fits in the desktop.** Notifications when something is done, a title that follows the program, and a clipboard that also works over `ssh`.
+- **It asks before it does something stupid.** Pasting several lines into a program that would run them at once gives a question first.
+
+## Everything is a setting
+
+This is the rule I care about most. If I can see it or feel it, I can change it: the font and the colors, but also how long a cursor blinks, how far one notch of the wheel scrolls, whether typing jumps back to the bottom, and which programs may touch the clipboard.
+
+Only what is different has to be written down, in `~/.config/terminal/config.toml`:
+
+```toml
+[font]
+family = "JetBrains Mono"
+size = 14
+
+[cursor]
+shape = "bar"
+blink = false
+
+[scrollback]
+wheel_lines = 5
+```
+
+The rest keeps its default. [`config.toml`](config.toml) shows every setting there is. A typing mistake is not ignored: the terminal says what is wrong, and on which line.
+
+## Where it is going
+
+A window is a bad place to keep work. Close it, and everything inside is gone. tmux solves that by running a terminal inside the terminal. That works, but it also means that everything passes through two of them, and that they have to agree on colors, keys, the mouse and the clipboard.
+
+I want to turn that around. The work belongs in a core underneath, and a window only looks at it.
 
 ```
               ┌── a window
@@ -23,17 +60,15 @@ Your work should not live inside a window. Close a terminal, and everything in i
               └── something that does not exist yet
 ```
 
-One core keeps running and owns your work. Everything around it is a way to look at it, and can come and go.
+1. **The terminal.** Done, this is v0.1.0.
+2. **The core.** It keeps running when the window closes. Splits, tabs and sessions live there. When it can do everything I use tmux for, tmux can go.
+3. **More than a terminal.** A core that looks after my work does not have to stop at shells. I do not know yet what that becomes, and that is the fun part.
 
-1. **Now: a terminal of our own.** Fast, complete, and every choice is a setting. This is v0.1.0.
-2. **Next: the core.** Splits, tabs and sessions that stay alive. tmux can go, without losing what it can do.
-3. **Then: more than a terminal.** A core that owns your work does not have to stop at shells. What that becomes, we find out by building it.
-
-We go step by step, and every step has to work before the next one starts.
+I started this for myself. In the end I hope it is useful for everyone who recognizes the first part of this page.
 
 ## Try it
 
-Linux with Wayland. You need [Nix](https://nixos.org/download) and [devenv](https://devenv.sh), they take care of the rest.
+It runs on Linux with Wayland. [Nix](https://nixos.org/download) and [devenv](https://devenv.sh) take care of everything it needs:
 
 ```sh
 git clone https://github.com/onemorerebuild/terminal
@@ -41,26 +76,10 @@ cd terminal
 devenv shell -- start
 ```
 
-It is early. Expect things to change.
+The first time it builds everything, so that takes a few minutes. After that it starts right away.
 
-## Make it yours
+It is young. Things will change, and some of them will break.
 
-Write down only what you want different, in `~/.config/terminal/config.toml`:
+## Built with
 
-```toml
-[font]
-family = "JetBrains Mono"
-
-[shortcuts]
-search = ["ctrl-shift-f"]
-```
-
-[`config.toml`](config.toml) has every setting with its default. If something you see or feel is not in there, that is a bug.
-
-## Under the hood
-
-Rust, drawn on the GPU with [GPUI](https://github.com/zed-industries/gpui), with [libghostty-vt](https://github.com/ghostty-org/ghostty) as the terminal engine. The parts that run your shell know nothing about the window, so that they can move into the core.
-
-[ARCHITECTURE.md](ARCHITECTURE.md) explains how it fits together, [WORKFLOW.md](WORKFLOW.md) how we build it.
-
-[MIT](LICENSE)
+[Rust](https://rust-lang.org), [GPUI](https://github.com/zed-industries/gpui) for the window, and [libghostty-vt](https://github.com/ghostty-org/ghostty), the engine of Ghostty, for everything a terminal has to understand.
