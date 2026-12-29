@@ -139,6 +139,25 @@ fn unknown_key_name_is_named() {
 }
 
 #[test]
+fn key_name_that_is_never_pressed_is_unknown() {
+    for key in ["A", "é"] {
+        let error = parse(&VALID.replace("ctrl-plus", &format!("ctrl-{key}"))).unwrap_err();
+
+        assert!(
+            error.contains(&format!("unknown key name `{key}`")),
+            "{error}"
+        );
+    }
+}
+
+#[test]
+fn shift_with_a_symbol_is_refused() {
+    let error = parse(&VALID.replace("ctrl-plus", "ctrl-shift-plus")).unwrap_err();
+
+    assert!(error.contains("`shift` only works with"), "{error}");
+}
+
+#[test]
 fn missing_file_is_named() {
     let error = load(Path::new("/missing/config.toml")).unwrap_err();
 

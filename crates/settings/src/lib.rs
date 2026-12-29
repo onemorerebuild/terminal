@@ -122,6 +122,12 @@ fn parse_shortcut(text: &str) -> Result<Shortcut, String> {
             _ => return Err(format!("unknown modifier `{modifier}` in `{text}`")),
         }
     }
+    // The window reports `+`, not shift and `=`.
+    if shortcut.shift && matches!(shortcut.key.as_bytes(), [key] if !key.is_ascii_lowercase()) {
+        return Err(format!(
+            "`shift` only works with a letter or a named key, not in `{text}`"
+        ));
+    }
     Ok(shortcut)
 }
 
@@ -132,7 +138,7 @@ fn key_name(name: &str) -> Result<String, String> {
         "space" | "enter" | "backspace" | "tab" | "escape" | "up" | "down" | "left" | "right"
         | "home" | "end" | "pageup" | "pagedown" | "insert" | "delete" | "f1" | "f2" | "f3"
         | "f4" | "f5" | "f6" | "f7" | "f8" | "f9" | "f10" | "f11" | "f12" => Ok(name.into()),
-        _ if name.chars().count() == 1 => Ok(name.into()),
+        _ if matches!(name.as_bytes(), [b'!'..=b'@' | b'['..=b'~']) => Ok(name.into()),
         _ => Err(format!("unknown key name `{name}`")),
     }
 }
