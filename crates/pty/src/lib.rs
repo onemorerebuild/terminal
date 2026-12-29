@@ -67,6 +67,8 @@ pub fn spawn(shell: OwnedFd, mut command: Command) -> io::Result<Child> {
 
 #[cfg(test)]
 mod tests {
+    use std::{os::unix::process::ExitStatusExt, path::Path};
+
     use super::*;
 
     #[test]
@@ -147,5 +149,32 @@ mod tests {
 
         let expected: String = (1..=100_000).map(|line| format!("{line}\r\n")).collect();
         assert!(output == expected.as_bytes());
+    }
+
+    #[test]
+    fn exit_is_noticed_while_background_process_runs() {
+        let (pty, shell) = open().unwrap();
+        let mut command = Command::new("sh");
+        command.args(["-c", "set -m; sleep 5 & echo $!; exit 7"]);
+        let mut child = spawn(shell, command).unwrap();
+        let mut buffer = [0; 16];
+        let length = pty.read(&mut buffer).unwrap();
+        let background_pid = str::from_utf8(&buffer[..length]).unwrap().trim();
+
+        let status = child.wait().unwrap();
+
+        assert_eq!(status.code(), Some(7));
+        assert!(Path::new("/proc").join(background_pid).exists());
+    }
+
+    #[test]
+    fn crash_is_noticed() {
+        let (_pty, shell) = open().unwrap();
+        let mut command = Command::new("sh");
+        command.args(["-c", "kill -KILL $$"]);
+
+        let status = spawn(shell, command).unwrap().wait().unwrap();
+
+        assert_eq!(status.signal(), Some(9));
     }
 }
