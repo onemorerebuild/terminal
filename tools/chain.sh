@@ -6,7 +6,6 @@ set -euo pipefail
 repo=$(git rev-parse --show-toplevel)
 trees=~/.worktrees/$(basename "$repo")
 base=feature/terminal
-export CARGO_TARGET_DIR=$trees/target
 
 for item in "$@"; do
   if ! git -C "$repo" show "$base:tickets/$item.md" | grep -qx 'status: Approved'; then
