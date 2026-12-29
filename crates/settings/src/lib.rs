@@ -1,6 +1,9 @@
 use std::{fs, num::NonZeroU64, path::Path};
 
 use serde::{Deserialize, Deserializer, de::Error};
+use toml::de::{DeTable, DeValue, Deserializer as TomlDeserializer};
+
+const DEFAULTS: &str = include_str!("../../../config.toml");
 
 #[derive(Debug, Deserialize)]
 pub struct Settings {
@@ -236,7 +239,29 @@ pub fn load(path: &Path) -> Result<Settings, String> {
 }
 
 fn parse(text: &str) -> Result<Settings, String> {
-    toml::from_str(text).map_err(|error| error.to_string())
+    let mut settings = DeTable::parse(DEFAULTS).map_err(|error| error.to_string())?;
+    let user = DeTable::parse(text).map_err(|error| error.to_string())?;
+    overlay(settings.get_mut(), user.into_inner());
+    Settings::deserialize(TomlDeserializer::from(settings)).map_err(|mut error| {
+        error.set_input(Some(text));
+        error.to_string()
+    })
+}
+
+fn overlay<'a>(defaults: &mut DeTable<'a>, user: DeTable<'a>) {
+    for (key, mut value) in user {
+        match (
+            defaults.get_mut(&key).map(|default| default.get_mut()),
+            value.get_mut(),
+        ) {
+            (Some(DeValue::Table(defaults)), DeValue::Table(user)) => {
+                overlay(defaults, std::mem::take(user));
+            }
+            _ => {
+                defaults.insert(key, value);
+            }
+        }
+    }
 }
 
 fn thickness<'de, D: Deserializer<'de>>(deserializer: D) -> Result<f32, D::Error> {
