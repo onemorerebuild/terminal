@@ -58,8 +58,13 @@ pub fn open() -> io::Result<(Pty, OwnedFd)> {
     Ok((Pty { terminal }, shell))
 }
 
+const OUTER_TERMINAL: [&str; 4] = ["TERM_PROGRAM", "TERM_PROGRAM_VERSION", "TMUX", "TMUX_PANE"];
+
 pub fn shell_command(program: &str, term: &str) -> Command {
     let mut command = Command::new(program);
+    for name in OUTER_TERMINAL {
+        command.env_remove(name);
+    }
     command.env("TERM", term);
     command
 }
