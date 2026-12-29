@@ -18,3 +18,6 @@ color = "#d8dee9"
 program = "zsh"
 term = "xterm-256color"
 close_on_exit = true
+
+[drawing]
+wait_milliseconds = 1000  # draw anyway when a program stays busy

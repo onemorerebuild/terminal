@@ -21,6 +21,9 @@ const VALID: &str = r##"
     program = "zsh"
     term = "xterm-256color"
     close_on_exit = true
+
+    [drawing]
+    wait_milliseconds = 1000
 "##;
 
 #[test]
@@ -95,6 +98,16 @@ fn reads_shell() {
         close_on_exit: true,
     };
     assert_eq!(settings.shell, expected);
+}
+
+#[test]
+fn reads_drawing() {
+    let settings = parse(VALID).unwrap();
+
+    let expected = Drawing {
+        wait_milliseconds: 1000,
+    };
+    assert_eq!(settings.drawing, expected);
 }
 
 #[test]

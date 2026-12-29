@@ -7,12 +7,13 @@ use std::{
         mpsc::{Receiver, channel},
     },
     thread,
+    time::Duration,
 };
 
 use async_channel::Sender;
 use pty::Pty;
 use settings::Settings;
-use vt::{Camera, CursorShape, Keyboard, SharedVt, Theme, Vt};
+use vt::{CursorShape, Keyboard, SharedVt, Theme, Vt};
 use window::{GridSize, Session, Style};
 
 fn main() {
@@ -73,12 +74,12 @@ fn start_session(settings: &Settings, size: GridSize) -> Session {
         }
     });
 
-    let mut camera = Camera::new().unwrap();
+    let wait = Duration::from_millis(settings.drawing.wait_milliseconds);
     let mut keyboard = Keyboard::new().unwrap();
     Session {
         capture: Box::new({
             let vt = vt.clone();
-            move || camera.capture(vt.lock()).unwrap()
+            move || vt::capture(vt.lock(), wait).unwrap()
         }),
         resize: Box::new({
             let vt = vt.clone();

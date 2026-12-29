@@ -2,10 +2,13 @@ use std::sync::Arc;
 
 use parking_lot::{Mutex, MutexGuard};
 
-use crate::Vt;
+use crate::{Vt, frame::Camera};
 
 // SAFETY: libghostty-vt allows any thread, as long as only one uses the terminal at a time.
 unsafe impl Send for Vt {}
+
+// SAFETY: the same holds for the render state, which is only used behind its lock.
+unsafe impl Send for Camera {}
 
 #[derive(Clone)]
 pub struct SharedVt(Arc<Mutex<Vt>>);
