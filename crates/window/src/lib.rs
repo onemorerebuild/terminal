@@ -1,7 +1,7 @@
 use async_channel::Receiver;
 use gpui::{
-    App, Bounds, Context, Font, Pixels, Size, TextAlign, TextRun, Window, WindowOptions, canvas,
-    div, font, point, prelude::*, px, rgb,
+    App, Bounds, Context, FocusHandle, Font, KeyDownEvent, Pixels, Size, TextAlign, TextRun,
+    Window, WindowOptions, canvas, div, font, point, prelude::*, px, rgb,
 };
 use vt::Frame;
 
@@ -20,6 +20,7 @@ pub struct GridSize {
 pub struct Session {
     pub capture: Box<dyn FnMut() -> Frame>,
     pub resize: Box<dyn FnMut(GridSize)>,
+    pub type_text: Box<dyn FnMut(String)>,
     pub redraw: Receiver<()>,
 }
 
@@ -29,6 +30,7 @@ struct TerminalView {
     background: u32,
     size: Option<GridSize>,
     session: Option<Session>,
+    focus: FocusHandle,
 }
 
 impl TerminalView {
@@ -54,6 +56,14 @@ impl TerminalView {
         }
     }
 
+    fn key_down(&mut self, event: &KeyDownEvent) {
+        if let Some(session) = &mut self.session
+            && let Some(text) = event.keystroke.key_char.clone()
+        {
+            (session.type_text)(text);
+        }
+    }
+
     fn grid_size(&self, window: &Window) -> GridSize {
         let cell = cell_size(&self.font, self.font_size, window);
         let viewport = window.viewport_size();
@@ -66,22 +76,27 @@ impl TerminalView {
 }
 
 impl Render for TerminalView {
-    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let frame = self.session.as_mut().map(|session| (session.capture)());
         let font = self.font.clone();
         let font_size = self.font_size;
 
-        div().size_full().bg(rgb(self.background)).child(
-            canvas(
-                |_, _, _| {},
-                move |bounds, _, window, cx| {
-                    if let Some(frame) = frame {
-                        draw_text(&frame, &font, font_size, bounds, window, cx);
-                    }
-                },
+        div()
+            .size_full()
+            .bg(rgb(self.background))
+            .track_focus(&self.focus)
+            .on_key_down(cx.listener(|view, event, _, _| view.key_down(event)))
+            .child(
+                canvas(
+                    |_, _, _| {},
+                    move |bounds, _, window, cx| {
+                        if let Some(frame) = frame {
+                            draw_text(&frame, &font, font_size, bounds, window, cx);
+                        }
+                    },
+                )
+                .size_full(),
             )
-            .size_full(),
-        )
     }
 }
 
@@ -130,17 +145,11 @@ fn cell_size(font: &Font, font_size: Pixels, window: &Window) -> Size<Pixels> {
 }
 
 pub fn run(style: Style, start: impl FnOnce(GridSize) -> Session + 'static) {
-    let view = TerminalView {
-        font: font(style.font_family),
-        font_size: px(style.font_size),
-        background: style.background,
-        size: None,
-        session: None,
-    };
-
-    gpui_platform::application().run(|cx: &mut App| {
-        let window = cx.open_window(WindowOptions::default(), |window, cx| {
+    gpui_platform::application().run(move |cx: &mut App| {
+        let window = cx.open_window(WindowOptions::default(), move |window, cx| {
             cx.new(|cx| {
+                let focus = cx.focus_handle();
+                focus.focus(window, cx);
                 // The desktop decides the real size before the first frame.
                 cx.on_next_frame(window, |view: &mut TerminalView, window, cx| {
                     view.start(start, view.grid_size(window), cx);
@@ -149,7 +158,14 @@ pub fn run(style: Style, start: impl FnOnce(GridSize) -> Session + 'static) {
                     view.resize(view.grid_size(window));
                 })
                 .detach();
-                view
+                TerminalView {
+                    font: font(style.font_family),
+                    font_size: px(style.font_size),
+                    background: style.background,
+                    size: None,
+                    session: None,
+                    focus,
+                }
             })
         });
         cx.spawn(async move |_| window.await.unwrap()).detach();
