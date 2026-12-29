@@ -1,0 +1,68 @@
+# ARCHITECTURE
+
+One Cargo workspace. Each part is a crate in `crates/`, created when its first ticket needs it.
+Versions are pinned in the root `Cargo.toml`.
+
+| Crate | Uses | Owns |
+|---|---|---|
+| `terminal` | the crates below | The program: starts and connects the parts |
+| `pty` | rustix | The PTY and the shell process |
+| `vt` | libghostty-vt | The terminal state: grid, cursor, colours, scrollback |
+| `window` | GPUI | The window, drawing, keyboard and mouse |
+| `settings` | serde, toml | The settings file and its defaults, from `config.toml`. Finds the installed font with fontconfig (`fc-match`, `fc-list`) |
+
+`pty` and `vt` never depend on `window`.
+
+# Overview:
+
+```
+Cargo.toml          workspace: members, shared versions
+Cargo.lock          one for everything
+crates/
+  terminal/         the program: starts and connects the parts
+    src/main.rs
+  pty/              rustix: PTY and shell process
+    src/lib.rs
+  vt/               libghostty-vt: grid, cursor, scrollback
+    src/lib.rs
+  window/           GPUI: window, drawing, keyboard
+    src/lib.rs
+  settings/         serde, toml: settings file
+    src/lib.rs
+```
+
+# Data flow
+
+```
+Output:  shell -> pty -> vt -> window
+Input:   window -> vt -> pty -> shell
+Replies: vt -> pty -> shell
+Clipboard: vt -> window, and for a read: window -> pty -> shell
+Links:   vt -> window, and a click: terminal -> the program that opens it
+Alerts:  vt -> window -> the desktop, or terminal -> the bell command
+Search:  window -> vt
+Resize:  window -> vt and pty
+```
+
+- `pty` only passes on raw bytes.
+- `vt` turns output into terminal state, and keys, the mouse and focus into bytes.
+- `window` draws a copy of one frame, taken from `vt`.
+- When a program starts drawing, `vt` keeps the last complete frame and gives that one until the program is done.
+- `terminal` connects the crates. Only `window` uses another crate: the types `Frame`, `Capture`, `KeyPress`, `Scroll`, `Select`, `Pointer`, `MouseEvent`, `MouseAction`, `MouseButton`, `ClipboardRequest`, `Alert`, `Link` and `Find` of `vt`.
+
+# Threads
+
+| Thread | Runs |
+|---|---|
+| main | `window`: draws frames, handles keys and resize |
+| reader | Reads from `pty` and feeds the bytes to `vt` |
+| writer | Writes bytes to `pty` |
+| waiter | Waits until the shell exits |
+
+- `vt` is shared between main and reader, behind one fair lock: whoever waits gets the next turn.
+- reader holds the lock for one chunk of output at a time. That includes the copy of a frame when a program starts drawing.
+- main holds the lock only to update its frame, read the title, find a link, search, encode a key, the mouse or focus, scroll, select, copy, paste or resize.
+- Nobody draws, reads from `pty` or writes to `pty` while holding the lock.
+- main and reader send bytes for the shell to writer through a channel.
+- reader tells main when there is something new to draw, what programs want from the clipboard, and their bell and notifications.
+- waiter tells main when the shell has exited, also when background processes still run.

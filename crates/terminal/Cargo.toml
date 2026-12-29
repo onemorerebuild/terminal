@@ -1,0 +1,11 @@
+[package]
+name = "terminal"
+version = "0.1.0"
+edition.workspace = true
+
+[dependencies]
+async-channel.workspace = true
+pty.workspace = true
+settings.workspace = true
+vt.workspace = true
+window.workspace = true

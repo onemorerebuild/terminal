@@ -1,0 +1,95 @@
+# Every default. Your own file only needs what is different.
+
+[window]
+title = "terminal"
+title_from_programs = true  # show the title that a program sets
+
+[font]
+family = "monospace"    # the one your system has chosen, or the name of an installed font
+size = 18
+underline_thickness = 1
+faint = 0.5          # strength of faint text
+step = 1             # change per shortcut
+draw_boxes = true    # draw lines, blocks and arrows ourselves, not with the font
+ligatures = true     # draw characters such as -> as one shape, if the font can
+ligature_under_cursor = false # false: separate characters under the cursor
+
+[colors]
+foreground = "#d8dee9"
+background = "#1e222a"
+normal = ["#3b4252", "#bf616a", "#a3be8c", "#ebcb8b", "#81a1c1", "#b48ead", "#88c0d0", "#e5e9f0"]
+bright = ["#4c566a", "#bf616a", "#a3be8c", "#ebcb8b", "#81a1c1", "#b48ead", "#8fbcbb", "#eceff4"]
+selection = "#434c5e"
+selection_text = "#eceff4"
+match = "#ebcb8b"   # found by the search
+match_current = "#d08770" # the match you are at
+
+[cursor]
+shape = "block"
+color = "#d8dee9"
+inactive = "hollow" # in a window that is not active: hollow, same or hidden
+blink = true        # programs can switch it on and off
+blink_milliseconds = 500
+thickness = 2       # of the bar and the underline
+
+[shell]
+program = "zsh"
+term = "xterm-256color"
+close_on_exit = true
+
+[drawing]
+wait_milliseconds = 1000  # draw anyway when a program stays busy
+
+[scrollback]
+lines = 10000
+wheel_lines = 3
+bottom_on_typing = true
+bottom_on_output = false
+wheel_as_arrows = true
+
+[paste]
+confirm = "unsafe"     # ask before several lines: always, never or unsafe
+middle_click = true    # paste the selected text
+
+[clipboard]
+programs_write = true  # programs can copy, also over ssh
+programs_read = false  # programs can see what you copied
+
+[mouse]
+programs = true           # pass the mouse on to programs that ask for it
+select_modifier = "shift" # held down, the mouse selects: shift, ctrl, alt or super
+hide_while_typing = true  # hide the mouse pointer
+
+[links]
+modifier = "ctrl"      # held down, the mouse points at links: ctrl, alt, shift, super or none
+open_with = "xdg-open" # program that opens a link
+
+[shortcuts]
+font_larger = ["ctrl-plus", "ctrl-equal", "ctrl-numpad_plus"]
+font_smaller = ["ctrl-minus", "ctrl-numpad_minus"]
+font_reset = ["ctrl-0"]
+page_up = ["shift-pageup"]
+page_down = ["shift-pagedown"]
+top = ["shift-home"]
+bottom = ["shift-end"]
+copy = ["ctrl-shift-c"]
+paste = ["ctrl-shift-v"]
+search = ["ctrl-shift-f"]
+search_previous = ["enter"]   # only while searching, toward older output
+search_next = ["shift-enter"] # only while searching
+
+[search]
+ignore_case = true
+bottom_on_close = true   # escape goes back to the bottom
+
+[notifications]
+bell = "attention"     # attention, command or nothing
+bell_command = ""      # for `command`, run by sh, it can play a sound
+programs = true        # show notifications of programs
+when_active = false    # also when the window is active
+
+[selection]
+copy_on_select = false
+clear_on_typing = true
+word_separators = " \t'\"`|:;,()[]{}<>"
+scroll_milliseconds = 50  # one line while selecting past the edge
