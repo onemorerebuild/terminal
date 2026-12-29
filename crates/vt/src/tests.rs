@@ -559,6 +559,16 @@ fn focus_becomes_bytes_when_the_program_asks() {
     assert_eq!(vt.focus(true).unwrap(), b"");
 }
 
+#[test]
+fn title_from_a_program_is_passed_on() {
+    let mut vt = Vt::new(3, 20, THEME, SCROLLBACK, channel().0).unwrap();
+    assert_eq!(vt.title().unwrap(), None);
+
+    vt.write(b"\x1b]2;nvim\x07");
+
+    assert_eq!(vt.title().unwrap(), Some("nvim".into()));
+}
+
 fn frame(vt: &Vt) -> Frame {
     capture(vt, WAIT).unwrap().frame
 }

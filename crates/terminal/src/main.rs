@@ -20,6 +20,7 @@ fn main() {
     let settings = settings::load(&settings_path()).unwrap_or_else(|error| stop_with(&error));
 
     let style = Style {
+        title: settings.window.title.clone(),
         font_family: settings.font.family.clone(),
         font_size: settings.font.size,
         underline_thickness: settings.font.underline_thickness,
@@ -144,10 +145,15 @@ fn start_session(settings: &Settings, size: GridSize) -> Session {
         settings::PasteConfirm::Never => PasteConfirm::Never,
         settings::PasteConfirm::Unsafe => PasteConfirm::Unsafe,
     };
+    let title_from_programs = settings.window.title_from_programs;
     Session {
         capture: Box::new({
             let vt = vt.clone();
             move || vt::capture(vt.lock(), wait).unwrap()
+        }),
+        title: Box::new({
+            let vt = vt.clone();
+            move || vt.lock().title().unwrap().filter(|_| title_from_programs)
         }),
         resize: Box::new({
             let vt = vt.clone();

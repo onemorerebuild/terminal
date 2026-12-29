@@ -26,13 +26,37 @@ fn output_after_the_window_closed_is_ignored() {
     let (redraw_sender, redraw) = async_channel::bounded(1);
     window
         .update(&mut cx, |_, window, cx| {
-            redraw_when_told(redraw, cx);
+            redraw_when_told(redraw, window, cx);
             window.remove_window();
         })
         .unwrap();
 
     redraw_sender.try_send(()).unwrap();
     cx.run_until_parked();
+}
+
+#[test]
+fn title_follows_the_program_while_the_terminal_is_not_drawn() {
+    let mut cx = TestAppContext::single();
+    let window = open_window(&mut cx);
+    let _view = window.root(&mut cx).unwrap();
+    let (redraw_sender, redraw) = async_channel::bounded(1);
+    window
+        .update(&mut cx, |view, window, cx| {
+            view.session = Some(Session {
+                title: Box::new(|| Some("nvim".into())),
+                ..session()
+            });
+            redraw_when_told(redraw, window, cx);
+            window.replace_root(cx, |_, _| gpui::Empty);
+        })
+        .unwrap();
+
+    redraw_sender.try_send(()).unwrap();
+    cx.run_until_parked();
+
+    let mut cx = VisualTestContext::from_window(window.into(), &cx);
+    assert_eq!(cx.window_title(), Some("nvim".into()));
 }
 
 #[test]
@@ -259,6 +283,7 @@ fn empty_capture() -> Capture {
 fn session() -> Session {
     Session {
         capture: Box::new(empty_capture),
+        title: Box::new(|| None),
         resize: Box::new(|_| {}),
         press_key: Box::new(|_| {}),
         scroll: Box::new(|_| {}),
@@ -286,6 +311,8 @@ fn shortcut(key: &str) -> Shortcut {
 
 fn open_window(cx: &mut TestAppContext) -> WindowHandle<TerminalView> {
     cx.add_window(|_, cx| TerminalView {
+        configured_title: String::new(),
+        title: String::new(),
         text: TextStyle {
             font: font("monospace"),
             font_size: px(14.),

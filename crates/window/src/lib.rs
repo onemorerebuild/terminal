@@ -7,8 +7,8 @@ use gpui::{
     App, BorderStyle, Bounds, ClipboardItem, Context, CursorHideMode, DispatchPhase, Entity,
     FocusHandle, Font, Hsla, KeyDownEvent, Keystroke, Modifiers, MouseButton, MouseDownEvent,
     MouseMoveEvent, MouseUpEvent, Pixels, Point, PromptLevel, ScrollDelta, ScrollEvent, Size, Task,
-    TextAlign, TextRun, UnderlineStyle, Window, WindowOptions, canvas, div, fill, font, outline,
-    point, prelude::*, px, rgb, size,
+    TextAlign, TextRun, TitlebarOptions, UnderlineStyle, Window, WindowOptions, canvas, div, fill,
+    font, outline, point, prelude::*, px, rgb, size,
 };
 use vt::{
     Capture, Cell, Cursor, CursorShape, Frame, KeyPress, MouseAction, MouseEvent, Pointer, Scroll,
@@ -19,6 +19,8 @@ use vt::{
 const LINES_PER_NOTCH: f32 = 3.;
 
 pub struct Style {
+    /// Shown as long as the program gives none.
+    pub title: String,
     pub font_family: String,
     pub font_size: f32,
     pub underline_thickness: f32,
@@ -122,6 +124,8 @@ pub struct GridSize {
 
 pub struct Session {
     pub capture: Box<dyn FnMut() -> Capture>,
+    /// The title the program asks for.
+    pub title: Box<dyn FnMut() -> Option<String>>,
     pub resize: Box<dyn FnMut(GridSize)>,
     pub press_key: Box<dyn FnMut(KeyPress)>,
     pub scroll: Box<dyn FnMut(Scroll)>,
@@ -147,6 +151,9 @@ struct TextStyle {
 }
 
 struct TerminalView {
+    configured_title: String,
+    /// The title the window has now.
+    title: String,
     text: TextStyle,
     background: u32,
     inactive_cursor: InactiveCursor,
@@ -180,7 +187,7 @@ impl TerminalView {
         cx: &mut Context<Self>,
     ) {
         let session = start(size);
-        redraw_when_told(session.redraw.clone(), cx);
+        redraw_when_told(session.redraw.clone(), window, cx);
         close_when_told(session.exit.clone(), window, cx);
         self.size = Some(size);
         self.session = Some(session);
@@ -191,6 +198,17 @@ impl TerminalView {
         let capture = (self.session.as_mut()?.capture)();
         self.wake = capture.busy.map(|left| redraw_after(left, cx));
         Some(capture.frame)
+    }
+
+    fn follow_title(&mut self, window: &mut Window) {
+        let Some(session) = &mut self.session else {
+            return;
+        };
+        let title = (session.title)().unwrap_or_else(|| self.configured_title.clone());
+        if title != self.title {
+            window.set_window_title(&title);
+            self.title = title;
+        }
     }
 
     fn activation_changed(&mut self, window: &Window, cx: &mut Context<Self>) {
@@ -814,7 +832,14 @@ pub fn run(style: Style, start: impl FnOnce(GridSize) -> Session + 'static) {
             },
             cx,
         );
-        let window = cx.open_window(WindowOptions::default(), move |window, cx| {
+        let options = WindowOptions {
+            titlebar: Some(TitlebarOptions {
+                title: Some(style.title.clone().into()),
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
+        let window = cx.open_window(options, move |window, cx| {
             cx.new(|cx| {
                 let focus = cx.focus_handle();
                 focus.focus(window, cx);
@@ -831,6 +856,8 @@ pub fn run(style: Style, start: impl FnOnce(GridSize) -> Session + 'static) {
                 })
                 .detach();
                 TerminalView {
+                    configured_title: style.title.clone(),
+                    title: style.title,
                     text: TextStyle {
                         font: font(style.font_family),
                         font_size: px(style.font_size),
@@ -862,10 +889,15 @@ pub fn run(style: Style, start: impl FnOnce(GridSize) -> Session + 'static) {
     });
 }
 
-fn redraw_when_told(redraw: Receiver<()>, cx: &mut Context<TerminalView>) {
-    cx.spawn(async move |view, cx| {
+fn redraw_when_told(redraw: Receiver<()>, window: &Window, cx: &mut Context<TerminalView>) {
+    cx.spawn_in(window, async move |view, cx| {
         while redraw.recv().await.is_ok() {
-            if view.update(cx, |_, cx| cx.notify()).is_err() {
+            let told = view.update_in(cx, |view, window, cx| {
+                // A hidden window is not drawn, but its title is still visible elsewhere.
+                view.follow_title(window);
+                cx.notify();
+            });
+            if told.is_err() {
                 break;
             }
         }

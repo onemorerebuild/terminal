@@ -4,6 +4,7 @@ use serde::{Deserialize, Deserializer, de::Error};
 
 #[derive(Debug, Deserialize)]
 pub struct Settings {
+    pub window: Window,
     pub font: Font,
     pub colors: Colors,
     pub cursor: Cursor,
@@ -14,6 +15,12 @@ pub struct Settings {
     pub paste: Paste,
     pub mouse: Mouse,
     pub shortcuts: Shortcuts,
+}
+
+#[derive(Debug, Deserialize, PartialEq)]
+pub struct Window {
+    pub title: String,
+    pub title_from_programs: bool,
 }
 
 #[derive(Debug, Deserialize, PartialEq)]
