@@ -195,6 +195,7 @@ fn read_frame(
         for (cell, _) in frame_cells.iter_mut().zip(selected).filter(|(_, is)| *is) {
             cell.foreground = color_to_u32(selection.text);
             cell.background = color_to_u32(selection.background);
+            cell.faint = false;
         }
         frame_rows.push(frame_cells);
         wide_tails.push(tails);

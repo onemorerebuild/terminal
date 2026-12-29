@@ -437,6 +437,17 @@ fn selected_text_has_its_own_color() {
 }
 
 #[test]
+fn selected_faint_text_is_not_faint() {
+    let mut vt = Vt::new(3, 20, THEME, SCROLLBACK, channel().0).unwrap();
+    vt.write(b"\x1b[2ma");
+    assert!(frame(&vt).rows[0][0].faint);
+
+    select(&vt, 3, 0, 0);
+
+    assert!(!frame(&vt).rows[0][0].faint);
+}
+
+#[test]
 fn wide_character_is_selected_completely() {
     let mut vt = Vt::new(3, 10, THEME, SCROLLBACK, channel().0).unwrap();
     vt.write("a中b".as_bytes());
