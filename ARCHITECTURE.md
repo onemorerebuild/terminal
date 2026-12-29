@@ -43,7 +43,7 @@ Resize:  window -> vt and pty
 - `pty` only passes on raw bytes.
 - `vt` turns output into terminal state, and keys into bytes.
 - `window` draws a copy of one frame, taken from `vt`.
-- `terminal` connects the crates. They do not call each other.
+- `terminal` connects the crates. Only `window` uses another crate: the types `Frame` and `KeyPress` of `vt`.
 
 # Threads
 
