@@ -51,7 +51,7 @@ fn start_session(settings: &Settings, size: GridSize) -> Session {
     let pty = Arc::new(pty);
     pty.resize(pty_size(size)).unwrap();
     let command = pty::shell_command(&settings.shell.program, &settings.shell.term);
-    pty::spawn(shell, command)
+    let mut child = pty::spawn(shell, command)
         .unwrap_or_else(|error| stop_with(&format!("{}: {error}", settings.shell.program)));
 
     let (redraw_sender, redraw) = async_channel::bounded(1);
@@ -62,6 +62,15 @@ fn start_session(settings: &Settings, size: GridSize) -> Session {
     thread::spawn({
         let pty = pty.clone();
         move || write_input(&pty, &input)
+    });
+
+    let (exit_sender, exit) = async_channel::bounded(1);
+    let close_on_exit = settings.shell.close_on_exit;
+    thread::spawn(move || {
+        child.wait().unwrap();
+        if close_on_exit {
+            let _ = exit_sender.send_blocking(());
+        }
     });
 
     let mut camera = Camera::new().unwrap();
@@ -83,6 +92,7 @@ fn start_session(settings: &Settings, size: GridSize) -> Session {
             let _ = input_sender.send(bytes);
         }),
         redraw,
+        exit,
     }
 }
 
