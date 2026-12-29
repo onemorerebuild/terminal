@@ -67,7 +67,10 @@ fn frame_keeps_what_was_captured() {
         background: THEME.background,
         bold: true,
         italic: false,
-        underline: false,
+        faint: false,
+        hidden: false,
+        struck_through: false,
+        underline: None,
     };
     let normal = Cell {
         text: "n".into(),
@@ -86,6 +89,76 @@ fn frame_keeps_what_was_captured() {
             color: 0xffcc00,
         })
     );
+}
+
+#[test]
+fn every_style_is_in_the_frame() {
+    let mut vt = Vt::new(3, 20, THEME, channel().0).unwrap();
+    vt.write(b"\x1b[1mb\x1b[0;3mi\x1b[0;2mf\x1b[0;8mh\x1b[0;9ms\x1b[0mn");
+
+    let frame = Camera::new().unwrap().capture(&vt).unwrap();
+
+    let styles: Vec<_> = frame.rows[0][..6]
+        .iter()
+        .map(|cell| {
+            [
+                cell.bold,
+                cell.italic,
+                cell.faint,
+                cell.hidden,
+                cell.struck_through,
+            ]
+        })
+        .collect();
+    assert_eq!(
+        styles,
+        [
+            [true, false, false, false, false],
+            [false, true, false, false, false],
+            [false, false, true, false, false],
+            [false, false, false, true, false],
+            [false, false, false, false, true],
+            [false, false, false, false, false],
+        ]
+    );
+}
+
+#[test]
+fn every_underline_shape_is_in_the_frame() {
+    let mut vt = Vt::new(3, 20, THEME, channel().0).unwrap();
+    vt.write(b"\x1b[4ms\x1b[4:2md\x1b[4:3mc\x1b[4:4mo\x1b[4:5ma\x1b[24mn");
+
+    let frame = Camera::new().unwrap().capture(&vt).unwrap();
+
+    let shapes: Vec<_> = frame.rows[0][..6]
+        .iter()
+        .map(|cell| cell.underline.map(|underline| underline.shape))
+        .collect();
+    assert_eq!(
+        shapes,
+        [
+            Some(UnderlineShape::Straight),
+            Some(UnderlineShape::Double),
+            Some(UnderlineShape::Curly),
+            Some(UnderlineShape::Dotted),
+            Some(UnderlineShape::Dashed),
+            None,
+        ]
+    );
+}
+
+#[test]
+fn underline_has_its_own_color() {
+    let mut vt = Vt::new(3, 20, THEME, channel().0).unwrap();
+    vt.write(b"\x1b[4mt\x1b[58:2::255:0:0mr\x1b[58:5:1mp\x1b[59mt");
+
+    let frame = Camera::new().unwrap().capture(&vt).unwrap();
+
+    let colors: Vec<_> = frame.rows[0][..4]
+        .iter()
+        .map(|cell| cell.underline.unwrap().color)
+        .collect();
+    assert_eq!(colors, [None, Some(0xff0000), Some(0xbf616a), None]);
 }
 
 #[test]

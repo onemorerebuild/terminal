@@ -4,6 +4,8 @@ const VALID: &str = r##"
     [font]
     family = "SF Mono"
     size = 14
+    underline_thickness = 2
+    faint = 0.5
 
     [colors]
     foreground = "#d8dee9"
@@ -27,6 +29,8 @@ fn reads_font() {
     let expected = Font {
         family: "SF Mono".into(),
         size: 14.0,
+        underline_thickness: 2.0,
+        faint: 0.5,
     };
     assert_eq!(settings.font, expected);
 }
@@ -53,6 +57,13 @@ fn too_few_colors_are_named() {
     let error = parse(&VALID.replace("\"#3b4252\", ", "")).unwrap_err();
 
     assert!(error.contains("invalid length 7"), "{error}");
+}
+
+#[test]
+fn line_without_thickness_is_named() {
+    let error = parse(&VALID.replace("underline_thickness = 2", "underline_thickness = 0"));
+
+    assert!(error.unwrap_err().contains("`0` is not larger than 0"));
 }
 
 #[test]
