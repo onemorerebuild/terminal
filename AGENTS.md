@@ -6,7 +6,7 @@
 
 # DEVENV:
 
-Everything we need in a developer environment is done with https://devenv.sh and with flakes.
+Everything we need in a developer environment is done with https://devenv.sh.
 
 # AGENTS.md
 
