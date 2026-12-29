@@ -9,6 +9,7 @@ Versions are pinned in the root `Cargo.toml`.
 | `pty` | rustix | The PTY and the shell process |
 | `vt` | libghostty-vt | The terminal state: grid, cursor, colours, scrollback |
 | `window` | GPUI | The window, drawing, keyboard and mouse |
+| `settings` | serde, toml | The settings file |
 
 `pty` and `vt` never depend on `window`.
 
@@ -25,6 +26,8 @@ crates/
   vt/               libghostty-vt: grid, cursor, scrollback
     src/lib.rs
   window/           GPUI: window, drawing, keyboard
+    src/lib.rs
+  settings/         serde, toml: settings file
     src/lib.rs
 ```
 
