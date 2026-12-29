@@ -10,6 +10,7 @@ pub struct Settings {
     pub shell: Shell,
     pub drawing: Drawing,
     pub scrollback: Scrollback,
+    pub selection: Selection,
     pub shortcuts: Shortcuts,
 }
 
@@ -33,6 +34,8 @@ pub struct Colors {
     pub normal: [u32; 8],
     #[serde(deserialize_with = "hex_colors")]
     pub bright: [u32; 8],
+    #[serde(deserialize_with = "hex_color")]
+    pub selection: u32,
 }
 
 #[derive(Debug, Deserialize, PartialEq)]
@@ -71,6 +74,13 @@ pub struct Scrollback {
     pub wheel_as_arrows: bool,
 }
 
+#[derive(Debug, Deserialize, PartialEq)]
+pub struct Selection {
+    pub copy_on_select: bool,
+    pub clear_on_typing: bool,
+    pub word_separators: String,
+}
+
 #[derive(Debug, Deserialize)]
 pub struct Shortcuts {
     #[serde(deserialize_with = "shortcut")]
@@ -87,6 +97,8 @@ pub struct Shortcuts {
     pub top: Shortcut,
     #[serde(deserialize_with = "shortcut")]
     pub bottom: Shortcut,
+    #[serde(deserialize_with = "shortcut")]
+    pub copy: Shortcut,
 }
 
 #[derive(Debug, Default)]

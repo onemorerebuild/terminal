@@ -1,5 +1,6 @@
 mod frame;
 mod keyboard;
+mod selection;
 mod shared;
 
 use std::sync::{Arc, mpsc::Sender};
@@ -16,6 +17,7 @@ use parking_lot::Mutex;
 use frame::Camera;
 pub use frame::{Capture, Cell, Cursor, CursorShape, Frame, Underline, UnderlineShape, capture};
 pub use keyboard::{KeyPress, Keyboard};
+pub use selection::{Pointer, Select, Selector};
 pub use shared::SharedVt;
 
 pub struct Vt {
@@ -47,6 +49,7 @@ pub struct Theme {
     pub palette: [u32; 16],
     pub cursor_color: u32,
     pub cursor_shape: CursorShape,
+    pub selection: u32,
 }
 
 const USE_DEFAULT_CURSOR: &[u8] = b"\x1b[0 q";
@@ -82,7 +85,7 @@ impl Vt {
         replies: Sender<Vec<u8>>,
     ) -> Result<Self> {
         let mut terminal = Terminal::new(columns, rows)?;
-        let camera = Arc::new(Mutex::new(Camera::new()?));
+        let camera = Arc::new(Mutex::new(Camera::new(color_from_u32(theme.selection))?));
         terminal
             .register_effects(Effects {
                 replies,

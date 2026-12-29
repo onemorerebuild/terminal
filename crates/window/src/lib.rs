@@ -2,14 +2,19 @@ use std::{ops::Range, time::Duration};
 
 use async_channel::Receiver;
 use gpui::{
-    App, Bounds, Context, FocusHandle, Font, Hsla, KeyDownEvent, Keystroke, Pixels, ScrollDelta,
-    ScrollEvent, Size, Task, TextAlign, TextRun, UnderlineStyle, Window, WindowOptions, canvas,
-    div, fill, font, point, prelude::*, px, rgb, size,
+    App, Bounds, ClipboardItem, Context, DispatchPhase, Entity, FocusHandle, Font, Hsla,
+    KeyDownEvent, Keystroke, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels,
+    Point, ScrollDelta, ScrollEvent, Size, Task, TextAlign, TextRun, UnderlineStyle, Window,
+    WindowOptions, canvas, div, fill, font, point, prelude::*, px, rgb, size,
 };
-use vt::{Capture, Cell, Cursor, CursorShape, Frame, KeyPress, Scroll, UnderlineShape};
+use vt::{
+    Capture, Cell, Cursor, CursorShape, Frame, KeyPress, Pointer, Scroll, Select, UnderlineShape,
+};
 
 // GPUI reports one notch of a wheel as this many lines.
 const LINES_PER_NOTCH: f32 = 3.;
+// The time between two lines while dragging past the edge.
+const AUTOSCROLL_INTERVAL: Duration = Duration::from_millis(50);
 
 pub struct Style {
     pub font_family: String,
@@ -19,6 +24,7 @@ pub struct Style {
     pub background: u32,
     pub font_step: f32,
     pub wheel_lines: f32,
+    pub copy_on_select: bool,
     pub shortcuts: Shortcuts,
 }
 
@@ -30,6 +36,7 @@ pub struct Shortcuts {
     pub page_down: Shortcut,
     pub top: Shortcut,
     pub bottom: Shortcut,
+    pub copy: Shortcut,
 }
 
 pub struct Shortcut {
@@ -62,6 +69,9 @@ pub struct Session {
     pub resize: Box<dyn FnMut(GridSize)>,
     pub press_key: Box<dyn FnMut(KeyPress)>,
     pub scroll: Box<dyn FnMut(Scroll)>,
+    /// Returns whether ticks are needed to scroll along.
+    pub select: Box<dyn FnMut(Select) -> bool>,
+    pub selected_text: Box<dyn FnMut() -> Option<String>>,
     pub redraw: Receiver<()>,
     pub exit: Receiver<()>,
 }
@@ -83,6 +93,10 @@ struct TerminalView {
     wheel_lines: f32,
     /// The part of a line the wheel has turned, but not scrolled yet.
     wheel_rest: f32,
+    copy_on_select: bool,
+    /// Where the mouse was last, while its button selects.
+    selecting: Option<Pointer>,
+    autoscroll: Option<Task<()>>,
     shortcuts: Shortcuts,
     session: Option<Session>,
     wake: Option<Task<()>>,
@@ -128,6 +142,8 @@ impl TerminalView {
                 self.resize(self.grid_size(window));
                 cx.notify();
             }
+        } else if self.shortcuts.copy.matches(&event.keystroke) {
+            self.copy(cx);
         } else if let Some(scroll) = self.shortcut_scroll(&event.keystroke) {
             self.scroll(scroll, cx);
         } else if let Some(session) = &mut self.session {
@@ -164,6 +180,71 @@ impl TerminalView {
             (session.scroll)(scroll);
             cx.notify();
         }
+    }
+
+    fn mouse_down(&mut self, event: &MouseDownEvent, window: &Window, cx: &mut Context<Self>) {
+        let at = self.pointer(event.position, window);
+        self.selecting = at;
+        if let Some(at) = at {
+            let clicks = event.click_count;
+            self.select(Select::Press { at, clicks }, cx);
+        }
+    }
+
+    fn mouse_move(&mut self, event: &MouseMoveEvent, window: &Window, cx: &mut Context<Self>) {
+        if self.selecting.is_none() || event.pressed_button != Some(MouseButton::Left) {
+            return;
+        }
+        let at = self.pointer(event.position, window);
+        self.selecting = at;
+        if let Some(at) = at {
+            if !self.select(Select::Drag(at), cx) {
+                self.autoscroll = None;
+            } else if self.autoscroll.is_none() {
+                self.autoscroll = Some(scroll_along(cx));
+            }
+        }
+    }
+
+    fn mouse_up(&mut self, event: &MouseUpEvent, cx: &mut Context<Self>) {
+        if event.button == MouseButton::Left && self.selecting.take().is_some() {
+            self.autoscroll = None;
+            if self.copy_on_select {
+                self.copy(cx);
+            }
+        }
+    }
+
+    fn select(&mut self, select: Select, cx: &mut Context<Self>) -> bool {
+        let Some(session) = &mut self.session else {
+            return false;
+        };
+        cx.notify();
+        (session.select)(select)
+    }
+
+    fn copy(&mut self, cx: &mut Context<Self>) {
+        if let Some(session) = &mut self.session
+            && let Some(text) = (session.selected_text)()
+        {
+            cx.write_to_clipboard(ClipboardItem::new_string(text));
+        }
+    }
+
+    fn pointer(&self, position: Point<Pixels>, window: &Window) -> Option<Pointer> {
+        let grid = self.size?;
+        let cell = cell_size(&self.text, window);
+        let columns = position.x / cell.width;
+        let column = (columns.max(0.) as u16).min(grid.columns - 1);
+        let row = ((position.y / cell.height).max(0.) as u16).min(grid.rows - 1);
+
+        Some(Pointer {
+            row,
+            column,
+            across: (columns - f32::from(column)).clamp(0., 1.),
+            y: f32::from(position.y),
+            window_height: f32::from(window.viewport_size().height),
+        })
     }
 
     fn shortcut_scroll(&self, keystroke: &Keystroke) -> Option<Scroll> {
@@ -209,6 +290,7 @@ impl Render for TerminalView {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let frame = self.capture(cx);
         let text = self.text.clone();
+        let view = cx.entity();
 
         div()
             .size_full()
@@ -216,10 +298,15 @@ impl Render for TerminalView {
             .track_focus(&self.focus)
             .on_key_down(cx.listener(|view, event, window, cx| view.key_down(event, window, cx)))
             .on_scroll(cx.listener(|view, event, window, cx| view.wheel(event, window, cx)))
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(|view, event, window, cx| view.mouse_down(event, window, cx)),
+            )
             .child(
                 canvas(
                     |_, _, _| {},
                     move |bounds, _, window, cx| {
+                        follow_mouse(view, window);
                         if let Some(frame) = frame {
                             draw_frame(&frame, &text, bounds, window, cx);
                         }
@@ -228,6 +315,23 @@ impl Render for TerminalView {
                 .size_full(),
             )
     }
+}
+
+// An element only hears the mouse above itself, and a drag goes on outside the window.
+fn follow_mouse(view: Entity<TerminalView>, window: &mut Window) {
+    window.on_mouse_event({
+        let view = view.clone();
+        move |event: &MouseMoveEvent, phase, window, cx| {
+            if phase == DispatchPhase::Bubble {
+                view.update(cx, |view, cx| view.mouse_move(event, window, cx));
+            }
+        }
+    });
+    window.on_mouse_event(move |event: &MouseUpEvent, phase, _, cx| {
+        if phase == DispatchPhase::Bubble {
+            view.update(cx, |view, cx| view.mouse_up(event, cx));
+        }
+    });
 }
 
 fn draw_frame(
@@ -504,6 +608,9 @@ pub fn run(style: Style, start: impl FnOnce(GridSize) -> Session + 'static) {
                     font_step: px(style.font_step),
                     wheel_lines: style.wheel_lines,
                     wheel_rest: 0.,
+                    copy_on_select: style.copy_on_select,
+                    selecting: None,
+                    autoscroll: None,
                     shortcuts: style.shortcuts,
                     session: None,
                     wake: None,
@@ -530,6 +637,26 @@ fn redraw_after(time: Duration, cx: &mut Context<TerminalView>) -> Task<()> {
     cx.spawn(async move |view, cx| {
         cx.background_executor().timer(time).await;
         let _ = view.update(cx, |_, cx| cx.notify());
+    })
+}
+
+fn scroll_along(cx: &mut Context<TerminalView>) -> Task<()> {
+    cx.spawn(async move |view, cx| {
+        loop {
+            cx.background_executor().timer(AUTOSCROLL_INTERVAL).await;
+            let more = view.update(cx, |view, cx| {
+                let more = view
+                    .selecting
+                    .is_some_and(|at| view.select(Select::Tick(at), cx));
+                if !more {
+                    view.autoscroll = None;
+                }
+                more
+            });
+            if !matches!(more, Ok(true)) {
+                break;
+            }
+        }
     })
 }
 

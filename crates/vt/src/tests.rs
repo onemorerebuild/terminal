@@ -20,6 +20,7 @@ const THEME: Theme = Theme {
     ],
     cursor_color: 0xffcc00,
     cursor_shape: CursorShape::Bar,
+    selection: 0x434c5e,
 };
 
 const SCROLLBACK: Scrollback = Scrollback {
@@ -373,6 +374,50 @@ fn top_without_history_follows_new_output() {
     vt.write(b"\r\n2\r\n3\r\n4");
 
     assert_eq!(first_row(&frame(&vt)), "2");
+}
+
+#[test]
+fn broken_line_is_copied_as_one_line() {
+    let mut vt = Vt::new(4, 10, THEME, SCROLLBACK, channel().0).unwrap();
+    let line = "a line that the window breaks";
+    vt.write(line.as_bytes());
+    let mut selector = Selector::new(" ").unwrap();
+    let pointer = |row, column, across| Pointer {
+        row,
+        column,
+        across,
+        y: 40.,
+        window_height: 80.,
+    };
+
+    let at = pointer(0, 0, 0.);
+    selector
+        .select(&vt, Select::Press { at, clicks: 1 })
+        .unwrap();
+    selector
+        .select(&vt, Select::Drag(pointer(2, 9, 1.)))
+        .unwrap();
+
+    assert_eq!(vt.selected_text().unwrap().unwrap(), line);
+}
+
+#[test]
+fn empty_line_has_no_text_to_copy() {
+    let vt = Vt::new(4, 10, THEME, SCROLLBACK, channel().0).unwrap();
+    let mut selector = Selector::new(" ").unwrap();
+    let at = Pointer {
+        row: 0,
+        column: 0,
+        across: 0.,
+        y: 40.,
+        window_height: 80.,
+    };
+
+    selector
+        .select(&vt, Select::Press { at, clicks: 3 })
+        .unwrap();
+
+    assert_eq!(vt.selected_text().unwrap(), None);
 }
 
 fn frame(vt: &Vt) -> Frame {
