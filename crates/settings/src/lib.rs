@@ -1,7 +1,7 @@
 use std::{fs, num::NonZeroU64, path::Path};
 
 use serde::{Deserialize, Deserializer, de::Error};
-use toml::{Table, Value};
+use toml::de::{DeTable, DeValue, Deserializer as TomlDeserializer};
 
 const DEFAULTS: &str = include_str!("../../../config.toml");
 
@@ -239,17 +239,25 @@ pub fn load(path: &Path) -> Result<Settings, String> {
 }
 
 fn parse(text: &str) -> Result<Settings, String> {
-    let mut settings: Table = toml::from_str(DEFAULTS).map_err(|error| error.to_string())?;
-    let user = toml::from_str(text).map_err(|error| error.to_string())?;
-    overlay(&mut settings, user);
-    settings.try_into().map_err(|error| error.to_string())
+    let mut settings = DeTable::parse(DEFAULTS).map_err(|error| error.to_string())?;
+    let user = DeTable::parse(text).map_err(|error| error.to_string())?;
+    overlay(settings.get_mut(), user.into_inner());
+    Settings::deserialize(TomlDeserializer::from(settings)).map_err(|mut error| {
+        error.set_input(Some(text));
+        error.to_string()
+    })
 }
 
-fn overlay(defaults: &mut Table, user: Table) {
-    for (key, value) in user {
-        match (defaults.get_mut(&key), value) {
-            (Some(Value::Table(defaults)), Value::Table(user)) => overlay(defaults, user),
-            (_, value) => {
+fn overlay<'a>(defaults: &mut DeTable<'a>, user: DeTable<'a>) {
+    for (key, mut value) in user {
+        match (
+            defaults.get_mut(&key).map(|default| default.get_mut()),
+            value.get_mut(),
+        ) {
+            (Some(DeValue::Table(defaults)), DeValue::Table(user)) => {
+                overlay(defaults, std::mem::take(user));
+            }
+            _ => {
                 defaults.insert(key, value);
             }
         }

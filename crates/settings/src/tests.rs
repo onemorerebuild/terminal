@@ -243,7 +243,7 @@ fn wrong_value_next_to_defaults_is_named() {
     let error = parse("[font]\nsize = \"big\"").unwrap_err();
 
     assert!(error.contains("expected f32"), "{error}");
-    assert!(error.contains("font.size"), "{error}");
+    assert!(error.contains("line 2, column 8"), "{error}");
 }
 
 #[test]
