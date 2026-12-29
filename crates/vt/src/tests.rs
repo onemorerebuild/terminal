@@ -730,3 +730,28 @@ fn screen(vt: &Vt) -> String {
     let length = formatter.format_buf(&mut buffer).unwrap();
     String::from_utf8(buffer[..length].to_vec()).unwrap()
 }
+
+#[test]
+fn address_is_found_over_two_lines_without_the_dot() {
+    let mut vt = Vt::new(3, 20, THEME, SCROLLBACK, channel().0, no_clipboard()).unwrap();
+    vt.write(b"see https://example.com/page.");
+
+    let link = vt.link_at(1, 2).unwrap().unwrap();
+
+    assert_eq!(link.address, "https://example.com/page");
+    let cells: Vec<_> = (4..20)
+        .map(|column| (0, column))
+        .chain((0..8).map(|column| (1, column)))
+        .collect();
+    assert_eq!(link.cells, cells);
+}
+
+#[test]
+fn address_inside_an_address_is_one_link() {
+    let mut vt = Vt::new(3, 40, THEME, SCROLLBACK, channel().0, no_clipboard()).unwrap();
+    vt.write(b"https://example.com/http://example.org");
+
+    let link = vt.link_at(0, 30).unwrap().unwrap();
+
+    assert_eq!(link.address, "https://example.com/http://example.org");
+}

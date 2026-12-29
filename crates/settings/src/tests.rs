@@ -37,6 +37,10 @@ const VALID: &str = r##"
     [drawing]
     wait_milliseconds = 1000
 
+    [links]
+    modifier = "ctrl"
+    open_with = "xdg-open"
+
     [shortcuts]
     font_larger = ["ctrl-plus"]
     font_smaller = ["ctrl-minus"]

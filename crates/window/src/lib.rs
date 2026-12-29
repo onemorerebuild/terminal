@@ -7,13 +7,13 @@ use async_channel::Receiver;
 use gpui::{
     App, BorderStyle, Bounds, ClipboardItem, Context, CursorHideMode, DispatchPhase, Entity,
     FocusHandle, Font, Hsla, KeyDownEvent, Keystroke, Modifiers, MouseButton, MouseDownEvent,
-    MouseMoveEvent, MouseUpEvent, PathBuilder, Pixels, Point, PromptLevel, ScrollDelta,
-    ScrollEvent, Size, Task, TextAlign, TextRun, TitlebarOptions, UnderlineStyle, Window,
-    WindowOptions, canvas, div, fill, font, outline, point, prelude::*, px, rgb, size,
+    MouseExitEvent, MouseMoveEvent, MouseUpEvent, PathBuilder, Pixels, Point, PromptLevel,
+    ScrollDelta, ScrollEvent, Size, Task, TextAlign, TextRun, TitlebarOptions, UnderlineStyle,
+    Window, WindowOptions, canvas, div, fill, font, outline, point, prelude::*, px, rgb, size,
 };
 use vt::{
-    Capture, Cell, ClipboardRequest, Cursor, CursorShape, Frame, KeyPress, MouseAction, MouseEvent,
-    Pointer, Scroll, Select, UnderlineShape,
+    Capture, Cell, ClipboardRequest, Cursor, CursorShape, Frame, KeyPress, Link, MouseAction,
+    MouseEvent, Pointer, Scroll, Select, Underline, UnderlineShape,
 };
 
 // GPUI reports one notch of a wheel as this many lines.
@@ -44,6 +44,8 @@ pub struct Style {
     pub middle_click_paste: bool,
     pub select_modifier: Modifier,
     pub hide_pointer_while_typing: bool,
+    /// Held down, the mouse points at links. `None` needs no key.
+    pub link_modifier: Option<Modifier>,
     pub shortcuts: Shortcuts,
 }
 
@@ -145,6 +147,9 @@ pub struct Session {
     pub selected_text: Box<dyn FnMut() -> Option<String>>,
     pub paste_needs_confirmation: Box<dyn FnMut(&str) -> bool>,
     pub paste: Box<dyn FnMut(&str)>,
+    /// The link at a row and column.
+    pub link: Box<dyn FnMut(u16, u16) -> Option<Link>>,
+    pub open_link: Box<dyn FnMut(&str)>,
     /// What programs want from the clipboard.
     pub clipboard: Receiver<ClipboardRequest>,
     pub answer_clipboard: Box<dyn FnMut(Vec<u8>)>,
@@ -182,6 +187,11 @@ struct TerminalView {
     copy_on_select: bool,
     middle_click_paste: bool,
     select_modifier: Modifier,
+    link_modifier: Option<Modifier>,
+    /// The cell the mouse was in when it last moved.
+    mouse_cell: Option<(u16, u16)>,
+    /// The cell and link the left button went down on.
+    pressed_link: Option<((u16, u16), String)>,
     /// The buttons the program has seen go down.
     held: Vec<vt::MouseButton>,
     /// A key held since the paste question must not reach the program.
@@ -375,7 +385,14 @@ impl TerminalView {
         let Some(button) = program_button(event.button) else {
             return;
         };
-        if self.is_for_program(event.modifiers) {
+        let for_program = self.is_for_program(event.modifiers);
+        if event.button == MouseButton::Left {
+            self.pressed_link = self.link_under(event.position, event.modifiers, window);
+            if for_program && self.pressed_link.is_some() {
+                return;
+            }
+        }
+        if for_program {
             let (position, modifiers) = (event.position, event.modifiers);
             self.report(MouseAction::Press, button, position, modifiers, window);
             self.held.push(button);
@@ -383,6 +400,60 @@ impl TerminalView {
             self.start_selecting(event, window, cx);
         } else if event.button == MouseButton::Middle && self.middle_click_paste {
             self.paste(cx.read_from_primary(), window, cx);
+        }
+    }
+
+    fn cell_under(&self, position: Point<Pixels>, window: &Window) -> Option<(u16, u16)> {
+        let grid = self.size?;
+        let cell = cell_size(&self.text, window);
+        let (column, row) = (position.x / cell.width, position.y / cell.height);
+        let inside = column >= 0. && row >= 0.;
+        let (column, row) = (column as u16, row as u16);
+        (inside && row < grid.rows && column < grid.columns).then_some((row, column))
+    }
+
+    fn link_key_held(&self, modifiers: Modifiers) -> bool {
+        self.link_modifier.is_none_or(|key| key.held(modifiers))
+    }
+
+    fn link_at(&mut self, (row, column): (u16, u16)) -> Option<Link> {
+        (self.session.as_mut()?.link)(row, column)
+    }
+
+    fn link_under(
+        &mut self,
+        position: Point<Pixels>,
+        modifiers: Modifiers,
+        window: &Window,
+    ) -> Option<((u16, u16), String)> {
+        if !self.link_key_held(modifiers) {
+            return None;
+        }
+        let cell = self.cell_under(position, window)?;
+        Some((cell, self.link_at(cell)?.address))
+    }
+
+    fn underline_link(&mut self, frame: &mut Frame, window: &Window) {
+        if !window.is_window_hovered()
+            || window.has_active_prompt()
+            || !self.link_key_held(window.modifiers())
+        {
+            return;
+        }
+        let Some(cell) = self.cell_under(window.mouse_position(), window) else {
+            return;
+        };
+        for (row, column) in self.link_at(cell).map_or_else(Vec::new, |link| link.cells) {
+            let cell = frame
+                .rows
+                .get_mut(usize::from(row))
+                .and_then(|cells| cells.get_mut(usize::from(column)));
+            if let Some(cell) = cell {
+                cell.underline.get_or_insert(Underline {
+                    shape: UnderlineShape::Straight,
+                    color: None,
+                });
+            }
         }
     }
 
@@ -396,6 +467,12 @@ impl TerminalView {
     }
 
     fn mouse_move(&mut self, event: &MouseMoveEvent, window: &Window, cx: &mut Context<Self>) {
+        let cell = self.cell_under(event.position, window);
+        if cell != self.mouse_cell {
+            self.mouse_cell = cell;
+            // Also without the key: an underline can need removing.
+            cx.notify();
+        }
         if let Some(button) = event.pressed_button.and_then(program_button)
             && self.held.contains(&button)
         {
@@ -418,6 +495,17 @@ impl TerminalView {
     }
 
     fn mouse_up(&mut self, event: &MouseUpEvent, window: &Window, cx: &mut Context<Self>) {
+        if event.button == MouseButton::Left
+            && let Some(pressed) = self.pressed_link.take()
+            && event.click_count == 1
+            && self
+                .link_under(event.position, event.modifiers, window)
+                .as_ref()
+                == Some(&pressed)
+            && let Some(session) = &mut self.session
+        {
+            (session.open_link)(&pressed.1);
+        }
         if let Some(button) = program_button(event.button)
             && let Some(index) = self.held.iter().position(|held| *held == button)
         {
@@ -568,6 +656,7 @@ impl Render for TerminalView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let mut frame = self.capture(cx);
         if let Some(frame) = &mut frame {
+            self.underline_link(frame, window);
             self.blink(frame, window, cx);
             if !window.is_window_active() {
                 frame.cursor = self.inactive_cursor.apply(frame.cursor);
@@ -583,6 +672,7 @@ impl Render for TerminalView {
             .track_focus(&self.focus)
             .on_key_down(cx.listener(|view, event, window, cx| view.key_down(event, window, cx)))
             .on_scroll(cx.listener(|view, event, window, cx| view.wheel(event, window, cx)))
+            .on_modifiers_changed(cx.listener(|_, _, _, cx| cx.notify()))
             .on_any_mouse_down(
                 cx.listener(|view, event, window, cx| view.mouse_down(event, window, cx)),
             )
@@ -614,6 +704,10 @@ fn follow_mouse(view: Entity<TerminalView>, window: &mut Window) {
                 view.update(cx, |view, cx| view.mouse_move(event, window, cx));
             }
         }
+    });
+    window.on_mouse_event({
+        let view = view.clone();
+        move |_: &MouseExitEvent, _, _, cx| view.update(cx, |_, cx| cx.notify())
     });
     window.on_mouse_event(move |event: &MouseUpEvent, phase, window, cx| {
         if phase == DispatchPhase::Bubble {
@@ -1020,6 +1114,9 @@ pub fn run(style: Style, start: impl FnOnce(GridSize) -> Session + 'static) {
                     copy_on_select: style.copy_on_select,
                     middle_click_paste: style.middle_click_paste,
                     select_modifier: style.select_modifier,
+                    link_modifier: style.link_modifier,
+                    mouse_cell: None,
+                    pressed_link: None,
                     held: Vec::new(),
                     ignore_repeats: false,
                     selecting: None,

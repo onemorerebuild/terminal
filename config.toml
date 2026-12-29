@@ -54,6 +54,10 @@ programs = true           # pass the mouse on to programs that ask for it
 select_modifier = "shift" # held down, the mouse selects: shift, ctrl, alt or super
 hide_while_typing = true  # hide the mouse pointer
 
+[links]
+modifier = "ctrl"      # held down, the mouse points at links: ctrl, alt, shift, super or none
+open_with = "xdg-open" # program that opens a link
+
 [shortcuts]
 font_larger = ["ctrl-plus", "ctrl-equal", "ctrl-numpad_plus"]
 font_smaller = ["ctrl-minus", "ctrl-numpad_minus"]

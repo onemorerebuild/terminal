@@ -15,6 +15,7 @@ pub struct Settings {
     pub paste: Paste,
     pub clipboard: Clipboard,
     pub mouse: Mouse,
+    pub links: Links,
     pub shortcuts: Shortcuts,
 }
 
@@ -143,6 +144,23 @@ pub enum Modifier {
     Alt,
     Shift,
     Super,
+}
+
+#[derive(Debug, Deserialize, PartialEq)]
+pub struct Links {
+    pub modifier: LinkModifier,
+    pub open_with: String,
+}
+
+/// Held down, the mouse points at links. `None` needs no key.
+#[derive(Debug, Clone, Copy, Deserialize, PartialEq)]
+#[serde(rename_all = "lowercase")]
+pub enum LinkModifier {
+    Ctrl,
+    Alt,
+    Shift,
+    Super,
+    None,
 }
 
 #[derive(Debug, Deserialize)]

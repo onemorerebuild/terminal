@@ -1,7 +1,7 @@
 use std::{
     env,
     path::PathBuf,
-    process,
+    process::{self, Command},
     sync::{
         Arc,
         mpsc::{Receiver, channel},
@@ -51,6 +51,13 @@ fn main() {
             settings::Modifier::Super => Modifier::Platform,
         },
         hide_pointer_while_typing: settings.mouse.hide_while_typing,
+        link_modifier: match settings.links.modifier {
+            settings::LinkModifier::Ctrl => Some(Modifier::Control),
+            settings::LinkModifier::Alt => Some(Modifier::Alt),
+            settings::LinkModifier::Shift => Some(Modifier::Shift),
+            settings::LinkModifier::Super => Some(Modifier::Platform),
+            settings::LinkModifier::None => None,
+        },
         shortcuts: Shortcuts {
             font_larger: shortcuts(&settings.shortcuts.font_larger),
             font_smaller: shortcuts(&settings.shortcuts.font_smaller),
@@ -159,6 +166,7 @@ fn start_session(settings: &Settings, size: GridSize) -> Session {
         settings::PasteConfirm::Unsafe => PasteConfirm::Unsafe,
     };
     let title_from_programs = settings.window.title_from_programs;
+    let open_with = settings.links.open_with.clone();
     Session {
         capture: Box::new({
             let vt = vt.clone();
@@ -207,6 +215,11 @@ fn start_session(settings: &Settings, size: GridSize) -> Session {
                 let _ = input_sender.send(bytes);
             }
         }),
+        link: Box::new({
+            let vt = vt.clone();
+            move |row, column| vt.lock().link_at(row, column).unwrap()
+        }),
+        open_link: Box::new(move |address| open_link(&open_with, address)),
         answer_clipboard: Box::new({
             let input_sender = input_sender.clone();
             move |bytes| {
@@ -243,6 +256,15 @@ fn start_session(settings: &Settings, size: GridSize) -> Session {
         clipboard,
         redraw,
         exit,
+    }
+}
+
+fn open_link(program: &str, address: &str) {
+    match Command::new(program).arg(address).spawn() {
+        Ok(mut child) => {
+            thread::spawn(move || child.wait());
+        }
+        Err(error) => eprintln!("{program}: {error}"),
     }
 }
 
