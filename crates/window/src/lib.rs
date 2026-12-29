@@ -4,8 +4,8 @@ use async_channel::Receiver;
 use gpui::{
     App, Bounds, ClipboardItem, Context, DispatchPhase, Entity, FocusHandle, Font, Hsla,
     KeyDownEvent, Keystroke, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels,
-    Point, ScrollDelta, ScrollEvent, Size, Task, TextAlign, TextRun, UnderlineStyle, Window,
-    WindowOptions, canvas, div, fill, font, point, prelude::*, px, rgb, size,
+    Point, PromptLevel, ScrollDelta, ScrollEvent, Size, Task, TextAlign, TextRun, UnderlineStyle,
+    Window, WindowOptions, canvas, div, fill, font, point, prelude::*, px, rgb, size,
 };
 use vt::{
     Capture, Cell, Cursor, CursorShape, Frame, KeyPress, Pointer, Scroll, Select, UnderlineShape,
@@ -25,6 +25,7 @@ pub struct Style {
     pub font_step: f32,
     pub wheel_lines: f32,
     pub copy_on_select: bool,
+    pub middle_click_paste: bool,
     pub shortcuts: Shortcuts,
 }
 
@@ -37,6 +38,7 @@ pub struct Shortcuts {
     pub top: Shortcut,
     pub bottom: Shortcut,
     pub copy: Shortcut,
+    pub paste: Shortcut,
 }
 
 pub struct Shortcut {
@@ -72,6 +74,8 @@ pub struct Session {
     /// Returns whether ticks are needed to scroll along.
     pub select: Box<dyn FnMut(Select) -> bool>,
     pub selected_text: Box<dyn FnMut() -> Option<String>>,
+    pub paste_needs_confirmation: Box<dyn FnMut(&str) -> bool>,
+    pub paste: Box<dyn FnMut(&str)>,
     pub redraw: Receiver<()>,
     pub exit: Receiver<()>,
 }
@@ -94,6 +98,7 @@ struct TerminalView {
     /// The part of a line the wheel has turned, but not scrolled yet.
     wheel_rest: f32,
     copy_on_select: bool,
+    middle_click_paste: bool,
     /// Where the mouse was last, while its button selects.
     selecting: Option<Pointer>,
     autoscroll: Option<Task<()>>,
@@ -134,7 +139,7 @@ impl TerminalView {
         }
     }
 
-    fn key_down(&mut self, event: &KeyDownEvent, window: &Window, cx: &mut Context<Self>) {
+    fn key_down(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(font_size) = self.shortcut_font_size(&event.keystroke) {
             // A font without a size has no cells to count.
             if font_size > px(0.) {
@@ -144,6 +149,8 @@ impl TerminalView {
             }
         } else if self.shortcuts.copy.matches(&event.keystroke) {
             self.copy(cx);
+        } else if self.shortcuts.paste.matches(&event.keystroke) {
+            self.paste(cx.read_from_clipboard(), window, cx);
         } else if let Some(scroll) = self.shortcut_scroll(&event.keystroke) {
             self.scroll(scroll, cx);
         } else if let Some(session) = &mut self.session {
@@ -212,6 +219,45 @@ impl TerminalView {
             if self.copy_on_select {
                 self.copy(cx);
             }
+            // The selected text is what the middle mouse button pastes.
+            if let Some(text) = self.selected_text() {
+                cx.write_to_primary(ClipboardItem::new_string(text));
+            }
+        }
+    }
+
+    fn middle_down(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.middle_click_paste {
+            self.paste(cx.read_from_primary(), window, cx);
+        }
+    }
+
+    fn paste(&mut self, item: Option<ClipboardItem>, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(text) = item.and_then(|item| item.text()) else {
+            return;
+        };
+        let Some(session) = &mut self.session else {
+            return;
+        };
+        if !(session.paste_needs_confirmation)(&text) {
+            self.send_paste(&text, cx);
+            return;
+        }
+        let answers = ["Paste", "Cancel"];
+        let message = "Paste several lines?";
+        let answer = window.prompt(PromptLevel::Warning, message, None, &answers, cx);
+        cx.spawn(async move |view, cx| {
+            if answer.await == Ok(0) {
+                let _ = view.update(cx, |view, cx| view.send_paste(&text, cx));
+            }
+        })
+        .detach();
+    }
+
+    fn send_paste(&mut self, text: &str, cx: &mut Context<Self>) {
+        if let Some(session) = &mut self.session {
+            (session.paste)(text);
+            cx.notify();
         }
     }
 
@@ -223,10 +269,12 @@ impl TerminalView {
         (session.select)(select)
     }
 
+    fn selected_text(&mut self) -> Option<String> {
+        (self.session.as_mut()?.selected_text)()
+    }
+
     fn copy(&mut self, cx: &mut Context<Self>) {
-        if let Some(session) = &mut self.session
-            && let Some(text) = (session.selected_text)()
-        {
+        if let Some(text) = self.selected_text() {
             cx.write_to_clipboard(ClipboardItem::new_string(text));
         }
     }
@@ -287,7 +335,7 @@ impl TerminalView {
 }
 
 impl Render for TerminalView {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let frame = self.capture(cx);
         let text = self.text.clone();
         let view = cx.entity();
@@ -302,6 +350,10 @@ impl Render for TerminalView {
                 MouseButton::Left,
                 cx.listener(|view, event, window, cx| view.mouse_down(event, window, cx)),
             )
+            .on_mouse_down(
+                MouseButton::Middle,
+                cx.listener(|view, _, window, cx| view.middle_down(window, cx)),
+            )
             .child(
                 canvas(
                     |_, _, _| {},
@@ -314,6 +366,10 @@ impl Render for TerminalView {
                 )
                 .size_full(),
             )
+            // The question does not stop the mouse itself.
+            .when(window.has_active_prompt(), |terminal| {
+                terminal.child(div().absolute().inset_0().occlude())
+            })
     }
 }
 
@@ -609,6 +665,7 @@ pub fn run(style: Style, start: impl FnOnce(GridSize) -> Session + 'static) {
                     wheel_lines: style.wheel_lines,
                     wheel_rest: 0.,
                     copy_on_select: style.copy_on_select,
+                    middle_click_paste: style.middle_click_paste,
                     selecting: None,
                     autoscroll: None,
                     shortcuts: style.shortcuts,

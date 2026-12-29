@@ -1,5 +1,6 @@
 mod frame;
 mod keyboard;
+mod paste;
 mod selection;
 mod shared;
 
@@ -17,6 +18,7 @@ use parking_lot::Mutex;
 use frame::Camera;
 pub use frame::{Capture, Cell, Cursor, CursorShape, Frame, Underline, UnderlineShape, capture};
 pub use keyboard::{KeyPress, Keyboard};
+pub use paste::PasteConfirm;
 pub use selection::{Pointer, Select, Selector};
 pub use shared::SharedVt;
 

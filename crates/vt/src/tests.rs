@@ -420,6 +420,22 @@ fn empty_line_has_no_text_to_copy() {
     assert_eq!(vt.selected_text().unwrap(), None);
 }
 
+#[test]
+fn paste_is_marked_when_the_program_asks() {
+    let (sender, replies) = channel();
+    let mut vt = Vt::new(3, 20, THEME, SCROLLBACK, sender).unwrap();
+
+    vt.paste("ls").unwrap();
+    assert_eq!(replies.try_iter().collect::<Vec<_>>().concat(), b"ls");
+
+    vt.write(b"\x1b[?2004h");
+    vt.paste("ls").unwrap();
+    assert_eq!(
+        replies.try_iter().collect::<Vec<_>>().concat(),
+        b"\x1b[200~ls\x1b[201~"
+    );
+}
+
 fn frame(vt: &Vt) -> Frame {
     capture(vt, WAIT).unwrap().frame
 }
