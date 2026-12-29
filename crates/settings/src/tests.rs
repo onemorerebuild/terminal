@@ -1,6 +1,10 @@
 use super::*;
 
 const VALID: &str = r##"
+    [window]
+    title = "terminal"
+    title_from_programs = true
+
     [font]
     family = "SF Mono"
     size = 14

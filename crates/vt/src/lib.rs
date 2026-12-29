@@ -131,6 +131,12 @@ impl Vt {
         }
     }
 
+    /// `None` when the program has not set one.
+    pub fn title(&self) -> Result<Option<String>> {
+        let title = self.terminal.title()?;
+        Ok((!title.is_empty()).then(|| String::from_utf8_lossy(title).into_owned()))
+    }
+
     pub fn typed(&mut self) {
         if self.scrollback.bottom_on_typing {
             let _ = self.terminal.scroll_viewport(ScrollViewport::Bottom);

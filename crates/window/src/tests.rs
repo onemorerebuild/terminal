@@ -259,6 +259,7 @@ fn empty_capture() -> Capture {
 fn session() -> Session {
     Session {
         capture: Box::new(empty_capture),
+        title: Box::new(|| None),
         resize: Box::new(|_| {}),
         press_key: Box::new(|_| {}),
         scroll: Box::new(|_| {}),
@@ -286,6 +287,8 @@ fn shortcut(key: &str) -> Shortcut {
 
 fn open_window(cx: &mut TestAppContext) -> WindowHandle<TerminalView> {
     cx.add_window(|_, cx| TerminalView {
+        configured_title: String::new(),
+        title: String::new(),
         text: TextStyle {
             font: font("monospace"),
             font_size: px(14.),
