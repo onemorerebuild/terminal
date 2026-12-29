@@ -37,7 +37,7 @@ fn main() {
             settings::InactiveCursor::Hidden => InactiveCursor::Hidden,
         },
         cursor_thickness: settings.cursor.thickness,
-        blink_interval: Duration::from_millis(settings.cursor.blink_milliseconds),
+        blink_interval: Duration::from_millis(settings.cursor.blink_milliseconds.get()),
         font_step: settings.font.step,
         wheel_lines: f32::from(settings.scrollback.wheel_lines),
         copy_on_select: settings.selection.copy_on_select,

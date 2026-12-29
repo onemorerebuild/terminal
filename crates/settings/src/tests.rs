@@ -130,10 +130,17 @@ fn reads_cursor() {
         color: 0xd8dee9,
         inactive: InactiveCursor::Hollow,
         blink: true,
-        blink_milliseconds: 500,
+        blink_milliseconds: NonZeroU64::new(500).unwrap(),
         thickness: 2.0,
     };
     assert_eq!(settings.cursor, expected);
+}
+
+#[test]
+fn blinking_without_time_is_named() {
+    let error = parse(&VALID.replace("blink_milliseconds = 500", "blink_milliseconds = 0"));
+
+    assert!(error.unwrap_err().contains("expected a nonzero u64"));
 }
 
 #[test]

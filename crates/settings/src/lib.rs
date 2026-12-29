@@ -1,4 +1,4 @@
-use std::{fs, path::Path};
+use std::{fs, num::NonZeroU64, path::Path};
 
 use serde::{Deserialize, Deserializer, de::Error};
 
@@ -57,7 +57,7 @@ pub struct Cursor {
     pub color: u32,
     pub inactive: InactiveCursor,
     pub blink: bool,
-    pub blink_milliseconds: u64,
+    pub blink_milliseconds: NonZeroU64,
     #[serde(deserialize_with = "thickness")]
     pub thickness: f32,
 }
