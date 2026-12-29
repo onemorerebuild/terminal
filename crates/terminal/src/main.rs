@@ -12,7 +12,7 @@ use std::{
 use async_channel::Sender;
 use pty::Pty;
 use settings::Settings;
-use vt::{Camera, Colors, SharedVt, Vt};
+use vt::{Camera, Colors, Keyboard, SharedVt, Vt};
 use window::{GridSize, Session, Style};
 
 fn main() {
@@ -53,17 +53,22 @@ fn start_session(settings: &Settings, size: GridSize) -> Session {
     });
 
     let mut camera = Camera::new().unwrap();
+    let mut keyboard = Keyboard::new().unwrap();
     Session {
         capture: Box::new({
             let vt = vt.clone();
             move || camera.capture(vt.lock()).unwrap()
         }),
-        resize: Box::new(move |size| {
-            vt.lock().resize(size.rows, size.columns).unwrap();
-            pty.resize(pty_size(size)).unwrap();
+        resize: Box::new({
+            let vt = vt.clone();
+            move |size| {
+                vt.lock().resize(size.rows, size.columns).unwrap();
+                pty.resize(pty_size(size)).unwrap();
+            }
         }),
-        type_text: Box::new(move |text| {
-            let _ = input_sender.send(text.into_bytes());
+        press_key: Box::new(move |press| {
+            let bytes = keyboard.encode(vt.lock(), &press).unwrap();
+            let _ = input_sender.send(bytes);
         }),
         redraw,
     }

@@ -114,6 +114,73 @@ fn waiting_thread_gets_its_turn() {
     assert!(waits.iter().all(|&chunks| chunks <= 3), "{waits:?}");
 }
 
+#[test]
+fn keys_become_bytes() {
+    let vt = Vt::new(3, 20, COLORS, channel().0).unwrap();
+    let key = |key: &str| KeyPress {
+        key: key.into(),
+        ..KeyPress::default()
+    };
+    let text = |name: &str, text: &str| KeyPress {
+        text: Some(text.into()),
+        ..key(name)
+    };
+    let control = |name: &str| KeyPress {
+        control: true,
+        ..key(name)
+    };
+
+    assert_eq!(encode(&vt, &text("a", "a")), b"a");
+    assert_eq!(
+        encode(
+            &vt,
+            &KeyPress {
+                shift: true,
+                ..text("a", "A")
+            }
+        ),
+        b"A"
+    );
+    assert_eq!(encode(&vt, &text("space", " ")), b" ");
+    assert_eq!(encode(&vt, &text("é", "é")), "é".as_bytes());
+    assert_eq!(encode(&vt, &key("enter")), b"\r");
+    assert_eq!(encode(&vt, &key("backspace")), b"\x7f");
+    assert_eq!(encode(&vt, &key("tab")), b"\t");
+    assert_eq!(encode(&vt, &key("escape")), b"\x1b");
+    assert_eq!(encode(&vt, &key("delete")), b"\x1b[3~");
+    assert_eq!(encode(&vt, &key("f5")), b"\x1b[15~");
+    assert_eq!(encode(&vt, &control("c")), b"\x03");
+    assert_eq!(encode(&vt, &control("space")), b"\0");
+    assert_eq!(encode(&vt, &control("right")), b"\x1b[1;5C");
+    assert_eq!(
+        encode(
+            &vt,
+            &KeyPress {
+                alt: true,
+                ..text("f", "f")
+            }
+        ),
+        b"\x1bf"
+    );
+}
+
+#[test]
+fn arrows_follow_the_mode_of_the_program() {
+    let mut vt = Vt::new(3, 20, COLORS, channel().0).unwrap();
+    let up = KeyPress {
+        key: "up".into(),
+        ..KeyPress::default()
+    };
+
+    assert_eq!(encode(&vt, &up), b"\x1b[A");
+    vt.write(b"\x1b[?1h");
+    assert_eq!(encode(&vt, &up), b"\x1bOA");
+}
+
+fn encode(vt: &Vt, press: &KeyPress) -> Vec<u8> {
+    Keyboard::new().unwrap().encode(vt, press).unwrap()
+}
+
 fn screen(vt: &Vt) -> String {
     let mut formatter = Formatter::new(&vt.terminal).unwrap();
     let mut buffer = vec![0; formatter.format_len().unwrap()];

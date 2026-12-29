@@ -1,0 +1,105 @@
+use std::ops::Deref;
+
+use libghostty_vt::{
+    error::Result,
+    key::{Action, Encoder, Event, Key, Mods},
+};
+
+use crate::Vt;
+
+#[derive(Debug, Clone, Default)]
+pub struct KeyPress {
+    pub key: String,
+    pub text: Option<String>,
+    pub control: bool,
+    pub alt: bool,
+    pub shift: bool,
+    pub platform: bool,
+}
+
+pub struct Keyboard {
+    encoder: Encoder<'static>,
+}
+
+impl Keyboard {
+    pub fn new() -> Result<Self> {
+        Ok(Self {
+            encoder: Encoder::new()?,
+        })
+    }
+
+    pub fn encode(&mut self, vt: impl Deref<Target = Vt>, press: &KeyPress) -> Result<Vec<u8>> {
+        self.encoder.set_options_from_terminal(&vt.terminal);
+        drop(vt);
+
+        let mut mods = Mods::empty();
+        mods.set(Mods::CTRL, press.control);
+        mods.set(Mods::ALT, press.alt);
+        mods.set(Mods::SHIFT, press.shift);
+        mods.set(Mods::SUPER, press.platform);
+
+        let character = character(&press.key);
+        let text = match &press.text {
+            None if press.control => character.map(String::from),
+            text => text.clone(),
+        };
+
+        let mut event = Event::new()?;
+        event
+            .set_action(Action::Press)
+            .set_key(named_key(&press.key))
+            .set_mods(mods)
+            .set_utf8(text);
+        if press.text.is_some() {
+            event.set_consumed_mods(mods & Mods::SHIFT);
+        }
+        if let Some(character) = character {
+            event.set_unshifted_codepoint(character);
+        }
+
+        let mut bytes = Vec::new();
+        self.encoder.encode_to_vec(&event, &mut bytes)?;
+        Ok(bytes)
+    }
+}
+
+fn character(key: &str) -> Option<char> {
+    if key == "space" {
+        return Some(' ');
+    }
+    let mut characters = key.chars();
+    characters.next().filter(|_| characters.next().is_none())
+}
+
+fn named_key(key: &str) -> Key {
+    match key {
+        "enter" => Key::Enter,
+        "backspace" => Key::Backspace,
+        "tab" => Key::Tab,
+        "escape" => Key::Escape,
+        "space" => Key::Space,
+        "up" => Key::ArrowUp,
+        "down" => Key::ArrowDown,
+        "left" => Key::ArrowLeft,
+        "right" => Key::ArrowRight,
+        "home" => Key::Home,
+        "end" => Key::End,
+        "pageup" => Key::PageUp,
+        "pagedown" => Key::PageDown,
+        "insert" => Key::Insert,
+        "delete" => Key::Delete,
+        "f1" => Key::F1,
+        "f2" => Key::F2,
+        "f3" => Key::F3,
+        "f4" => Key::F4,
+        "f5" => Key::F5,
+        "f6" => Key::F6,
+        "f7" => Key::F7,
+        "f8" => Key::F8,
+        "f9" => Key::F9,
+        "f10" => Key::F10,
+        "f11" => Key::F11,
+        "f12" => Key::F12,
+        _ => Key::Unidentified,
+    }
+}
