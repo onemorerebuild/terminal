@@ -612,6 +612,17 @@ fn program_reads_the_clipboard_when_allowed() {
 }
 
 #[test]
+fn kitty_clipboard_read_is_not_supported() {
+    let (mut vt, replies, requests) = with_clipboard(false, true);
+
+    vt.write(b"\x1b]5522;type=read;dGV4dC9wbGFpbg==\x1b\\");
+
+    let reply = replies.try_recv().unwrap();
+    assert_eq!(reply, b"\x1b]5522;type=read:status=ENOSYS\x1b\\");
+    assert!(requests.is_empty());
+}
+
+#[test]
 fn paste_sends_the_text_when_the_program_asks_for_events() {
     let (mut vt, replies, _requests) = with_clipboard(false, true);
 

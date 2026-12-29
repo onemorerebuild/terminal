@@ -86,7 +86,8 @@ impl OnClipboardRead for Effects {
         read: ClipboardRead<'t>,
     ) -> Replied {
         // Only the window can read the clipboard, and it may be waiting for us. So the empty
-        // answer is held back in `on_pty_write`, and filled in later.
-        read.reply(Err(ClipboardReadError::Busy)).finish()
+        // answer is held back in `on_pty_write`, and filled in later. That only works for OSC 52: a
+        // read with the clipboard protocol of kitty hears that we do not support it.
+        read.reply(Err(ClipboardReadError::Unsupported)).finish()
     }
 }

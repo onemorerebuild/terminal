@@ -61,5 +61,5 @@ Resize:  window -> vt and pty
 - main holds the lock only to update its frame, read the title, encode a key, the mouse or focus, scroll, select, copy, paste or resize.
 - Nobody draws, reads from `pty` or writes to `pty` while holding the lock.
 - main and reader send bytes for the shell to writer through a channel.
-- reader tells main when there is something new to draw.
+- reader tells main when there is something new to draw, and what programs want from the clipboard.
 - waiter tells main when the shell has exited, also when background processes still run.
