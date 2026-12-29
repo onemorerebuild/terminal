@@ -13,7 +13,10 @@ use std::{
 use async_channel::Sender;
 use pty::Pty;
 use settings::Settings;
-use vt::{CursorShape, Keyboard, Mouse, PasteConfirm, Scrollback, Selector, SharedVt, Theme, Vt};
+use vt::{
+    Clipboard, CursorShape, Keyboard, Mouse, PasteConfirm, Scrollback, Selector, SharedVt, Theme,
+    Vt,
+};
 use window::{GridSize, InactiveCursor, Modifier, Session, Shortcut, Shortcuts, Style};
 
 fn main() {
@@ -97,12 +100,18 @@ fn start_session(settings: &Settings, size: GridSize) -> Session {
         bottom_on_output: settings.scrollback.bottom_on_output,
         wheel_as_arrows: settings.scrollback.wheel_as_arrows,
     };
+    let (clipboard_sender, clipboard) = async_channel::unbounded();
     let vt = Vt::new(
         size.rows,
         size.columns,
         theme,
         scrollback,
         input_sender.clone(),
+        Clipboard {
+            programs_write: settings.clipboard.programs_write,
+            programs_read: settings.clipboard.programs_read,
+            requests: clipboard_sender,
+        },
     )
     .unwrap();
     let vt = SharedVt::new(vt);
@@ -194,6 +203,12 @@ fn start_session(settings: &Settings, size: GridSize) -> Session {
                 let _ = input_sender.send(bytes);
             }
         }),
+        answer_clipboard: Box::new({
+            let input_sender = input_sender.clone();
+            move |bytes| {
+                let _ = input_sender.send(bytes);
+            }
+        }),
         scroll: Box::new({
             let vt = vt.clone();
             move |scroll| {
@@ -221,6 +236,7 @@ fn start_session(settings: &Settings, size: GridSize) -> Session {
             }
             vt.paste(text).unwrap();
         }),
+        clipboard,
         redraw,
         exit,
     }

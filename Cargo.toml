@@ -7,6 +7,7 @@ edition = "2024"
 
 [workspace.dependencies]
 async-channel = "=2.5.0"
+base64 = "=0.23.1"
 gpui = { version = "=0.3.0", default-features = false, features = ["font-kit", "wayland"] }
 gpui_platform = { version = "=0.3.0", default-features = false, features = ["wayland"] }
 libghostty-vt = { git = "https://github.com/Uzaaft/libghostty-rs", rev = "d02969b987f5bb413bff1a08e42c5ad70af4acf8", default-features = false }

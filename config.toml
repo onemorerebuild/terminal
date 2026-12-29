@@ -41,6 +41,10 @@ wheel_as_arrows = true
 confirm = "unsafe"     # ask before several lines: always, never or unsafe
 middle_click = true    # paste the selected text
 
+[clipboard]
+programs_write = true  # programs can copy, also over ssh
+programs_read = false  # programs can see what you copied
+
 [mouse]
 programs = true           # pass the mouse on to programs that ask for it
 select_modifier = "shift" # held down, the mouse selects: shift, ctrl, alt or super
