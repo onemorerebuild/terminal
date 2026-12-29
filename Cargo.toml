@@ -6,10 +6,12 @@ resolver = "3"
 edition = "2024"
 
 [workspace.dependencies]
+async-channel = "=2.5.0"
 gpui = { version = "=0.3.0", default-features = false, features = ["font-kit", "wayland"] }
 gpui_platform = { version = "=0.3.0", default-features = false, features = ["wayland"] }
 libghostty-vt = { git = "https://github.com/Uzaaft/libghostty-rs", rev = "d02969b987f5bb413bff1a08e42c5ad70af4acf8", default-features = false }
 parking_lot = "=0.12.5"
+pty = { path = "crates/pty" }
 rustix = { version = "=1.1.7", features = ["process", "pty", "stdio", "termios"] }
 serde = { version = "=1.0.230", features = ["derive"] }
 settings = { path = "crates/settings" }
