@@ -1,4 +1,4 @@
-use std::{fs, path::Path};
+use std::{fs, num::NonZeroU64, path::Path};
 
 use serde::{Deserialize, Deserializer, de::Error};
 
@@ -56,6 +56,10 @@ pub struct Cursor {
     #[serde(deserialize_with = "hex_color")]
     pub color: u32,
     pub inactive: InactiveCursor,
+    pub blink: bool,
+    pub blink_milliseconds: NonZeroU64,
+    #[serde(deserialize_with = "thickness")]
+    pub thickness: f32,
 }
 
 /// The cursor in a window that is not active.
@@ -101,7 +105,7 @@ pub struct Selection {
     pub copy_on_select: bool,
     pub clear_on_typing: bool,
     pub word_separators: String,
-    pub scroll_milliseconds: u64,
+    pub scroll_milliseconds: NonZeroU64,
 }
 
 #[derive(Debug, Deserialize, PartialEq)]

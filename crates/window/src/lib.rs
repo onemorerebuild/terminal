@@ -29,6 +29,10 @@ pub struct Style {
     pub background: u32,
     pub selection: u32,
     pub inactive_cursor: InactiveCursor,
+    /// Of the bar and the underline.
+    pub cursor_thickness: f32,
+    /// The time the cursor is shown, and then hidden.
+    pub blink_interval: Duration,
     pub font_step: f32,
     pub wheel_lines: f32,
     pub copy_on_select: bool,
@@ -160,6 +164,11 @@ struct TerminalView {
     text: TextStyle,
     background: u32,
     inactive_cursor: InactiveCursor,
+    cursor_thickness: Pixels,
+    blink_interval: Duration,
+    /// Runs while the cursor blinks.
+    blink: Option<Task<()>>,
+    blinked_off: bool,
     size: Option<GridSize>,
     configured_font_size: Pixels,
     font_step: Pixels,
@@ -202,6 +211,26 @@ impl TerminalView {
         let capture = (self.session.as_mut()?.capture)();
         self.wake = capture.busy.map(|left| redraw_after(left, cx));
         Some(capture.frame)
+    }
+
+    fn blink(&mut self, frame: &mut Frame, window: &Window, cx: &mut Context<Self>) {
+        let blinking = window.is_window_active() && frame.cursor.is_some_and(|c| c.blinking);
+        if !blinking {
+            self.show_cursor();
+            return;
+        }
+        if self.blink.is_none() {
+            self.blink = Some(toggle_cursor(self.blink_interval, cx));
+        }
+        if self.blinked_off {
+            frame.cursor = None;
+        }
+    }
+
+    // The next frame starts a new blink, so typing keeps the cursor in view.
+    fn show_cursor(&mut self) {
+        self.blink = None;
+        self.blinked_off = false;
     }
 
     fn follow_title(&mut self, window: &mut Window) {
@@ -255,6 +284,7 @@ impl TerminalView {
                 shift: modifiers.shift,
                 platform: modifiers.platform,
             });
+            self.show_cursor();
             // Typing can scroll to the bottom, also when the program shows nothing.
             cx.notify();
         }
@@ -421,6 +451,7 @@ impl TerminalView {
     fn send_paste(&mut self, text: &str, cx: &mut Context<Self>) {
         if let Some(session) = &mut self.session {
             (session.paste)(text);
+            self.show_cursor();
             cx.notify();
         }
     }
@@ -525,12 +556,14 @@ impl TerminalView {
 impl Render for TerminalView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let mut frame = self.capture(cx);
-        if let Some(frame) = &mut frame
-            && !window.is_window_active()
-        {
-            frame.cursor = self.inactive_cursor.apply(frame.cursor);
+        if let Some(frame) = &mut frame {
+            self.blink(frame, window, cx);
+            if !window.is_window_active() {
+                frame.cursor = self.inactive_cursor.apply(frame.cursor);
+            }
         }
         let text = self.text.clone();
+        let thickness = self.cursor_thickness;
         let view = cx.entity();
 
         div()
@@ -548,7 +581,7 @@ impl Render for TerminalView {
                     move |bounds, _, window, cx| {
                         follow_mouse(view, window);
                         if let Some(frame) = frame {
-                            draw_frame(&frame, &text, bounds, window, cx);
+                            draw_frame(&frame, &text, thickness, bounds, window, cx);
                         }
                     },
                 )
@@ -590,6 +623,7 @@ fn program_button(button: MouseButton) -> Option<vt::MouseButton> {
 fn draw_frame(
     frame: &Frame,
     text: &TextStyle,
+    cursor_thickness: Pixels,
     bounds: Bounds<Pixels>,
     window: &mut Window,
     cx: &mut App,
@@ -597,7 +631,7 @@ fn draw_frame(
     let size = cell_size(text, window);
     draw_backgrounds(frame, size, bounds, window);
     if let Some(cursor) = &frame.cursor {
-        draw_cursor(cursor, size, bounds, window);
+        draw_cursor(cursor, cursor_thickness, size, bounds, window);
     }
 
     for (row, cells) in frame.rows.iter().enumerate() {
@@ -795,8 +829,13 @@ fn cursor_columns(cursor: &Cursor) -> Range<usize> {
     usize::from(column)..usize::from(column + width)
 }
 
-fn draw_cursor(cursor: &Cursor, cell: Size<Pixels>, bounds: Bounds<Pixels>, window: &mut Window) {
-    let thickness = (cell.width / 8.).max(px(1.));
+fn draw_cursor(
+    cursor: &Cursor,
+    thickness: Pixels,
+    cell: Size<Pixels>,
+    bounds: Bounds<Pixels>,
+    window: &mut Window,
+) {
     let columns = cursor_columns(cursor);
     let mut area = grid_area(cursor.row as usize, columns, cell, bounds, window);
     match cursor.shape {
@@ -894,6 +933,10 @@ pub fn run(style: Style, start: impl FnOnce(GridSize) -> Session + 'static) {
                     },
                     background: style.background,
                     inactive_cursor: style.inactive_cursor,
+                    cursor_thickness: px(style.cursor_thickness),
+                    blink_interval: style.blink_interval,
+                    blink: None,
+                    blinked_off: false,
                     size: None,
                     configured_font_size: px(style.font_size),
                     font_step: px(style.font_step),
@@ -949,6 +992,21 @@ fn redraw_after(time: Duration, cx: &mut Context<TerminalView>) -> Task<()> {
     cx.spawn(async move |view, cx| {
         cx.background_executor().timer(time).await;
         let _ = view.update(cx, |_, cx| cx.notify());
+    })
+}
+
+fn toggle_cursor(interval: Duration, cx: &mut Context<TerminalView>) -> Task<()> {
+    cx.spawn(async move |view, cx| {
+        loop {
+            cx.background_executor().timer(interval).await;
+            let toggled = view.update(cx, |view, cx| {
+                view.blinked_off = !view.blinked_off;
+                cx.notify();
+            });
+            if toggled.is_err() {
+                break;
+            }
+        }
     })
 }
 

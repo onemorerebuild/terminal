@@ -20,6 +20,7 @@ const THEME: Theme = Theme {
     ],
     cursor_color: 0xffcc00,
     cursor_shape: CursorShape::Bar,
+    cursor_blink: false,
     selection: 0x434c5e,
     selection_text: 0xfafafa,
 };
@@ -100,6 +101,7 @@ fn frame_keeps_what_was_captured() {
             character_width: 1,
             shape: CursorShape::Bar,
             color: 0xffcc00,
+            blinking: false,
         })
     );
 }
@@ -185,6 +187,24 @@ fn program_changes_the_cursor() {
     assert_eq!(shape(&vt), Some(CursorShape::Bar));
     vt.write(b"\x1b[?25l");
     assert_eq!(shape(&vt), None);
+}
+
+#[test]
+fn program_switches_blinking_on_and_off() {
+    let mut vt = Vt::new(3, 20, THEME, SCROLLBACK, channel().0, no_clipboard()).unwrap();
+    let blinking = |vt: &Vt| frame(vt).cursor.map(|cursor| cursor.blinking);
+
+    for (output, expected) in [
+        ("\x1b[?12h", true),
+        ("\x1b[?12l", false),
+        ("\x1b[1 q", true),
+        ("\x1b[2 q", false),
+        ("\x1b[5 q", true),
+        ("\x1b[0 q", false),
+    ] {
+        vt.write(output.as_bytes());
+        assert_eq!(blinking(&vt), Some(expected), "{output:?}");
+    }
 }
 
 #[test]

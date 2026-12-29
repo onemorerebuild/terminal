@@ -255,6 +255,7 @@ fn cursor_after(cursor_shape: CursorShape, output: &str) -> Option<Cursor> {
         palette: [0; 16],
         cursor_color: 0xffffff,
         cursor_shape,
+        cursor_blink: false,
         selection: 0x444444,
         selection_text: 0xffffff,
     };
@@ -328,6 +329,10 @@ fn open_window(cx: &mut TestAppContext) -> WindowHandle<TerminalView> {
         },
         background: 0,
         inactive_cursor: InactiveCursor::Hollow,
+        cursor_thickness: px(2.),
+        blink_interval: Duration::from_millis(500),
+        blink: None,
+        blinked_off: false,
         size: None,
         configured_font_size: px(14.),
         font_step: px(14.),
