@@ -4703,6 +4703,9 @@ dependencies = [
 [[package]]
 name = "terminal"
 version = "0.1.0"
+dependencies = [
+ "window",
+]
 
 [[package]]
 name = "thiserror"

@@ -17,6 +17,11 @@
     pkgs.libxkbcommon
   ];
 
+  env.LD_LIBRARY_PATH = lib.makeLibraryPath [
+    pkgs.wayland
+    pkgs.vulkan-loader
+  ];
+
   # https://devenv.sh/languages/
   languages.rust = {
     enable = true;
