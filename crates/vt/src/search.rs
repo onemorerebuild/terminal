@@ -1,3 +1,5 @@
+use std::collections::HashSet;
+
 use libghostty_vt::{
     Terminal,
     error::Result,
@@ -27,28 +29,22 @@ pub(crate) struct Finder {
 }
 
 impl Finder {
-    /// The visible cells of all matches, as row and column.
+    /// The visible cells of all matches.
     pub fn cells(&mut self, terminal: &Terminal) -> Result<Matches> {
         self.search.run(terminal)?;
-        let top = screen_point(terminal, Point::Viewport(Coordinate { x: 0, y: 0 }))?;
-        let (rows, columns) = (u32::from(terminal.rows()?), terminal.cols()?);
-        let mut cells = Matches::new();
+        let mut cells = Matches::default();
+        let Some(top) = screen_point(terminal, Point::Viewport(Coordinate { x: 0, y: 0 }))? else {
+            return Ok(cells);
+        };
         for found in self.search.viewport_matches(terminal, &mut self.buffer)? {
-            if !self.ignore_case && !is_written(terminal, &found, &self.text)? {
-                continue;
+            if self.ignore_case || is_written(terminal, &found, &self.text)? {
+                add_cells(terminal, top, &found, &mut cells.all)?;
             }
-            let start = terminal.point_from_grid_ref(found.start(), Space::Screen)?;
-            let end = terminal.point_from_grid_ref(found.end(), Space::Screen)?;
-            let (Some(top), Some(start), Some(end)) = (top, start, end) else {
-                continue;
-            };
-            for row in start.y.max(top)..=end.y.min(top + rows - 1) {
-                let first = if row == start.y { start.x } else { 0 };
-                let last = if row == end.y { end.x } else { columns - 1 };
-                cells.extend(
-                    (first..=last).map(|column| ((row - top) as usize, usize::from(column))),
-                );
-            }
+        }
+        if let Some(index) = self.search.selected_index()?
+            && let Some(found) = self.search.matches(terminal, &mut self.buffer)?.nth(index)
+        {
+            add_cells(terminal, top, &found, &mut cells.current)?;
         }
         Ok(cells)
     }
@@ -81,6 +77,27 @@ impl Finder {
         }
         Ok(())
     }
+}
+
+// `top` is the first visible row.
+fn add_cells(
+    terminal: &Terminal,
+    top: u32,
+    found: &Selection,
+    cells: &mut HashSet<(usize, usize)>,
+) -> Result<()> {
+    let start = terminal.point_from_grid_ref(found.start(), Space::Screen)?;
+    let end = terminal.point_from_grid_ref(found.end(), Space::Screen)?;
+    let (Some(start), Some(end)) = (start, end) else {
+        return Ok(());
+    };
+    let (rows, columns) = (u32::from(terminal.rows()?), terminal.cols()?);
+    for row in start.y.max(top)..=end.y.min(top + rows - 1) {
+        let first = if row == start.y { start.x } else { 0 };
+        let last = if row == end.y { end.x } else { columns - 1 };
+        cells.extend((first..=last).map(|column| ((row - top) as usize, usize::from(column))));
+    }
+    Ok(())
 }
 
 fn screen_point(terminal: &Terminal, point: Point) -> Result<Option<u32>> {

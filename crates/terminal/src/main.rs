@@ -20,7 +20,12 @@ use vt::{
 use window::{Bell, GridSize, InactiveCursor, Modifier, Session, Shortcut, Shortcuts, Style};
 
 fn main() {
-    let settings = settings::load(&settings_path()).unwrap_or_else(|error| stop_with(&error));
+    let named = env::var_os("TERMINAL_CONFIG").map(PathBuf::from);
+    let usual = env::home_dir()
+        .unwrap()
+        .join(".config/terminal/config.toml");
+    let settings =
+        settings::load(named.as_deref(), &usual).unwrap_or_else(|error| stop_with(&error));
 
     let style = Style {
         title: settings.window.title.clone(),
@@ -116,6 +121,7 @@ fn start_session(settings: &Settings, size: GridSize) -> Session {
         selection: settings.colors.selection,
         selection_text: settings.colors.selection_text,
         search_match: settings.colors.search_match,
+        current_match: settings.colors.current_match,
     };
     let (input_sender, input) = channel();
     let scrollback = Scrollback {
@@ -317,17 +323,6 @@ fn pty_size(size: GridSize) -> pty::Size {
         rows: size.rows,
         columns: size.columns,
     }
-}
-
-fn settings_path() -> PathBuf {
-    env::var_os("TERMINAL_CONFIG").map_or_else(
-        || {
-            env::home_dir()
-                .unwrap()
-                .join(".config/terminal/config.toml")
-        },
-        PathBuf::from,
-    )
 }
 
 fn stop_with(message: &str) -> ! {

@@ -23,7 +23,7 @@ use parking_lot::Mutex;
 
 pub use alert::Alert;
 pub use clipboard::{Clipboard, ClipboardQuestion, ClipboardRequest};
-use frame::{Camera, Highlight};
+use frame::{Camera, Highlight, MatchColors};
 pub use frame::{Capture, Cell, Cursor, CursorShape, Frame, Underline, UnderlineShape, capture};
 pub use keyboard::{KeyPress, Keyboard};
 pub use link::Link;
@@ -66,6 +66,7 @@ pub struct Theme {
     pub selection: u32,
     pub selection_text: u32,
     pub search_match: u32,
+    pub current_match: u32,
 }
 
 const USE_DEFAULT_CURSOR: &[u8] = b"\x1b[0 q";
@@ -114,8 +115,11 @@ impl Vt {
             background: color_from_u32(theme.selection),
             text: color_from_u32(theme.selection_text),
         };
-        let search_match = color_from_u32(theme.search_match);
-        let camera = Arc::new(Mutex::new(Camera::new(selection, search_match)?));
+        let match_colors = MatchColors {
+            other: color_from_u32(theme.search_match),
+            current: color_from_u32(theme.current_match),
+        };
+        let camera = Arc::new(Mutex::new(Camera::new(selection, match_colors)?));
         let mut effects = terminal
             .register_effects(Effects {
                 replies,

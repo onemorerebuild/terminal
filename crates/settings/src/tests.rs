@@ -23,6 +23,7 @@ const VALID: &str = r##"
     selection = "#434c5e"
     selection_text = "#eceff4"
     match = "#ebcb8b"
+    match_current = "#d08770"
 
     [cursor]
     shape = "bar"
@@ -128,6 +129,7 @@ fn reads_colors() {
         selection: 0x434c5e,
         selection_text: 0xeceff4,
         search_match: 0xebcb8b,
+        current_match: 0xd08770,
     };
     assert_eq!(settings.colors, expected);
 }
@@ -300,8 +302,10 @@ fn shift_with_a_symbol_is_refused() {
 }
 
 #[test]
-fn missing_file_is_named() {
-    let error = load(Path::new("/missing/config.toml")).unwrap_err();
+fn missing_named_file_is_an_error() {
+    let missing = Path::new("/missing/config.toml");
+
+    let error = load(Some(missing), missing).unwrap_err();
 
     assert!(error.contains("/missing/config.toml"), "{error}");
 }
@@ -312,4 +316,35 @@ fn scrolling_without_time_is_named() {
         parse(&VALID.replace("scroll_milliseconds = 50", "scroll_milliseconds = 0")).unwrap_err();
 
     assert!(error.contains("expected a nonzero u64"), "{error}");
+}
+
+#[test]
+fn no_settings_file_gives_the_defaults() {
+    let settings = load(None, Path::new("/missing/config.toml")).unwrap();
+
+    assert_eq!(settings.font, parse("").unwrap().font);
+}
+
+#[test]
+fn unknown_name_is_named() {
+    for (text, name) in [
+        ("[font]\nsizee = 30", "sizee"),
+        ("[fnot]\nsize = 30", "fnot"),
+    ] {
+        let error = parse(text).unwrap_err();
+
+        assert!(
+            error.contains(&format!("unknown field `{name}`")),
+            "{error}"
+        );
+    }
+}
+
+#[test]
+fn font_without_size_is_refused() {
+    for size in ["0", "-3"] {
+        let error = parse(&format!("[font]\nsize = {size}")).unwrap_err();
+
+        assert!(error.contains("is not larger than 0"), "{error}");
+    }
 }

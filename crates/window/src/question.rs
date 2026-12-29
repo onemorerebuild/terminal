@@ -34,6 +34,10 @@ pub fn use_our_own(style: Style, cx: &mut App) {
 
 impl Question {
     fn key_down(&mut self, event: &KeyDownEvent, cx: &mut Context<Self>) {
+        // A key that was down before the question opened is no answer.
+        if event.is_held {
+            return;
+        }
         match event.keystroke.key.as_str() {
             "enter" => cx.emit(PromptResponse(0)),
             "escape" => cx.emit(PromptResponse(self.answers.len() - 1)),
