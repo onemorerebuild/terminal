@@ -14,6 +14,7 @@ const VALID: &str = r##"
     normal = ["#3b4252", "#bf616a", "#a3be8c", "#ebcb8b", "#81a1c1", "#b48ead", "#88c0d0", "#e5e9f0"]
     bright = ["#4c566a", "#bf616a", "#a3be8c", "#ebcb8b", "#81a1c1", "#b48ead", "#8fbcbb", "#eceff4"]
     selection = "#434c5e"
+    selection_text = "#eceff4"
 
     [cursor]
     shape = "bar"
@@ -28,20 +29,21 @@ const VALID: &str = r##"
     wait_milliseconds = 1000
 
     [shortcuts]
-    font_larger = "ctrl-plus"
-    font_smaller = "ctrl-minus"
-    font_reset = "ctrl-0"
-    page_up = "shift-pageup"
-    page_down = "shift-pagedown"
-    top = "shift-home"
-    bottom = "shift-end"
-    copy = "ctrl-shift-c"
-    paste = "ctrl-shift-v"
+    font_larger = ["ctrl-plus"]
+    font_smaller = ["ctrl-minus"]
+    font_reset = ["ctrl-0"]
+    page_up = ["shift-pageup"]
+    page_down = ["shift-pagedown"]
+    top = ["shift-home"]
+    bottom = ["shift-end"]
+    copy = ["ctrl-shift-c"]
+    paste = ["ctrl-shift-v"]
 
     [selection]
     copy_on_select = false
     clear_on_typing = true
     word_separators = " \t'\"`|:;,()[]{}<>"
+    scroll_milliseconds = 50
 
     [paste]
     confirm = "unsafe"
@@ -83,6 +85,7 @@ fn reads_colors() {
             0x4c566a, 0xbf616a, 0xa3be8c, 0xebcb8b, 0x81a1c1, 0xb48ead, 0x8fbcbb, 0xeceff4,
         ],
         selection: 0x434c5e,
+        selection_text: 0xeceff4,
     };
     assert_eq!(settings.colors, expected);
 }
@@ -153,6 +156,33 @@ fn missing_value_is_named() {
     let error = parse(&VALID.replace("size = 14", "")).unwrap_err();
 
     assert!(error.contains("missing field `size`"), "{error}");
+}
+
+#[test]
+fn every_key_in_the_list_is_read() {
+    let list = r#"["ctrl-plus", "ctrl-equal", "ctrl-numpad_plus", "ctrl-numpad_minus"]"#;
+
+    let settings = parse(&VALID.replace("[\"ctrl-plus\"]", list)).unwrap();
+
+    let keys: Vec<_> = settings
+        .shortcuts
+        .font_larger
+        .iter()
+        .map(|shortcut| (shortcut.control, shortcut.key.as_str()))
+        .collect();
+    assert_eq!(
+        keys,
+        [(true, "+"), (true, "="), (true, "add"), (true, "subtract")]
+    );
+}
+
+#[test]
+fn unknown_key_in_the_list_is_named() {
+    let list = r#"["ctrl-plus", "ctrl-equals"]"#;
+
+    let error = parse(&VALID.replace("[\"ctrl-plus\"]", list)).unwrap_err();
+
+    assert!(error.contains("unknown key name `equals`"), "{error}");
 }
 
 #[test]

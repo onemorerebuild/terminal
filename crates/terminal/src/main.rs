@@ -24,34 +24,40 @@ fn main() {
         font_size: settings.font.size,
         underline_thickness: settings.font.underline_thickness,
         faint: settings.font.faint,
+        foreground: settings.colors.foreground,
         background: settings.colors.background,
+        selection: settings.colors.selection,
         font_step: settings.font.step,
         wheel_lines: f32::from(settings.scrollback.wheel_lines),
         copy_on_select: settings.selection.copy_on_select,
+        autoscroll_interval: Duration::from_millis(settings.selection.scroll_milliseconds),
         middle_click_paste: settings.paste.middle_click,
         shortcuts: Shortcuts {
-            font_larger: shortcut(&settings.shortcuts.font_larger),
-            font_smaller: shortcut(&settings.shortcuts.font_smaller),
-            font_reset: shortcut(&settings.shortcuts.font_reset),
-            page_up: shortcut(&settings.shortcuts.page_up),
-            page_down: shortcut(&settings.shortcuts.page_down),
-            top: shortcut(&settings.shortcuts.top),
-            bottom: shortcut(&settings.shortcuts.bottom),
-            copy: shortcut(&settings.shortcuts.copy),
-            paste: shortcut(&settings.shortcuts.paste),
+            font_larger: shortcuts(&settings.shortcuts.font_larger),
+            font_smaller: shortcuts(&settings.shortcuts.font_smaller),
+            font_reset: shortcuts(&settings.shortcuts.font_reset),
+            page_up: shortcuts(&settings.shortcuts.page_up),
+            page_down: shortcuts(&settings.shortcuts.page_down),
+            top: shortcuts(&settings.shortcuts.top),
+            bottom: shortcuts(&settings.shortcuts.bottom),
+            copy: shortcuts(&settings.shortcuts.copy),
+            paste: shortcuts(&settings.shortcuts.paste),
         },
     };
     window::run(style, move |size| start_session(&settings, size));
 }
 
-fn shortcut(shortcut: &settings::Shortcut) -> Shortcut {
-    Shortcut {
-        key: shortcut.key.clone(),
-        control: shortcut.control,
-        alt: shortcut.alt,
-        shift: shortcut.shift,
-        platform: shortcut.platform,
-    }
+fn shortcuts(shortcuts: &[settings::Shortcut]) -> Vec<Shortcut> {
+    shortcuts
+        .iter()
+        .map(|shortcut| Shortcut {
+            key: shortcut.key.clone(),
+            control: shortcut.control,
+            alt: shortcut.alt,
+            shift: shortcut.shift,
+            platform: shortcut.platform,
+        })
+        .collect()
 }
 
 fn start_session(settings: &Settings, size: GridSize) -> Session {
@@ -69,6 +75,7 @@ fn start_session(settings: &Settings, size: GridSize) -> Session {
             settings::CursorShape::Underline => CursorShape::Underline,
         },
         selection: settings.colors.selection,
+        selection_text: settings.colors.selection_text,
     };
     let (input_sender, input) = channel();
     let scrollback = Scrollback {

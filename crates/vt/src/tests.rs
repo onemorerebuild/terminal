@@ -21,6 +21,7 @@ const THEME: Theme = Theme {
     cursor_color: 0xffcc00,
     cursor_shape: CursorShape::Bar,
     selection: 0x434c5e,
+    selection_text: 0xfafafa,
 };
 
 const SCROLLBACK: Scrollback = Scrollback {
@@ -95,6 +96,7 @@ fn frame_keeps_what_was_captured() {
         Some(Cursor {
             row: 0,
             column: 2,
+            width: 1,
             shape: CursorShape::Bar,
             color: 0xffcc00,
         })
@@ -421,6 +423,77 @@ fn empty_line_has_no_text_to_copy() {
 }
 
 #[test]
+fn selected_text_has_its_own_color() {
+    let mut vt = Vt::new(3, 20, THEME, SCROLLBACK, channel().0).unwrap();
+    vt.write(b"a\x1b[7mb\x1b[0m");
+
+    select(&vt, 3, 0, 0);
+
+    let colors: Vec<_> = frame(&vt).rows[0][..2]
+        .iter()
+        .map(|cell| (cell.foreground, cell.background))
+        .collect();
+    assert_eq!(colors, [(THEME.selection_text, THEME.selection); 2]);
+}
+
+#[test]
+fn selected_faint_text_is_not_faint() {
+    let mut vt = Vt::new(3, 20, THEME, SCROLLBACK, channel().0).unwrap();
+    vt.write(b"\x1b[2ma");
+    assert!(frame(&vt).rows[0][0].faint);
+
+    select(&vt, 3, 0, 0);
+
+    assert!(!frame(&vt).rows[0][0].faint);
+}
+
+#[test]
+fn wide_character_is_selected_completely() {
+    let mut vt = Vt::new(3, 10, THEME, SCROLLBACK, channel().0).unwrap();
+    vt.write("a中b".as_bytes());
+
+    select(&vt, 1, 0, 1);
+    assert_eq!(selected_columns(&vt), [0, 1, 2]);
+
+    select(&vt, 1, 2, 3);
+    assert_eq!(selected_columns(&vt), [1, 2, 3]);
+}
+
+#[test]
+fn block_cursor_covers_a_wide_character() {
+    let mut vt = Vt::new(3, 10, THEME, SCROLLBACK, channel().0).unwrap();
+    vt.write("\x1b[2 qa中".as_bytes());
+    let cursor = |vt: &Vt| frame(vt).cursor.map(|cursor| (cursor.column, cursor.width));
+
+    for column in [b"\x1b[2G", b"\x1b[3G"] {
+        vt.write(column);
+        assert_eq!(cursor(&vt), Some((1, 2)));
+    }
+}
+
+#[test]
+fn triple_click_stops_at_the_end_of_the_text() {
+    let mut vt = Vt::new(3, 10, THEME, SCROLLBACK, channel().0).unwrap();
+    vt.write(b"  hello");
+
+    let mut selector = select(&vt, 3, 3, 3);
+    assert_eq!(selected_columns(&vt), [0, 1, 2, 3, 4, 5, 6]);
+
+    selector.select(&vt, Select::Drag(pointer(4, 0.9))).unwrap();
+    assert_eq!(selected_columns(&vt), [0, 1, 2, 3, 4, 5, 6]);
+    assert_eq!(vt.selected_text().unwrap().unwrap(), "  hello");
+}
+
+#[test]
+fn triple_click_on_an_empty_row_selects_nothing() {
+    let vt = Vt::new(3, 10, THEME, SCROLLBACK, channel().0).unwrap();
+
+    select(&vt, 3, 0, 0);
+
+    assert_eq!(selected_columns(&vt), [0; 0]);
+}
+
+#[test]
 fn paste_is_marked_when_the_program_asks() {
     let (sender, replies) = channel();
     let mut vt = Vt::new(3, 20, THEME, SCROLLBACK, sender).unwrap();
@@ -438,6 +511,36 @@ fn paste_is_marked_when_the_program_asks() {
 
 fn frame(vt: &Vt) -> Frame {
     capture(vt, WAIT).unwrap().frame
+}
+
+fn pointer(column: u16, across: f32) -> Pointer {
+    Pointer {
+        row: 0,
+        column,
+        across,
+        y: 10.,
+        window_height: 80.,
+    }
+}
+
+/// Selects in the first row, from the left of one column to the right of another.
+fn select(vt: &Vt, clicks: usize, from: u16, to: u16) -> Selector {
+    let mut selector = Selector::new(" ").unwrap();
+    let at = pointer(from, 0.);
+    selector.select(vt, Select::Press { at, clicks }).unwrap();
+    if clicks == 1 {
+        selector.select(vt, Select::Drag(pointer(to, 0.9))).unwrap();
+    }
+    selector
+}
+
+fn selected_columns(vt: &Vt) -> Vec<usize> {
+    frame(vt).rows[0]
+        .iter()
+        .enumerate()
+        .filter(|(_, cell)| cell.background == THEME.selection)
+        .map(|(column, _)| column)
+        .collect()
 }
 
 fn first_row(frame: &Frame) -> String {

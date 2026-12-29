@@ -1,12 +1,16 @@
 use std::ops::Deref;
 
 use libghostty_vt::{
+    Terminal,
     error::Result,
     fmt::Formatter,
-    point::{Coordinate, Point},
-    selection::gesture::{
-        Autoscroll, AutoscrollTickEvent, Behavior, Behaviors, DragEvent, Geometry, Gesture,
-        PressEvent,
+    point::{Coordinate, Point, Space},
+    selection::{
+        Order, Selection,
+        gesture::{
+            Autoscroll, AutoscrollTickEvent, Behavior, Behaviors, DragEvent, Geometry, Gesture,
+            PressEvent,
+        },
     },
 };
 
@@ -44,6 +48,7 @@ pub struct Selector {
     press: PressEvent<'static>,
     drag: DragEvent<'static>,
     tick: AutoscrollTickEvent<'static>,
+    lines: bool,
 }
 
 impl Selector {
@@ -60,6 +65,7 @@ impl Selector {
             press,
             drag,
             tick,
+            lines: false,
         })
     }
 
@@ -82,6 +88,7 @@ impl Selector {
         match select {
             Select::Press { clicks, .. } => {
                 // The desktop has counted the clicks, so every press is a first one here.
+                self.lines = clicks >= 3;
                 let behavior = match clicks {
                     1 => Behavior::Cell,
                     2 => Behavior::Word,
@@ -92,7 +99,7 @@ impl Selector {
                 self.press.set_behaviors(&behaviors)?.set_position(x, y)?;
                 let cell = terminal.grid_ref(Point::Viewport(viewport))?;
                 let selection = self.press.apply(&mut self.gesture, terminal, cell)?;
-                terminal.set_selection(selection)?;
+                self.set(terminal, selection)?;
             }
             Select::Drag(_) => {
                 self.drag.set_position(x, y)?;
@@ -100,7 +107,7 @@ impl Selector {
                 let selection = self
                     .drag
                     .apply(&mut self.gesture, terminal, cell, geometry)?;
-                terminal.set_selection(selection)?;
+                self.set(terminal, selection)?;
             }
             Select::Tick(_) => {
                 self.tick.set_position(x, y)?;
@@ -108,13 +115,45 @@ impl Selector {
                     .tick
                     .apply(&mut self.gesture, terminal, viewport, geometry)?;
                 if selection.is_some() {
-                    terminal.set_selection(selection)?;
+                    self.set(terminal, selection)?;
                 }
             }
         }
         let autoscroll = self.gesture.query(terminal).autoscroll()?;
         Ok(matches!(autoscroll, Autoscroll::Up | Autoscroll::Down))
     }
+
+    fn set(&self, terminal: &Terminal, selection: Option<Selection>) -> Result<()> {
+        let selection = match selection {
+            Some(lines) if self.lines => end_at_text(terminal, lines)?,
+            other => other,
+        };
+        terminal.set_selection(selection)?;
+        Ok(())
+    }
+}
+
+// The gesture selects whole rows, also the empty cells after the text.
+fn end_at_text<'t>(terminal: &'t Terminal, lines: Selection<'t>) -> Result<Option<Selection<'t>>> {
+    let lines = lines.to_ordered(Order::Forward)?;
+    let line = terminal
+        .select_line(lines.end())
+        .with_semantic_prompt_boundary(true)
+        .finish()?;
+    if let Some(line) = line {
+        return Ok(Some(Selection::new(
+            terminal,
+            lines.start(),
+            line.end(),
+            false,
+        )));
+    }
+    let row = |cell| -> Result<_> {
+        Ok(terminal
+            .point_from_grid_ref(cell, Space::Screen)?
+            .map(|point| point.y))
+    };
+    Ok((row(lines.start())? != row(lines.end())?).then_some(lines))
 }
 
 impl Vt {

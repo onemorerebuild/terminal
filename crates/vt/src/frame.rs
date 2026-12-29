@@ -9,6 +9,7 @@ use libghostty_vt::{
     color::Rgb,
     error::Result,
     render::{CellIteration, CellIterator, Colors, RowIterator, Snapshot},
+    screen::CellWide,
     style::{self, StyleColor},
     terminal::CursorStyle,
 };
@@ -54,6 +55,8 @@ pub enum UnderlineShape {
 pub struct Cursor {
     pub row: u16,
     pub column: u16,
+    /// A block covers both columns of a wide character.
+    pub width: u16,
     pub shape: CursorShape,
     pub color: u32,
 }
@@ -97,16 +100,22 @@ struct Hold {
     frame: Frame,
 }
 
+#[derive(Clone, Copy)]
+pub(crate) struct Highlight {
+    pub background: Rgb,
+    pub text: Rgb,
+}
+
 pub(crate) struct Camera {
     state: RenderState<'static>,
     rows: RowIterator<'static>,
     cells: CellIterator<'static>,
     hold: Option<Hold>,
-    selection: Rgb,
+    selection: Highlight,
 }
 
 impl Camera {
-    pub fn new(selection: Rgb) -> Result<Self> {
+    pub fn new(selection: Highlight) -> Result<Self> {
         Ok(Self {
             state: RenderState::new()?,
             rows: RowIterator::new()?,
@@ -160,30 +169,58 @@ fn read_frame(
     snapshot: &Snapshot<'static, '_>,
     rows: &mut RowIterator<'static>,
     cells: &mut CellIterator<'static>,
-    selection: Rgb,
+    selection: Highlight,
 ) -> Result<Frame> {
     let colors = snapshot.colors()?;
     let mut frame_rows = Vec::new();
+    let mut wide_tails = Vec::new();
     let mut row_iteration = rows.update(snapshot)?;
     while let Some(row) = row_iteration.next() {
         let mut frame_cells = Vec::new();
+        let mut tails = Vec::new();
+        let mut selected: Vec<bool> = Vec::new();
         let mut cell_iteration = cells.update(row)?;
         while let Some(cell) = cell_iteration.next() {
-            frame_cells.push(read_cell(cell, &colors, selection)?);
+            let tail = cell.raw_cell()?.wide()? == CellWide::SpacerTail;
+            let mut is_selected = cell.is_selected()?;
+            // Both halves of a wide character are one.
+            if tail && let Some(head) = selected.last_mut() {
+                is_selected |= *head;
+                *head = is_selected;
+            }
+            frame_cells.push(read_cell(cell, &colors)?);
+            tails.push(tail);
+            selected.push(is_selected);
+        }
+        for (cell, _) in frame_cells.iter_mut().zip(selected).filter(|(_, is)| *is) {
+            cell.foreground = color_to_u32(selection.text);
+            cell.background = color_to_u32(selection.background);
+            cell.faint = false;
         }
         frame_rows.push(frame_cells);
+        wide_tails.push(tails);
     }
 
     let cursor = snapshot.cursor()?;
-    let cursor = cursor
-        .viewport
-        .filter(|_| cursor.visible)
-        .map(|viewport| Cursor {
+    let cursor = cursor.viewport.filter(|_| cursor.visible).map(|viewport| {
+        let shape = cursor.visual_style.into();
+        let mut column = viewport.x;
+        let mut width = 1;
+        if shape == CursorShape::Block {
+            column -= u16::from(viewport.at_wide_tail);
+            let next = usize::from(column) + 1;
+            if wide_tails[usize::from(viewport.y)].get(next) == Some(&true) {
+                width = 2;
+            }
+        }
+        Cursor {
             row: viewport.y,
-            column: viewport.x,
-            shape: cursor.visual_style.into(),
+            column,
+            width,
+            shape,
             color: color_to_u32(colors.cursor.unwrap_or(colors.foreground)),
-        });
+        }
+    });
 
     Ok(Frame {
         rows: frame_rows,
@@ -191,15 +228,12 @@ fn read_frame(
     })
 }
 
-fn read_cell(cell: &CellIteration, colors: &Colors, selection: Rgb) -> Result<Cell> {
+fn read_cell(cell: &CellIteration, colors: &Colors) -> Result<Cell> {
     let style = cell.style()?;
     let mut foreground = cell.fg_color()?.unwrap_or(colors.foreground);
     let mut background = cell.bg_color()?.unwrap_or(colors.background);
     if style.inverse {
         std::mem::swap(&mut foreground, &mut background);
-    }
-    if cell.is_selected()? {
-        background = selection;
     }
 
     Ok(Cell {

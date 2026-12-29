@@ -15,7 +15,7 @@ use libghostty_vt::{
 };
 use parking_lot::Mutex;
 
-use frame::Camera;
+use frame::{Camera, Highlight};
 pub use frame::{Capture, Cell, Cursor, CursorShape, Frame, Underline, UnderlineShape, capture};
 pub use keyboard::{KeyPress, Keyboard};
 pub use paste::PasteConfirm;
@@ -52,6 +52,7 @@ pub struct Theme {
     pub cursor_color: u32,
     pub cursor_shape: CursorShape,
     pub selection: u32,
+    pub selection_text: u32,
 }
 
 const USE_DEFAULT_CURSOR: &[u8] = b"\x1b[0 q";
@@ -87,7 +88,10 @@ impl Vt {
         replies: Sender<Vec<u8>>,
     ) -> Result<Self> {
         let mut terminal = Terminal::new(columns, rows)?;
-        let camera = Arc::new(Mutex::new(Camera::new(color_from_u32(theme.selection))?));
+        let camera = Arc::new(Mutex::new(Camera::new(Highlight {
+            background: color_from_u32(theme.selection),
+            text: color_from_u32(theme.selection_text),
+        })?));
         terminal
             .register_effects(Effects {
                 replies,
