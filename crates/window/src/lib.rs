@@ -3,7 +3,7 @@ use gpui::{
     App, Bounds, Context, FocusHandle, Font, KeyDownEvent, Pixels, Size, TextAlign, TextRun,
     Window, WindowOptions, canvas, div, font, point, prelude::*, px, rgb,
 };
-use vt::Frame;
+use vt::{Frame, KeyPress};
 
 pub struct Style {
     pub font_family: String,
@@ -20,7 +20,7 @@ pub struct GridSize {
 pub struct Session {
     pub capture: Box<dyn FnMut() -> Frame>,
     pub resize: Box<dyn FnMut(GridSize)>,
-    pub type_text: Box<dyn FnMut(String)>,
+    pub press_key: Box<dyn FnMut(KeyPress)>,
     pub redraw: Receiver<()>,
 }
 
@@ -57,10 +57,16 @@ impl TerminalView {
     }
 
     fn key_down(&mut self, event: &KeyDownEvent) {
-        if let Some(session) = &mut self.session
-            && let Some(text) = event.keystroke.key_char.clone()
-        {
-            (session.type_text)(text);
+        if let Some(session) = &mut self.session {
+            let modifiers = event.keystroke.modifiers;
+            (session.press_key)(KeyPress {
+                key: event.keystroke.key.clone(),
+                text: event.keystroke.key_char.clone(),
+                control: modifiers.control,
+                alt: modifiers.alt,
+                shift: modifiers.shift,
+                platform: modifiers.platform,
+            });
         }
     }
 
