@@ -9,7 +9,7 @@ Versions are pinned in the root `Cargo.toml`.
 | `pty` | rustix | The PTY and the shell process |
 | `vt` | libghostty-vt | The terminal state: grid, cursor, colours, scrollback |
 | `window` | GPUI | The window, drawing, keyboard and mouse |
-| `settings` | serde, toml | The settings file and its defaults, from `config.toml` |
+| `settings` | serde, toml | The settings file and its defaults, from `config.toml`. Finds the installed font with fontconfig (`fc-match`, `fc-list`) |
 
 `pty` and `vt` never depend on `window`.
 

@@ -1,4 +1,4 @@
-use std::{fs, io, num::NonZeroU64, path::Path};
+use std::{fs, io, num::NonZeroU64, path::Path, process::Command};
 
 use serde::{Deserialize, Deserializer, de::Error};
 use toml::de::{DeTable, DeValue, Deserializer as TomlDeserializer};
@@ -262,6 +262,27 @@ pub fn load(named: Option<&Path>, usual: &Path) -> Result<Settings, String> {
     text.map_err(|error| error.to_string())
         .and_then(|text| parse(&text))
         .map_err(|error| format!("{}: {error}", path.display()))
+}
+
+/// `monospace` is the font that the system has chosen for it.
+pub fn installed_font(family: &str) -> Result<String, String> {
+    if family == "monospace" {
+        return fontconfig("fc-match", &[family, "--format=%{family[0]}"]);
+    }
+    let installed = fontconfig("fc-list", &["--format=%{family[0]}\n"])?;
+    if installed.lines().any(|name| name == family) {
+        Ok(family.into())
+    } else {
+        Err(format!("font `{family}` is not installed"))
+    }
+}
+
+fn fontconfig(program: &str, arguments: &[&str]) -> Result<String, String> {
+    let output = Command::new(program)
+        .args(arguments)
+        .output()
+        .map_err(|error| format!("{program}: {error}"))?;
+    Ok(String::from_utf8_lossy(&output.stdout).into_owned())
 }
 
 fn parse(text: &str) -> Result<Settings, String> {
