@@ -1,15 +1,14 @@
-use std::{env, path::PathBuf, process, sync::mpsc::channel};
+use std::{env, path::PathBuf, process, sync::mpsc::channel, thread};
 
-use vt::{Camera, Colors, Vt};
+use async_channel::Sender;
+use pty::{Pty, Size};
+use vt::{Camera, Colors, SharedVt, Vt};
 use window::Style;
 
-const TEST_DATA: &str = "\
-┌──────────┬──────────┐\r
-│iiiiiiiiii│MMMMMMMMMM│\r
-├──────────┼──────────┤\r
-│0123456789│éüñ → λ ✓ │\r
-└──────────┴──────────┘\r
-\x1b[8;5Hrow 8, column 5";
+const SIZE: Size = Size {
+    rows: 24,
+    columns: 80,
+};
 
 fn main() {
     let settings = settings::load(&settings_path()).unwrap_or_else(|error| {
@@ -21,16 +20,40 @@ fn main() {
         foreground: settings.colors.foreground,
         background: settings.colors.background,
     };
-    let mut vt = Vt::new(24, 80, colors, channel().0).unwrap();
-    vt.write(TEST_DATA.as_bytes());
-    let frame = Camera::new().unwrap().capture(&vt).unwrap();
+    let vt = Vt::new(SIZE.rows, SIZE.columns, colors, channel().0).unwrap();
+    let vt = SharedVt::new(vt);
+
+    let (pty, shell) = pty::open().unwrap();
+    pty.resize(SIZE).unwrap();
+    let command = pty::shell_command(&settings.shell.program, &settings.shell.term);
+    pty::spawn(shell, command).unwrap_or_else(|error| {
+        eprintln!("{}: {error}", settings.shell.program);
+        process::exit(1);
+    });
+
+    let (redraw_sender, redraw) = async_channel::bounded(1);
+    let reader_vt = vt.clone();
+    thread::spawn(move || read_output(&pty, &reader_vt, &redraw_sender));
 
     let style = Style {
         font_family: settings.font.family,
         font_size: settings.font.size,
         background: settings.colors.background,
     };
-    window::run(style, frame);
+    let mut camera = Camera::new().unwrap();
+    window::run(style, move || camera.capture(vt.lock()).unwrap(), redraw);
+}
+
+fn read_output(pty: &Pty, vt: &SharedVt, redraw: &Sender<()>) {
+    let mut buffer = [0; 64 * 1024];
+    loop {
+        let length = pty.read(&mut buffer).unwrap();
+        if length == 0 {
+            break;
+        }
+        vt.write(&buffer[..length]);
+        let _ = redraw.try_send(());
+    }
 }
 
 fn settings_path() -> PathBuf {

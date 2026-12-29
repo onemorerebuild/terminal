@@ -1,5 +1,4 @@
-use std::rc::Rc;
-
+use async_channel::Receiver;
 use gpui::{
     App, Bounds, Context, Font, Pixels, Size, TextAlign, TextRun, Window, WindowOptions, canvas,
     div, font, point, prelude::*, px, rgb,
@@ -16,12 +15,12 @@ struct TerminalView {
     font: Font,
     font_size: Pixels,
     background: u32,
-    frame: Rc<Frame>,
+    capture: Box<dyn FnMut() -> Frame>,
 }
 
 impl Render for TerminalView {
     fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
-        let frame = self.frame.clone();
+        let frame = (self.capture)();
         let font = self.font.clone();
         let font_size = self.font_size;
 
@@ -81,16 +80,30 @@ fn cell_size(font: &Font, font_size: Pixels, window: &Window) -> Size<Pixels> {
     }
 }
 
-pub fn run(style: Style, frame: Frame) {
+pub fn run(style: Style, capture: impl FnMut() -> Frame + 'static, redraw: Receiver<()>) {
     let view = TerminalView {
         font: font(style.font_family),
         font_size: px(style.font_size),
         background: style.background,
-        frame: Rc::new(frame),
+        capture: Box::new(capture),
     };
 
     gpui_platform::application().run(|cx: &mut App| {
-        let window = cx.open_window(WindowOptions::default(), |_, cx| cx.new(|_| view));
+        let window = cx.open_window(WindowOptions::default(), |_, cx| {
+            cx.new(|cx| {
+                redraw_when_told(redraw, cx);
+                view
+            })
+        });
         cx.spawn(async move |_| window.await.unwrap()).detach();
     });
+}
+
+fn redraw_when_told(redraw: Receiver<()>, cx: &mut Context<TerminalView>) {
+    cx.spawn(async move |view, cx| {
+        while redraw.recv().await.is_ok() {
+            view.update(cx, |_, cx| cx.notify()).unwrap();
+        }
+    })
+    .detach();
 }

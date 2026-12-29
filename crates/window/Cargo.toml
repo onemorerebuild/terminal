@@ -4,6 +4,7 @@ version = "0.1.0"
 edition.workspace = true
 
 [dependencies]
+async-channel.workspace = true
 gpui.workspace = true
 gpui_platform.workspace = true
 vt.workspace = true

@@ -7,6 +7,7 @@ Solving problems, and challenges is what we do. Not suggesting it can't be done.
 
 - Rust : 1.101.0
 - GPUI : 0.3.0 (Linux)
+- async-channel : 2.5.0
 - libghostty-vt : 1.1.0
 - libghostty-rs : d02969b (GitHub)
 - parking_lot : 0.12.5
