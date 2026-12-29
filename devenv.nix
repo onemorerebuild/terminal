@@ -15,6 +15,7 @@
     pkgs.git
     pkgs.fontconfig
     pkgs.libxkbcommon
+    inputs.ghostty.packages.${pkgs.stdenv.system}.libghostty-vt
   ];
 
   env.TERMINAL_CONFIG = "${config.devenv.root}/config.toml";
