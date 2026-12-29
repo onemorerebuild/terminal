@@ -452,15 +452,15 @@ fn edges(pixels: &[Vec<bool>]) -> [Vec<bool>; 4] {
 #[test]
 fn table_lines_connect_in_every_size() {
     let straight = [
-        (['│', '─', '│', '─'], 0),
-        (['┃', '━', '┃', '━'], 1),
-        (['║', '═', '║', '═'], 2),
+        ['│', '─', '│', '─'],
+        ['┃', '━', '┃', '━'],
+        ['║', '═', '║', '═'],
     ];
     let tables =
         ('\u{2500}'..='\u{257f}').filter(|c| !matches!(c, '┄'..='┋' | '╌'..='╏' | '╭'..='╳'));
     for (width, height) in [(5, 10), (8, 17), (9, 18), (11, 23), (16, 33), (30, 61)] {
         let light = (width as f32 / 8.).round().max(1.);
-        let straight = straight.map(|(characters, _)| {
+        let straight = straight.map(|characters| {
             [0, 1, 2, 3]
                 .map(|side| edges(&pixels(characters[side], width, height, light))[side].clone())
         });
@@ -526,4 +526,60 @@ fn every_line_block_and_arrow_is_drawn() {
     }
     assert_eq!(boxes::shapes("a", 9., 19., 1.), None);
     assert_eq!(boxes::shapes("─\u{301}", 9., 19., 1.), None);
+}
+
+#[test]
+fn no_dash_disappears_in_a_small_cell() {
+    for character in ('┄'..='┋').chain('╌'..='╏') {
+        for width in 4..=16 {
+            let height = width * 2;
+            for shape in
+                boxes::shapes(&character.to_string(), width as f32, height as f32, 1.).unwrap()
+            {
+                let boxes::Shape::Rectangle {
+                    left,
+                    top,
+                    right,
+                    bottom,
+                    ..
+                } = shape
+                else {
+                    panic!("{character} is not made of rectangles");
+                };
+                assert!(
+                    right > left && bottom > top,
+                    "{character} at {width}x{height}"
+                );
+            }
+        }
+    }
+}
+
+// Strokes of one character overlap, which shows when their color is transparent.
+#[test]
+fn faint_color_is_not_transparent() {
+    let mut frame = empty_capture().frame;
+    frame.rows = vec![vec![vt::Cell {
+        text: "┼".into(),
+        foreground: 0xffffff,
+        background: 0x000000,
+        bold: false,
+        italic: false,
+        faint: true,
+        hidden: false,
+        struck_through: false,
+        underline: None,
+    }]];
+    assert_eq!(text_color(&frame, 0, 0, 0.2), rgb(0x333333).into());
+
+    frame.cursor = Some(Cursor {
+        row: 0,
+        column: 0,
+        character_column: 0,
+        character_width: 1,
+        shape: CursorShape::Block,
+        color: 0xffffff,
+        blinking: false,
+    });
+    assert_eq!(text_color(&frame, 0, 0, 0.2), rgb(0xcccccc).into());
 }

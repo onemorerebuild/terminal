@@ -326,7 +326,7 @@ impl Cell {
         (0..count)
             .map(|dash| {
                 let start = (step * f32::from(dash)).round();
-                let end = (step * f32::from(dash + 1)).round() - gap;
+                let end = ((step * f32::from(dash + 1)).round() - gap).max(start + 1.);
                 if upright {
                     rectangle(across, (start, end))
                 } else {

@@ -746,20 +746,20 @@ fn cell_font(cell: &Cell, font: &Font) -> Font {
 
 fn text_color(frame: &Frame, row: usize, column: usize, faint: f32) -> Hsla {
     let cell = &frame.rows[row][column];
-    let under_block = frame.cursor.is_some_and(|cursor| {
+    let block = frame.cursor.filter(|cursor| {
         cursor.shape == CursorShape::Block
             && cursor.row as usize == row
-            && cursor_columns(&cursor).contains(&column)
+            && cursor_columns(cursor).contains(&column)
     });
-    let mut color = rgb(if under_block {
-        cell.background
-    } else {
-        cell.foreground
-    });
+    let (color, behind) = match block {
+        Some(cursor) => (cell.background, cursor.color),
+        None => (cell.foreground, cell.background),
+    };
     if cell.faint {
-        color.a = faint;
+        rgb(behind).blend(rgb(color).alpha(faint)).into()
+    } else {
+        rgb(color).into()
     }
-    color.into()
 }
 
 #[derive(Clone, Copy, PartialEq)]
