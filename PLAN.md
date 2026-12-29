@@ -10,6 +10,7 @@ Solving problems, and challenges is what we do. Not suggesting it can't be done.
 - libghostty-vt : 1.1.0
 - rustix : 1.1.7
 - serde: V1.0.230
+- toml : 0.9.8
 
 # TESTING:
 
