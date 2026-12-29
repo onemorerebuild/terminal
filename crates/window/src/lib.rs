@@ -187,7 +187,7 @@ impl TerminalView {
         cx: &mut Context<Self>,
     ) {
         let session = start(size);
-        redraw_when_told(session.redraw.clone(), cx);
+        redraw_when_told(session.redraw.clone(), window, cx);
         close_when_told(session.exit.clone(), window, cx);
         self.size = Some(size);
         self.session = Some(session);
@@ -496,7 +496,6 @@ impl TerminalView {
 
 impl Render for TerminalView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        self.follow_title(window);
         let mut frame = self.capture(cx);
         if let Some(frame) = &mut frame
             && !window.is_window_active()
@@ -890,10 +889,15 @@ pub fn run(style: Style, start: impl FnOnce(GridSize) -> Session + 'static) {
     });
 }
 
-fn redraw_when_told(redraw: Receiver<()>, cx: &mut Context<TerminalView>) {
-    cx.spawn(async move |view, cx| {
+fn redraw_when_told(redraw: Receiver<()>, window: &Window, cx: &mut Context<TerminalView>) {
+    cx.spawn_in(window, async move |view, cx| {
         while redraw.recv().await.is_ok() {
-            if view.update(cx, |_, cx| cx.notify()).is_err() {
+            let told = view.update_in(cx, |view, window, cx| {
+                // A hidden window is not drawn, but its title is still visible elsewhere.
+                view.follow_title(window);
+                cx.notify();
+            });
+            if told.is_err() {
                 break;
             }
         }
