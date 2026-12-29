@@ -509,6 +509,28 @@ fn paste_is_marked_when_the_program_asks() {
     );
 }
 
+#[test]
+fn click_becomes_bytes_when_the_program_asks() {
+    let mut vt = Vt::new(3, 20, THEME, SCROLLBACK, channel().0).unwrap();
+    let mut mouse = Mouse::new().unwrap();
+    let mut click = MouseEvent {
+        action: MouseAction::Press,
+        button: MouseButton::Left,
+        row: 1,
+        column: 4,
+        control: false,
+        alt: false,
+        shift: false,
+    };
+    assert_eq!(mouse.encode(&vt, &click).unwrap(), None);
+
+    vt.write(b"\x1b[?1000h\x1b[?1006h");
+
+    assert_eq!(mouse.encode(&vt, &click).unwrap().unwrap(), b"\x1b[<0;5;2M");
+    click.action = MouseAction::Release;
+    assert_eq!(mouse.encode(&vt, &click).unwrap().unwrap(), b"\x1b[<0;5;2m");
+}
+
 fn frame(vt: &Vt) -> Frame {
     capture(vt, WAIT).unwrap().frame
 }

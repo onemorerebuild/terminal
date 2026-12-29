@@ -49,6 +49,11 @@ const VALID: &str = r##"
     confirm = "unsafe"
     middle_click = true
 
+    [mouse]
+    programs = true
+    select_modifier = "shift"
+    hide_while_typing = true
+
     [scrollback]
     lines = 10000
     wheel_lines = 3

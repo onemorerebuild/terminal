@@ -13,8 +13,8 @@ use std::{
 use async_channel::Sender;
 use pty::Pty;
 use settings::Settings;
-use vt::{CursorShape, Keyboard, PasteConfirm, Scrollback, Selector, SharedVt, Theme, Vt};
-use window::{GridSize, Session, Shortcut, Shortcuts, Style};
+use vt::{CursorShape, Keyboard, Mouse, PasteConfirm, Scrollback, Selector, SharedVt, Theme, Vt};
+use window::{GridSize, Modifier, Session, Shortcut, Shortcuts, Style};
 
 fn main() {
     let settings = settings::load(&settings_path()).unwrap_or_else(|error| stop_with(&error));
@@ -32,6 +32,13 @@ fn main() {
         copy_on_select: settings.selection.copy_on_select,
         autoscroll_interval: Duration::from_millis(settings.selection.scroll_milliseconds),
         middle_click_paste: settings.paste.middle_click,
+        select_modifier: match settings.mouse.select_modifier {
+            settings::Modifier::Ctrl => Modifier::Control,
+            settings::Modifier::Alt => Modifier::Alt,
+            settings::Modifier::Shift => Modifier::Shift,
+            settings::Modifier::Super => Modifier::Platform,
+        },
+        hide_pointer_while_typing: settings.mouse.hide_while_typing,
         shortcuts: Shortcuts {
             font_larger: shortcuts(&settings.shortcuts.font_larger),
             font_smaller: shortcuts(&settings.shortcuts.font_smaller),
@@ -123,6 +130,8 @@ fn start_session(settings: &Settings, size: GridSize) -> Session {
     let wait = Duration::from_millis(settings.drawing.wait_milliseconds);
     let mut keyboard = Keyboard::new().unwrap();
     let mut wheel_keyboard = Keyboard::new().unwrap();
+    let mut mouse = Mouse::new().unwrap();
+    let programs = settings.mouse.programs;
     let mut selector = Selector::new(&settings.selection.word_separators).unwrap();
     let clear_on_typing = settings.selection.clear_on_typing;
     let confirm = match settings.paste.confirm {
@@ -154,6 +163,18 @@ fn start_session(settings: &Settings, size: GridSize) -> Session {
                     }
                 }
                 let _ = input_sender.send(bytes);
+            }
+        }),
+        mouse: Box::new({
+            let (vt, input_sender) = (vt.clone(), input_sender.clone());
+            move |event| {
+                if !programs {
+                    return false;
+                }
+                let bytes = mouse.encode(vt.lock(), &event).unwrap();
+                let taken = bytes.is_some();
+                let _ = input_sender.send(bytes.unwrap_or_default());
+                taken
             }
         }),
         scroll: Box::new({

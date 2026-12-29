@@ -4,13 +4,15 @@ mod question;
 
 use async_channel::Receiver;
 use gpui::{
-    App, Bounds, ClipboardItem, Context, DispatchPhase, Entity, FocusHandle, Font, Hsla,
-    KeyDownEvent, Keystroke, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels,
-    Point, PromptLevel, ScrollDelta, ScrollEvent, Size, Task, TextAlign, TextRun, UnderlineStyle,
-    Window, WindowOptions, canvas, div, fill, font, point, prelude::*, px, rgb, size,
+    App, Bounds, ClipboardItem, Context, CursorHideMode, DispatchPhase, Entity, FocusHandle, Font,
+    Hsla, KeyDownEvent, Keystroke, Modifiers, MouseButton, MouseDownEvent, MouseMoveEvent,
+    MouseUpEvent, Pixels, Point, PromptLevel, ScrollDelta, ScrollEvent, Size, Task, TextAlign,
+    TextRun, UnderlineStyle, Window, WindowOptions, canvas, div, fill, font, point, prelude::*, px,
+    rgb, size,
 };
 use vt::{
-    Capture, Cell, Cursor, CursorShape, Frame, KeyPress, Pointer, Scroll, Select, UnderlineShape,
+    Capture, Cell, Cursor, CursorShape, Frame, KeyPress, MouseAction, MouseEvent, Pointer, Scroll,
+    Select, UnderlineShape,
 };
 
 // GPUI reports one notch of a wheel as this many lines.
@@ -30,7 +32,29 @@ pub struct Style {
     /// The time between two lines while dragging past the edge.
     pub autoscroll_interval: Duration,
     pub middle_click_paste: bool,
+    pub select_modifier: Modifier,
+    pub hide_pointer_while_typing: bool,
     pub shortcuts: Shortcuts,
+}
+
+/// Held down, the mouse selects, also in a program that asks for the mouse.
+#[derive(Clone, Copy)]
+pub enum Modifier {
+    Control,
+    Alt,
+    Shift,
+    Platform,
+}
+
+impl Modifier {
+    fn held(self, modifiers: Modifiers) -> bool {
+        match self {
+            Self::Control => modifiers.control,
+            Self::Alt => modifiers.alt,
+            Self::Shift => modifiers.shift,
+            Self::Platform => modifiers.platform,
+        }
+    }
 }
 
 pub struct Shortcuts {
@@ -79,6 +103,8 @@ pub struct Session {
     pub resize: Box<dyn FnMut(GridSize)>,
     pub press_key: Box<dyn FnMut(KeyPress)>,
     pub scroll: Box<dyn FnMut(Scroll)>,
+    /// Returns whether the program takes the mouse.
+    pub mouse: Box<dyn FnMut(MouseEvent) -> bool>,
     /// Returns whether ticks are needed to scroll along.
     pub select: Box<dyn FnMut(Select) -> bool>,
     pub selected_text: Box<dyn FnMut() -> Option<String>>,
@@ -107,6 +133,9 @@ struct TerminalView {
     wheel_rest: f32,
     copy_on_select: bool,
     middle_click_paste: bool,
+    select_modifier: Modifier,
+    /// The buttons the program has seen go down.
+    held: Vec<vt::MouseButton>,
     /// Where the mouse was last, while its button selects.
     selecting: Option<Pointer>,
     autoscroll: Option<Task<()>>,
@@ -186,9 +215,54 @@ impl TerminalView {
         self.wheel_rest = turned.fract();
         // The wheel counts up as positive, scrolling counts it as negative.
         let whole = -turned.trunc() as isize;
-        if whole != 0 {
+        if whole != 0 && !self.wheel_to_program(whole, event, window) {
             self.scroll(Scroll::Wheel(whole), cx);
         }
+    }
+
+    fn wheel_to_program(&mut self, lines: isize, event: &ScrollEvent, window: &Window) -> bool {
+        if self.select_modifier.held(event.modifiers) {
+            return false;
+        }
+        let button = if lines < 0 {
+            vt::MouseButton::WheelUp
+        } else {
+            vt::MouseButton::WheelDown
+        };
+        (0..lines.unsigned_abs()).all(|_| {
+            self.report(
+                MouseAction::Press,
+                button,
+                event.position,
+                event.modifiers,
+                window,
+            )
+        })
+    }
+
+    fn report(
+        &mut self,
+        action: MouseAction,
+        button: vt::MouseButton,
+        position: Point<Pixels>,
+        modifiers: Modifiers,
+        window: &Window,
+    ) -> bool {
+        let Some(at) = self.pointer(position, window) else {
+            return false;
+        };
+        let Some(session) = &mut self.session else {
+            return false;
+        };
+        (session.mouse)(MouseEvent {
+            action,
+            button,
+            row: at.row,
+            column: at.column,
+            control: modifiers.control,
+            alt: modifiers.alt,
+            shift: modifiers.shift,
+        })
     }
 
     fn scroll(&mut self, scroll: Scroll, cx: &mut Context<Self>) {
@@ -198,7 +272,23 @@ impl TerminalView {
         }
     }
 
-    fn mouse_down(&mut self, event: &MouseDownEvent, window: &Window, cx: &mut Context<Self>) {
+    fn mouse_down(&mut self, event: &MouseDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(button) = program_button(event.button) else {
+            return;
+        };
+        let (position, modifiers) = (event.position, event.modifiers);
+        if !self.select_modifier.held(modifiers)
+            && self.report(MouseAction::Press, button, position, modifiers, window)
+        {
+            self.held.push(button);
+        } else if event.button == MouseButton::Left {
+            self.start_selecting(event, window, cx);
+        } else if event.button == MouseButton::Middle && self.middle_click_paste {
+            self.paste(cx.read_from_primary(), window, cx);
+        }
+    }
+
+    fn start_selecting(&mut self, event: &MouseDownEvent, window: &Window, cx: &mut Context<Self>) {
         let at = self.pointer(event.position, window);
         self.selecting = at;
         if let Some(at) = at {
@@ -208,6 +298,13 @@ impl TerminalView {
     }
 
     fn mouse_move(&mut self, event: &MouseMoveEvent, window: &Window, cx: &mut Context<Self>) {
+        if let Some(button) = event.pressed_button.and_then(program_button)
+            && self.held.contains(&button)
+        {
+            let (position, modifiers) = (event.position, event.modifiers);
+            self.report(MouseAction::Drag, button, position, modifiers, window);
+            return;
+        }
         if self.selecting.is_none() || event.pressed_button != Some(MouseButton::Left) {
             return;
         }
@@ -222,8 +319,14 @@ impl TerminalView {
         }
     }
 
-    fn mouse_up(&mut self, event: &MouseUpEvent, cx: &mut Context<Self>) {
-        if event.button == MouseButton::Left && self.selecting.take().is_some() {
+    fn mouse_up(&mut self, event: &MouseUpEvent, window: &Window, cx: &mut Context<Self>) {
+        if let Some(button) = program_button(event.button)
+            && let Some(index) = self.held.iter().position(|held| *held == button)
+        {
+            self.held.remove(index);
+            let (position, modifiers) = (event.position, event.modifiers);
+            self.report(MouseAction::Release, button, position, modifiers, window);
+        } else if event.button == MouseButton::Left && self.selecting.take().is_some() {
             self.autoscroll = None;
             if self.copy_on_select {
                 self.copy(cx);
@@ -232,12 +335,6 @@ impl TerminalView {
             if let Some(text) = self.selected_text() {
                 cx.write_to_primary(ClipboardItem::new_string(text));
             }
-        }
-    }
-
-    fn middle_down(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.middle_click_paste {
-            self.paste(cx.read_from_primary(), window, cx);
         }
     }
 
@@ -355,13 +452,8 @@ impl Render for TerminalView {
             .track_focus(&self.focus)
             .on_key_down(cx.listener(|view, event, window, cx| view.key_down(event, window, cx)))
             .on_scroll(cx.listener(|view, event, window, cx| view.wheel(event, window, cx)))
-            .on_mouse_down(
-                MouseButton::Left,
+            .on_any_mouse_down(
                 cx.listener(|view, event, window, cx| view.mouse_down(event, window, cx)),
-            )
-            .on_mouse_down(
-                MouseButton::Middle,
-                cx.listener(|view, _, window, cx| view.middle_down(window, cx)),
             )
             .child(
                 canvas(
@@ -392,11 +484,20 @@ fn follow_mouse(view: Entity<TerminalView>, window: &mut Window) {
             }
         }
     });
-    window.on_mouse_event(move |event: &MouseUpEvent, phase, _, cx| {
+    window.on_mouse_event(move |event: &MouseUpEvent, phase, window, cx| {
         if phase == DispatchPhase::Bubble {
-            view.update(cx, |view, cx| view.mouse_up(event, cx));
+            view.update(cx, |view, cx| view.mouse_up(event, window, cx));
         }
     });
+}
+
+fn program_button(button: MouseButton) -> Option<vt::MouseButton> {
+    match button {
+        MouseButton::Left => Some(vt::MouseButton::Left),
+        MouseButton::Middle => Some(vt::MouseButton::Middle),
+        MouseButton::Right => Some(vt::MouseButton::Right),
+        MouseButton::Navigate(_) => None,
+    }
 }
 
 fn draw_frame(
@@ -649,6 +750,11 @@ fn cell_size(style: &TextStyle, window: &Window) -> Size<Pixels> {
 
 pub fn run(style: Style, start: impl FnOnce(GridSize) -> Session + 'static) {
     gpui_platform::application().run(move |cx: &mut App| {
+        cx.set_cursor_hide_mode(if style.hide_pointer_while_typing {
+            CursorHideMode::OnTyping
+        } else {
+            CursorHideMode::Never
+        });
         question::use_our_own(
             question::Style {
                 font: font(style.font_family.clone()),
@@ -686,6 +792,8 @@ pub fn run(style: Style, start: impl FnOnce(GridSize) -> Session + 'static) {
                     wheel_rest: 0.,
                     copy_on_select: style.copy_on_select,
                     middle_click_paste: style.middle_click_paste,
+                    select_modifier: style.select_modifier,
+                    held: Vec::new(),
                     selecting: None,
                     autoscroll: None,
                     autoscroll_interval: style.autoscroll_interval,
