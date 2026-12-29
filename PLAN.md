@@ -16,3 +16,14 @@ Solving problems, and challenges is what we do. Not suggesting it can't be done.
 - Not a whole lot of agent tests.
 - Human tests.
 - Make sure that within devenv if something is build, it can be started.
+
+| Crate | Tested by |
+|---|---|
+| `pty` | Unit tests, with a real PTY |
+| `vt` | Unit tests: bytes in, terminal state out |
+| `window` | Human |
+| `terminal` | Human |
+
+- A unit test covers one thing from the ticket's "Expected".
+- A bug gets a unit test that fails first, then the fix.
+- For a human test, the ticket says what to do and what you should see.
