@@ -28,6 +28,7 @@ Documentation should not grow bigger or older unless a new function is added.
 
 - Do not, create extra logic or failsafes unless asked for.
 - If something fails it should be proven by a unit test.
+- Code should be clear, define it self, no or almost no comments needed.
 
 # ONE TASK AT A TIME:
 
@@ -47,3 +48,10 @@ Documentation should not grow bigger or older unless a new function is added.
 Nothing about other history, or tips and tricks for the next agent. 
 
 # FIRST PLAN IS IN PLAN.md
+
+Start by looking at [tickets/ORDER.md]
+
+# COMMUNICATION:
+
+- Dutch in chat, english in code/docs
+
