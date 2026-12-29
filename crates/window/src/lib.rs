@@ -1,4 +1,4 @@
-use std::{ops::Range, time::Duration};
+use std::{iter, ops::Range, time::Duration};
 
 mod boxes;
 mod question;
@@ -732,7 +732,7 @@ impl TerminalView {
                     cx.show_system_notification(SystemNotification {
                         tag: APP_ID.into(),
                         title: title.into(),
-                        body: body.into(),
+                        body: without_markup(&body).into(),
                         actions: Vec::new(),
                     });
                 }
@@ -1315,13 +1315,28 @@ fn serve_clipboard(requests: Receiver<ClipboardRequest>, cx: &mut Context<Termin
 fn alert_when_told(alerts: Receiver<Alert>, window: &Window, cx: &mut Context<TerminalView>) {
     cx.spawn_in(window, async move |view, cx| {
         while let Ok(alert) = alerts.recv().await {
-            let told = view.update_in(cx, |view, window, cx| view.alert(alert, window, cx));
+            let mut waiting = vec![alert];
+            waiting.extend(iter::from_fn(|| alerts.try_recv().ok()));
+            // A binary file on the screen can ring thousands of times at once.
+            waiting.dedup_by(|next, alert| *next == Alert::Bell && next == alert);
+            let told = view.update_in(cx, |view, window, cx| {
+                for alert in waiting {
+                    view.alert(alert, window, cx);
+                }
+            });
             if told.is_err() {
                 break;
             }
         }
     })
     .detach();
+}
+
+// The desktop reads the body of a notification as markup.
+fn without_markup(text: &str) -> String {
+    text.replace('&', "&amp;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;")
 }
 
 fn redraw_after(time: Duration, cx: &mut Context<TerminalView>) -> Task<()> {

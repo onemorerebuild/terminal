@@ -766,6 +766,60 @@ fn notification_of_a_program_is_shown_when_allowed() {
     }
 }
 
+#[test]
+fn text_of_a_notification_is_not_markup() {
+    let mut cx = TestAppContext::single();
+    cx.update(|cx| cx.set_app_identity(APP_ID, APP_ID));
+    let window = open_window(&mut cx);
+    let mut cx = VisualTestContext::from_window(window.into(), &cx);
+    cx.deactivate_window();
+
+    window
+        .update(&mut cx, |view, window, cx| {
+            view.program_notifications = true;
+            let alert = Alert::Notification {
+                title: "a < b".into(),
+                body: "<b>x</b> && y".into(),
+            };
+            view.alert(alert, window, cx);
+        })
+        .unwrap();
+
+    let shown = cx.shown_system_notifications().remove(0);
+    assert_eq!(shown.title, "a < b");
+    assert_eq!(shown.body, "&lt;b&gt;x&lt;/b&gt; &amp;&amp; y");
+}
+
+#[test]
+fn many_bells_at_once_run_the_command_once() {
+    let mut cx = TestAppContext::single();
+    let window = open_window(&mut cx);
+    let mut cx = VisualTestContext::from_window(window.into(), &cx);
+    cx.deactivate_window();
+    let (sender, alerts) = async_channel::unbounded();
+    let rung = Rc::new(Cell::new(0));
+    window
+        .update(&mut cx, |view, window, cx| {
+            view.bell = Bell::Command;
+            view.session = Some(Session {
+                run_bell_command: Box::new({
+                    let rung = rung.clone();
+                    move || rung.set(rung.get() + 1)
+                }),
+                ..session()
+            });
+            alert_when_told(alerts, window, cx);
+        })
+        .unwrap();
+
+    for _ in 0..1000 {
+        sender.try_send(Alert::Bell).unwrap();
+    }
+    cx.run_until_parked();
+
+    assert_eq!(rung.get(), 1);
+}
+
 // Returns how often the command ran.
 fn ring(
     window: WindowHandle<TerminalView>,
