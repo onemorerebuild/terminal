@@ -50,6 +50,7 @@ pub enum CursorShape {
 pub struct Shell {
     pub program: String,
     pub term: String,
+    pub close_on_exit: bool,
 }
 
 pub fn load(path: &Path) -> Result<Settings, String> {

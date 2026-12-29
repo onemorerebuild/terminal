@@ -20,6 +20,7 @@ const VALID: &str = r##"
     [shell]
     program = "zsh"
     term = "xterm-256color"
+    close_on_exit = true
 "##;
 
 #[test]
@@ -91,6 +92,7 @@ fn reads_shell() {
     let expected = Shell {
         program: "zsh".into(),
         term: "xterm-256color".into(),
+        close_on_exit: true,
     };
     assert_eq!(settings.shell, expected);
 }

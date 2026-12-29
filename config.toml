@@ -17,3 +17,4 @@ color = "#d8dee9"
 [shell]
 program = "zsh"
 term = "xterm-256color"
+close_on_exit = true

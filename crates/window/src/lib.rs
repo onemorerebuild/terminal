@@ -27,6 +27,7 @@ pub struct Session {
     pub resize: Box<dyn FnMut(GridSize)>,
     pub press_key: Box<dyn FnMut(KeyPress)>,
     pub redraw: Receiver<()>,
+    pub exit: Receiver<()>,
 }
 
 #[derive(Clone)]
@@ -50,10 +51,12 @@ impl TerminalView {
         &mut self,
         start: impl FnOnce(GridSize) -> Session,
         size: GridSize,
+        window: &Window,
         cx: &mut Context<Self>,
     ) {
         let session = start(size);
         redraw_when_told(session.redraw.clone(), cx);
+        close_when_told(session.exit.clone(), window, cx);
         self.size = Some(size);
         self.session = Some(session);
         cx.notify();
@@ -372,7 +375,7 @@ pub fn run(style: Style, start: impl FnOnce(GridSize) -> Session + 'static) {
                 focus.focus(window, cx);
                 // The desktop decides the real size before the first frame.
                 cx.on_next_frame(window, |view: &mut TerminalView, window, cx| {
-                    view.start(start, view.grid_size(window), cx);
+                    view.start(start, view.grid_size(window), window, cx);
                 });
                 cx.observe_window_bounds(window, |view, window, _| {
                     view.resize(view.grid_size(window));
@@ -399,8 +402,22 @@ pub fn run(style: Style, start: impl FnOnce(GridSize) -> Session + 'static) {
 fn redraw_when_told(redraw: Receiver<()>, cx: &mut Context<TerminalView>) {
     cx.spawn(async move |view, cx| {
         while redraw.recv().await.is_ok() {
-            view.update(cx, |_, cx| cx.notify()).unwrap();
+            if view.update(cx, |_, cx| cx.notify()).is_err() {
+                break;
+            }
         }
     })
     .detach();
 }
+
+fn close_when_told(exit: Receiver<()>, window: &Window, cx: &mut Context<TerminalView>) {
+    cx.spawn_in(window, async move |_, cx| {
+        if exit.recv().await.is_ok() {
+            let _ = cx.update(|window, _| window.remove_window());
+        }
+    })
+    .detach();
+}
+
+#[cfg(test)]
+mod tests;
