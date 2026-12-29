@@ -17,6 +17,8 @@
     pkgs.libxkbcommon
   ];
 
+  env.TERMINAL_CONFIG = "${config.devenv.root}/config.toml";
+
   env.LD_LIBRARY_PATH = lib.makeLibraryPath [
     pkgs.wayland
     pkgs.vulkan-loader
