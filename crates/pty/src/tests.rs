@@ -145,6 +145,22 @@ fn shell_runs_what_is_written() {
     child.wait().unwrap();
 }
 
+#[test]
+fn shell_does_not_get_the_outer_terminal() {
+    let command = shell_command("sh", "some-term");
+
+    let removed: Vec<_> = command
+        .get_envs()
+        .filter(|(_, value)| value.is_none())
+        .map(|(name, _)| name)
+        .collect();
+
+    assert_eq!(
+        removed,
+        ["TERM_PROGRAM", "TERM_PROGRAM_VERSION", "TMUX", "TMUX_PANE"]
+    );
+}
+
 fn read_until(pty: &Pty, expected: &str) {
     let mut output = String::new();
     let mut buffer = [0; 64];
