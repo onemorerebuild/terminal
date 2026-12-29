@@ -6,6 +6,7 @@ use std::{
 
 use libghostty_vt::{
     RenderState, Terminal,
+    color::Rgb,
     error::Result,
     render::{CellIteration, CellIterator, Colors, RowIterator, Snapshot},
     style::{self, StyleColor},
@@ -101,15 +102,17 @@ pub(crate) struct Camera {
     rows: RowIterator<'static>,
     cells: CellIterator<'static>,
     hold: Option<Hold>,
+    selection: Rgb,
 }
 
 impl Camera {
-    pub fn new() -> Result<Self> {
+    pub fn new(selection: Rgb) -> Result<Self> {
         Ok(Self {
             state: RenderState::new()?,
             rows: RowIterator::new()?,
             cells: CellIterator::new()?,
             hold: None,
+            selection,
         })
     }
 
@@ -117,7 +120,7 @@ impl Camera {
         let snapshot = self.state.update(terminal)?;
         self.hold = Some(Hold {
             since: Instant::now(),
-            frame: read_frame(&snapshot, &mut self.rows, &mut self.cells)?,
+            frame: read_frame(&snapshot, &mut self.rows, &mut self.cells, self.selection)?,
         });
         Ok(())
     }
@@ -139,12 +142,16 @@ pub fn capture(vt: impl Deref<Target = Vt>, wait: Duration) -> Result<Capture> {
         });
     }
     let Camera {
-        state, rows, cells, ..
+        state,
+        rows,
+        cells,
+        selection,
+        ..
     } = &mut *camera;
     let update = state.begin_update(&vt.terminal)?;
     drop(vt);
     Ok(Capture {
-        frame: read_frame(&update.end()?, rows, cells)?,
+        frame: read_frame(&update.end()?, rows, cells, *selection)?,
         busy: None,
     })
 }
@@ -153,6 +160,7 @@ fn read_frame(
     snapshot: &Snapshot<'static, '_>,
     rows: &mut RowIterator<'static>,
     cells: &mut CellIterator<'static>,
+    selection: Rgb,
 ) -> Result<Frame> {
     let colors = snapshot.colors()?;
     let mut frame_rows = Vec::new();
@@ -161,7 +169,7 @@ fn read_frame(
         let mut frame_cells = Vec::new();
         let mut cell_iteration = cells.update(row)?;
         while let Some(cell) = cell_iteration.next() {
-            frame_cells.push(read_cell(cell, &colors)?);
+            frame_cells.push(read_cell(cell, &colors, selection)?);
         }
         frame_rows.push(frame_cells);
     }
@@ -183,12 +191,15 @@ fn read_frame(
     })
 }
 
-fn read_cell(cell: &CellIteration, colors: &Colors) -> Result<Cell> {
+fn read_cell(cell: &CellIteration, colors: &Colors, selection: Rgb) -> Result<Cell> {
     let style = cell.style()?;
     let mut foreground = cell.fg_color()?.unwrap_or(colors.foreground);
     let mut background = cell.bg_color()?.unwrap_or(colors.background);
     if style.inverse {
         std::mem::swap(&mut foreground, &mut background);
+    }
+    if cell.is_selected()? {
+        background = selection;
     }
 
     Ok(Cell {

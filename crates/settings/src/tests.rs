@@ -13,6 +13,7 @@ const VALID: &str = r##"
     background = "#1e222a"
     normal = ["#3b4252", "#bf616a", "#a3be8c", "#ebcb8b", "#81a1c1", "#b48ead", "#88c0d0", "#e5e9f0"]
     bright = ["#4c566a", "#bf616a", "#a3be8c", "#ebcb8b", "#81a1c1", "#b48ead", "#8fbcbb", "#eceff4"]
+    selection = "#434c5e"
 
     [cursor]
     shape = "bar"
@@ -34,6 +35,12 @@ const VALID: &str = r##"
     page_down = "shift-pagedown"
     top = "shift-home"
     bottom = "shift-end"
+    copy = "ctrl-shift-c"
+
+    [selection]
+    copy_on_select = false
+    clear_on_typing = true
+    word_separators = " \t'\"`|:;,()[]{}<>"
 
     [scrollback]
     lines = 10000
@@ -70,6 +77,7 @@ fn reads_colors() {
         bright: [
             0x4c566a, 0xbf616a, 0xa3be8c, 0xebcb8b, 0x81a1c1, 0xb48ead, 0x8fbcbb, 0xeceff4,
         ],
+        selection: 0x434c5e,
     };
     assert_eq!(settings.colors, expected);
 }

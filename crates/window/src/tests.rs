@@ -73,6 +73,8 @@ fn busy_program_is_looked_at_again_after_the_wait() {
         resize: Box::new(|_| {}),
         press_key: Box::new(|_| {}),
         scroll: Box::new(|_| {}),
+        select: Box::new(|_| false),
+        selected_text: Box::new(|| None),
         redraw: async_channel::bounded(1).1,
         exit: async_channel::bounded(1).1,
     };
@@ -133,6 +135,9 @@ fn open_window(cx: &mut TestAppContext) -> WindowHandle<TerminalView> {
         font_step: px(14.),
         wheel_lines: 3.,
         wheel_rest: 0.,
+        copy_on_select: false,
+        selecting: None,
+        autoscroll: None,
         shortcuts: Shortcuts {
             font_larger: shortcut("+"),
             font_smaller: shortcut("-"),
@@ -141,6 +146,7 @@ fn open_window(cx: &mut TestAppContext) -> WindowHandle<TerminalView> {
             page_down: shortcut("pagedown"),
             top: shortcut("home"),
             bottom: shortcut("end"),
+            copy: shortcut("c"),
         },
         session: None,
         wake: None,

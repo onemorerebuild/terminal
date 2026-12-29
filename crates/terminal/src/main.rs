@@ -13,7 +13,7 @@ use std::{
 use async_channel::Sender;
 use pty::Pty;
 use settings::Settings;
-use vt::{CursorShape, Keyboard, Scrollback, SharedVt, Theme, Vt};
+use vt::{CursorShape, Keyboard, Scrollback, Selector, SharedVt, Theme, Vt};
 use window::{GridSize, Session, Shortcut, Shortcuts, Style};
 
 fn main() {
@@ -27,6 +27,7 @@ fn main() {
         background: settings.colors.background,
         font_step: settings.font.step,
         wheel_lines: f32::from(settings.scrollback.wheel_lines),
+        copy_on_select: settings.selection.copy_on_select,
         shortcuts: Shortcuts {
             font_larger: shortcut(&settings.shortcuts.font_larger),
             font_smaller: shortcut(&settings.shortcuts.font_smaller),
@@ -35,6 +36,7 @@ fn main() {
             page_down: shortcut(&settings.shortcuts.page_down),
             top: shortcut(&settings.shortcuts.top),
             bottom: shortcut(&settings.shortcuts.bottom),
+            copy: shortcut(&settings.shortcuts.copy),
         },
     };
     window::run(style, move |size| start_session(&settings, size));
@@ -64,6 +66,7 @@ fn start_session(settings: &Settings, size: GridSize) -> Session {
             settings::CursorShape::Bar => CursorShape::Bar,
             settings::CursorShape::Underline => CursorShape::Underline,
         },
+        selection: settings.colors.selection,
     };
     let (input_sender, input) = channel();
     let scrollback = Scrollback {
@@ -111,6 +114,8 @@ fn start_session(settings: &Settings, size: GridSize) -> Session {
     let wait = Duration::from_millis(settings.drawing.wait_milliseconds);
     let mut keyboard = Keyboard::new().unwrap();
     let mut wheel_keyboard = Keyboard::new().unwrap();
+    let mut selector = Selector::new(&settings.selection.word_separators).unwrap();
+    let clear_on_typing = settings.selection.clear_on_typing;
     Session {
         capture: Box::new({
             let vt = vt.clone();
@@ -128,15 +133,27 @@ fn start_session(settings: &Settings, size: GridSize) -> Session {
             move |press| {
                 let bytes = keyboard.encode(vt.lock(), &press).unwrap();
                 if !bytes.is_empty() {
-                    vt.lock().typed();
+                    let mut vt = vt.lock();
+                    vt.typed();
+                    if clear_on_typing {
+                        vt.clear_selection().unwrap();
+                    }
                 }
                 let _ = input_sender.send(bytes);
             }
         }),
-        scroll: Box::new(move |scroll| {
-            let bytes = wheel_keyboard.scroll(vt.lock(), scroll).unwrap();
-            let _ = input_sender.send(bytes);
+        scroll: Box::new({
+            let vt = vt.clone();
+            move |scroll| {
+                let bytes = wheel_keyboard.scroll(vt.lock(), scroll).unwrap();
+                let _ = input_sender.send(bytes);
+            }
         }),
+        select: Box::new({
+            let vt = vt.clone();
+            move |select| selector.select(vt.lock(), select).unwrap()
+        }),
+        selected_text: Box::new(move || vt.lock().selected_text().unwrap()),
         redraw,
         exit,
     }
