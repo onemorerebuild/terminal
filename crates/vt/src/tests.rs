@@ -1211,8 +1211,7 @@ fn current_match_has_its_own_color_that_moves_along() {
     assert_eq!(colors(&vt), [THEME.current_match, THEME.search_match]);
 }
 
-#[test]
-fn link_in_a_very_long_line_reads_only_a_small_part() {
+fn after_a_very_long_line(output: &str) -> Vt {
     let scrollback = Scrollback {
         lines: 20_000,
         ..SCROLLBACK
@@ -1227,17 +1226,45 @@ fn link_in_a_very_long_line_reads_only_a_small_part() {
         no_alerts(),
     )
     .unwrap();
-    vt.write("word ".repeat(200_000).as_bytes());
-    vt.write(b"https://example.com/page end");
-    let (row, column) = (2, 5);
+    vt.write(output.as_bytes());
+    vt
+}
 
-    let link = vt.link_at(row, column).unwrap().unwrap();
+fn cells_read(vt: &Vt, row: u16, column: u16) -> Option<usize> {
+    let top = vt.screen_row(0).unwrap().unwrap();
+    let part = vt
+        .part_around(&(top..top + 3), top + u32::from(row), column)
+        .unwrap();
+    part.map(|(part, _)| part.len())
+}
+
+#[test]
+fn link_in_a_very_long_line_reads_only_a_small_part() {
+    let words = "word ".repeat(200_000);
+    let vt = after_a_very_long_line(&format!("{words}https://example.com/page end"));
+
+    let link = vt.link_at(2, 5).unwrap().unwrap();
 
     assert_eq!(link.address, "https://example.com/page");
-    let top = vt.screen_row(0).unwrap().unwrap();
-    let (part, _) = vt
-        .part_around(top + u32::from(row), column)
-        .unwrap()
-        .unwrap();
-    assert_eq!(part.len(), link.address.len());
+    assert_eq!(cells_read(&vt, 2, 5), Some(link.address.len()));
+}
+
+#[test]
+fn very_long_line_without_spaces_is_not_read_as_an_address() {
+    let vt = after_a_very_long_line(&"a".repeat(1_000_000));
+
+    assert_eq!(cells_read(&vt, 1, 5), None);
+    assert_eq!(vt.link_at(1, 5).unwrap(), None);
+}
+
+#[test]
+fn very_long_marked_link_is_read_only_where_it_is_visible() {
+    let text = "a".repeat(1_000_000);
+    let vt = after_a_very_long_line(&format!("\x1b]8;;https://example.com\x1b\\{text}"));
+
+    let link = vt.link_at(1, 5).unwrap().unwrap();
+
+    assert_eq!(link.address, "https://example.com");
+    assert_eq!(link.cells.len(), 3 * 80);
+    assert_eq!(cells_read(&vt, 1, 5), Some(3 * 80));
 }

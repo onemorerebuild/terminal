@@ -1,3 +1,5 @@
+use std::ops::Range;
+
 use libghostty_vt::{
     error::{Error, Result},
     grid_ref::GridRef,
@@ -8,6 +10,7 @@ use libghostty_vt::{
 use crate::Vt;
 
 const SCHEMES: [&str; 2] = ["http://", "https://"];
+const LONGEST_ADDRESS: usize = 8192;
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Link {
@@ -30,19 +33,19 @@ impl Vt {
         let Some(top) = self.screen_row(0)? else {
             return Ok(None);
         };
-        let Some((line, index)) = self.part_around(top + u32::from(row), column)? else {
+        let visible = top..top + u32::from(self.terminal.rows()?);
+        let Some((line, index)) = self.part_around(&visible, top + u32::from(row), column)? else {
             return Ok(None);
         };
         let found = match &line[index].marked {
             Some(address) => Some((address.clone(), 0..line.len())),
             None => written_link(&line, index),
         };
-        let bottom = top + u32::from(self.terminal.rows()?);
         Ok(found.map(|(address, cells)| Link {
             address,
             cells: line[cells]
                 .iter()
-                .filter(|cell| (top..bottom).contains(&cell.row))
+                .filter(|cell| visible.contains(&cell.row))
                 .flat_map(|cell| {
                     let row = (cell.row - top) as u16;
                     cell.columns.iter().map(move |column| (row, *column))
@@ -68,9 +71,11 @@ impl Vt {
     }
 
     /// The cells around this one that can belong to the same address, and where this one is
-    /// among them. A very long line is not read as a whole.
+    /// among them. `None` when they are too many for an address.
+    /// Of a marked link only the `visible` rows are read.
     pub(crate) fn part_around(
         &self,
+        visible: &Range<u32>,
         row: u32,
         column: u16,
     ) -> Result<Option<(Vec<LineCell>, usize)>> {
@@ -84,17 +89,23 @@ impl Vt {
             Some(address) => cell.marked.as_ref() == Some(address),
             None => !cell.text.contains(ends_address),
         };
+        let reads = |row| marked.is_none() || visible.contains(&row);
         let mut part = Vec::new();
         let mut index = 0;
         if belongs(&here) {
             for forward in [false, true] {
                 let mut at = (row, column);
-                while let Some(next) = self.neighbor(at, forward)? {
+                while let Some(next) = self.neighbor(at, forward)?
+                    && reads(next.0)
+                {
                     at = next;
                     match self.line_cell(at.0, at.1)? {
                         Some(cell) if belongs(&cell) => part.push(cell),
                         Some(_) => break,
                         None => {}
+                    }
+                    if marked.is_none() && part.len() > LONGEST_ADDRESS {
+                        return Ok(None);
                     }
                 }
                 if !forward {
@@ -171,7 +182,7 @@ fn marked_address(cell: &GridRef) -> Result<Option<String>> {
     Ok((length > 0).then(|| String::from_utf8_lossy(&buffer[..length]).into_owned()))
 }
 
-type Found = (String, std::ops::Range<usize>);
+type Found = (String, Range<usize>);
 
 fn written_link(line: &[LineCell], index: usize) -> Option<Found> {
     let mut text = String::new();
