@@ -55,6 +55,7 @@
     sleep 2
     cat /tmp/chain.out
   '';
+  scripts.finish.exec = ''"$DEVENV_ROOT/tools/finish.sh" "$@"'';
   scripts.hello.exec = ''
     echo hello from $GREET
   '';
