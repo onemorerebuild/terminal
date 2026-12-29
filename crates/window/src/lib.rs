@@ -1,4 +1,4 @@
-use gpui::{App, Context, Window, WindowOptions, div, prelude::*, px, rgb};
+use gpui::{App, Context, Pixels, Size, Window, WindowOptions, div, font, prelude::*, px, rgb};
 
 pub struct Style {
     pub font_family: String,
@@ -12,15 +12,37 @@ struct TerminalView {
 }
 
 impl Render for TerminalView {
-    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        let cell = cell_size(&self.style, window);
+        let line = |text: &'static str| {
+            div()
+                .w(cell.width * text.len() as f32)
+                .h(cell.height)
+                .whitespace_nowrap()
+                .bg(rgb(self.style.foreground))
+                .text_color(rgb(self.style.background))
+                .child(text)
+        };
+
         div()
             .size_full()
             .bg(rgb(self.style.background))
-            .text_color(rgb(self.style.foreground))
             .font_family(self.style.font_family.clone())
             .text_size(px(self.style.font_size))
-            .child("iiiiiiiiii|")
-            .child("MMMMMMMMMM|")
+            .line_height(cell.height)
+            .child(line("iiiiiiiiii|"))
+            .child(line("MMMMMMMMMM|"))
+    }
+}
+
+fn cell_size(style: &Style, window: &Window) -> Size<Pixels> {
+    let text = window.text_system();
+    let font = text.resolve_font(&font(style.font_family.clone()));
+    let font_size = px(style.font_size);
+
+    Size {
+        width: text.ch_advance(font, font_size).unwrap(),
+        height: text.ascent(font, font_size) - text.descent(font, font_size),
     }
 }
 
