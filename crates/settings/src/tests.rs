@@ -229,10 +229,21 @@ fn invalid_color_is_named() {
 }
 
 #[test]
-fn missing_value_is_named() {
-    let error = parse(&VALID.replace("size = 14", "")).unwrap_err();
+fn missing_value_comes_from_the_defaults() {
+    let settings = parse("[font]\nsize = 30").unwrap();
 
-    assert!(error.contains("missing field `size`"), "{error}");
+    let defaults = parse("").unwrap();
+    assert_eq!(settings.font.size, 30.0);
+    assert_eq!(settings.font.family, defaults.font.family);
+    assert_eq!(settings.colors, defaults.colors);
+}
+
+#[test]
+fn wrong_value_next_to_defaults_is_named() {
+    let error = parse("[font]\nsize = \"big\"").unwrap_err();
+
+    assert!(error.contains("expected f32"), "{error}");
+    assert!(error.contains("font.size"), "{error}");
 }
 
 #[test]

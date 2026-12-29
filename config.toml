@@ -1,3 +1,5 @@
+# Every default. Your own file only needs what is different.
+
 [window]
 title = "terminal"
 title_from_programs = true  # show the title that a program sets

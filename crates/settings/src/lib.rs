@@ -1,6 +1,9 @@
 use std::{fs, num::NonZeroU64, path::Path};
 
 use serde::{Deserialize, Deserializer, de::Error};
+use toml::{Table, Value};
+
+const DEFAULTS: &str = include_str!("../../../config.toml");
 
 #[derive(Debug, Deserialize)]
 pub struct Settings {
@@ -236,7 +239,21 @@ pub fn load(path: &Path) -> Result<Settings, String> {
 }
 
 fn parse(text: &str) -> Result<Settings, String> {
-    toml::from_str(text).map_err(|error| error.to_string())
+    let mut settings: Table = toml::from_str(DEFAULTS).map_err(|error| error.to_string())?;
+    let user = toml::from_str(text).map_err(|error| error.to_string())?;
+    overlay(&mut settings, user);
+    settings.try_into().map_err(|error| error.to_string())
+}
+
+fn overlay(defaults: &mut Table, user: Table) {
+    for (key, value) in user {
+        match (defaults.get_mut(&key), value) {
+            (Some(Value::Table(defaults)), Value::Table(user)) => overlay(defaults, user),
+            (_, value) => {
+                defaults.insert(key, value);
+            }
+        }
+    }
 }
 
 fn thickness<'de, D: Deserializer<'de>>(deserializer: D) -> Result<f32, D::Error> {
