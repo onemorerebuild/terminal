@@ -1,7 +1,7 @@
 # HOW WE WORK:
 
    - Read PLAN.md and ARCHITECTURE.md before the first ticket.
-   - Every ticket: short spec in the chat, wait for approval, then build.
+   - Read WORKFLOW.md, we work like that. Only tickets that are Approved are built.
    - Build on `ticket/<number>-<name>`, made from the feature branch.
    - A ticket with a human test is only merged after I tested it.
    - Nothing personal is fixed in the code: fonts, colors and programs are settings,
