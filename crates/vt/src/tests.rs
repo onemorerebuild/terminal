@@ -484,24 +484,42 @@ fn modified_keys_are_plain_until_the_program_asks_for_more() {
         }
     }
 
-    let newer = [
+    let keys = [
         ("enter", 13),
         ("tab", 9),
         ("backspace", 127),
         ("escape", 27),
     ];
-    // modifyOtherKeys, then the kitty protocol.
-    for (ask, format) in [("\x1b[>4;2m", false), ("\x1b[>4;0m\x1b[>1u", true)] {
-        vt.write(ask.as_bytes());
-        for (key, number) in newer {
-            let code = if format {
-                format!("\x1b[{number};2u")
-            } else {
-                format!("\x1b[27;2;{number}~")
+    let shift_control_alt = [(1, 2), (2, 5), (4, 3)];
+
+    vt.write(b"\x1b[>4;2m");
+    for (key, number) in keys {
+        for (modifiers, sent) in shift_control_alt {
+            let code = match (key, modifiers) {
+                ("backspace", 2) => "\x08".into(),
+                _ => format!("\x1b[27;{sent};{number}~"),
             };
-            assert_eq!(encode(&vt, &press(key, 1)), code.as_bytes(), "{key}");
+            assert_eq!(
+                encode(&vt, &press(key, modifiers)),
+                code.as_bytes(),
+                "modifyOtherKeys: {key} {modifiers}"
+            );
         }
     }
+
+    vt.write(b"\x1b[>4;0m\x1b[>1u");
+    for (key, number) in keys {
+        for (modifiers, sent) in shift_control_alt {
+            assert_eq!(
+                encode(&vt, &press(key, modifiers)),
+                format!("\x1b[{number};{sent}u").as_bytes(),
+                "kitty: {key} {modifiers}"
+            );
+        }
+    }
+
+    vt.write(b"\x1b[<u");
+    assert_eq!(encode(&vt, &press("enter", 1)), b"\r");
 }
 
 #[test]
