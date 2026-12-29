@@ -9,6 +9,7 @@ Solving problems, and challenges is what we do. Not suggesting it can't be done.
 - GPUI : 0.3.0 (Linux)
 - libghostty-vt : 1.1.0
 - libghostty-rs : d02969b (GitHub)
+- parking_lot : 0.12.5
 - rustix : 1.1.7
 - serde: V1.0.230
 - toml : 0.9.8

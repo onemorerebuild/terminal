@@ -5237,6 +5237,7 @@ name = "vt"
 version = "0.1.0"
 dependencies = [
  "libghostty-vt",
+ "parking_lot",
 ]
 
 [[package]]

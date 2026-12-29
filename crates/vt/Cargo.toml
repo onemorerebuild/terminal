@@ -5,3 +5,4 @@ edition.workspace = true
 
 [dependencies]
 libghostty-vt.workspace = true
+parking_lot.workspace = true
