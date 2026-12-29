@@ -180,6 +180,8 @@ struct TerminalView {
     select_modifier: Modifier,
     /// The buttons the program has seen go down.
     held: Vec<vt::MouseButton>,
+    /// A key held since the paste question must not reach the program.
+    ignore_repeats: bool,
     /// Where the mouse was last, while its button selects.
     selecting: Option<Pointer>,
     autoscroll: Option<Task<()>>,
@@ -261,6 +263,10 @@ impl TerminalView {
     }
 
     fn key_down(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        if event.is_held && self.ignore_repeats {
+            return;
+        }
+        self.ignore_repeats = false;
         if let Some(font_size) = self.shortcut_font_size(&event.keystroke) {
             // A font without a size has no cells to count.
             if font_size > px(0.) {
@@ -437,6 +443,7 @@ impl TerminalView {
             self.send_paste(&text, cx);
             return;
         }
+        self.ignore_repeats = true;
         let answers = ["Paste", "Cancel"];
         let message = "Paste several lines?";
         let answer = window.prompt(PromptLevel::Warning, message, None, &answers, cx);
@@ -946,6 +953,7 @@ pub fn run(style: Style, start: impl FnOnce(GridSize) -> Session + 'static) {
                     middle_click_paste: style.middle_click_paste,
                     select_modifier: style.select_modifier,
                     held: Vec::new(),
+                    ignore_repeats: false,
                     selecting: None,
                     autoscroll: None,
                     autoscroll_interval: style.autoscroll_interval,

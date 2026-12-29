@@ -184,6 +184,56 @@ fn mouse_does_not_reach_the_terminal_behind_the_paste_question() {
 }
 
 #[test]
+fn key_held_to_answer_the_paste_question_does_not_reach_the_shell() {
+    for answer in ["enter", "escape"] {
+        let mut cx = TestAppContext::single();
+        // The test platform has its own prompt, Linux draws it in the window.
+        cx.update(|cx| {
+            let style = question::Style {
+                font: font("monospace"),
+                font_size: px(14.),
+                foreground: 0xffffff,
+                background: 0,
+                selection: 0x444444,
+            };
+            question::use_our_own(style, cx);
+        });
+        let window = open_window(&mut cx);
+        let typed = Rc::new(Cell::new(0));
+        window
+            .update(&mut cx, |view, window, cx| {
+                view.session = Some(Session {
+                    press_key: Box::new({
+                        let typed = typed.clone();
+                        move |_| typed.set(typed.get() + 1)
+                    }),
+                    paste_needs_confirmation: Box::new(|_| true),
+                    ..session()
+                });
+                view.focus.focus(window, cx);
+                view.paste(Some(ClipboardItem::new_string("a\nb".into())), window, cx);
+            })
+            .unwrap();
+        cx.run_until_parked();
+        let mut cx = VisualTestContext::from_window(window.into(), &cx);
+        let key = |is_held| KeyDownEvent {
+            keystroke: gpui::Keystroke::parse(answer).unwrap(),
+            is_held,
+            prefer_character_input: false,
+        };
+
+        cx.simulate_event(key(false));
+        cx.simulate_event(key(true));
+        assert!(!cx.update(|window, _| window.has_active_prompt()));
+        assert_eq!(typed.get(), 0, "{answer}");
+
+        cx.simulate_event(key(false));
+        cx.simulate_event(key(true));
+        assert_eq!(typed.get(), 2, "{answer}");
+    }
+}
+
+#[test]
 fn every_key_in_the_list_works() {
     let mut cx = TestAppContext::single();
     let window = open_window(&mut cx);
@@ -342,6 +392,7 @@ fn open_window(cx: &mut TestAppContext) -> WindowHandle<TerminalView> {
         middle_click_paste: false,
         select_modifier: Modifier::Shift,
         held: Vec::new(),
+        ignore_repeats: false,
         selecting: None,
         autoscroll: None,
         autoscroll_interval: Duration::from_millis(50),
