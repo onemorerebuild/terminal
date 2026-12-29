@@ -1,4 +1,4 @@
-use std::{iter, ops::Range, time::Duration};
+use std::{iter, ops::Range, slice, time::Duration};
 
 mod boxes;
 mod question;
@@ -8,7 +8,7 @@ use gpui::{
     App, BorderStyle, Bounds, ClipboardItem, ContentMask, Context, CursorHideMode, DispatchPhase,
     Entity, FocusHandle, Font, Hsla, KeyDownEvent, Keystroke, Modifiers, MouseButton,
     MouseDownEvent, MouseExitEvent, MouseMoveEvent, MouseUpEvent, PathBuilder, Pixels, Point,
-    PromptLevel, ScrollDelta, ScrollEvent, SharedString, Size, SystemNotification, Task, TextAlign,
+    PromptLevel, ScrollDelta, ScrollEvent, ShapedLine, Size, SystemNotification, Task, TextAlign,
     TextRun, TitlebarOptions, UnderlineStyle, Window, WindowOptions, canvas, div, fill, font,
     outline, point, prelude::*, px, rgb, size,
 };
@@ -896,7 +896,9 @@ fn draw_frame(
         let apart = apart
             .filter(|cursor| usize::from(cursor.row) == row)
             .map(|cursor| usize::from(cursor.column));
-        for columns in text_runs(cells, text.ligatures, apart) {
+        for columns in text_runs(cells, text.ligatures, apart, |columns| {
+            in_shape(&cells[columns], text, window)
+        }) {
             let cell = &cells[columns.start];
             if cell.text.is_empty() || cell.hidden {
                 continue;
@@ -908,12 +910,6 @@ fn draw_frame(
                     continue;
                 }
             }
-            let characters: SharedString = cells[columns.clone()]
-                .iter()
-                .map(|cell| cell.text.as_str())
-                .collect::<String>()
-                .into();
-            let font = cell_font(cell, &text.font);
             let origin =
                 bounds.origin + point(size.width * columns.start as f32, size.height * row as f32);
             let colors: Vec<Hsla> = columns
@@ -926,20 +922,7 @@ fn draw_frame(
             for part in colors.chunk_by(|left, right| left == right) {
                 let area = grid_area(row, column..column + part.len(), size, bounds, window);
                 column += part.len();
-                let run = TextRun {
-                    len: characters.len(),
-                    font: font.clone(),
-                    color: part[0],
-                    background_color: None,
-                    underline: None,
-                    strikethrough: None,
-                };
-                let line = window.text_system().shape_line(
-                    characters.clone(),
-                    text.font_size,
-                    &[run],
-                    None,
-                );
+                let line = shape(&cells[columns.clone()], part[0], text, window);
                 let mask = (!one_color).then_some(ContentMask { bounds: area });
                 window.with_content_mask(mask, |window| {
                     line.paint(origin, size.height, TextAlign::Left, None, window, cx)
@@ -1007,21 +990,73 @@ fn draw_box(
     true
 }
 
-// The columns that are shaped together. A cursor in a shape takes all of it apart.
-fn text_runs(cells: &[Cell], ligatures: bool, apart: Option<usize>) -> Vec<Range<usize>> {
+// The columns that are shaped together. A cursor in a shape takes only that shape apart.
+fn text_runs(
+    cells: &[Cell],
+    ligatures: bool,
+    apart: Option<usize>,
+    in_shape: impl Fn(Range<usize>) -> Vec<bool>,
+) -> Vec<Range<usize>> {
     let mut column = 0;
     cells
         .chunk_by(|left, right| ligatures && joins(left, right))
         .flat_map(|run| {
             let columns = column..column + run.len();
             column = columns.end;
-            if apart.is_some_and(|at| columns.contains(&at)) {
-                columns.map(|column| column..column + 1).collect()
-            } else {
-                vec![columns]
+            match apart {
+                Some(at) if columns.len() > 1 && columns.contains(&at) => {
+                    take_apart(columns.clone(), at, &in_shape(columns))
+                }
+                _ => vec![columns],
             }
         })
         .collect()
+}
+
+fn take_apart(columns: Range<usize>, at: usize, in_shape: &[bool]) -> Vec<Range<usize>> {
+    let (before, after) = in_shape.split_at(at - columns.start);
+    if !after[0] {
+        return vec![columns];
+    }
+    let start = at - before.iter().rev().take_while(|shaped| **shaped).count();
+    let end = at + after.iter().take_while(|shaped| **shaped).count();
+    iter::once(columns.start..start)
+        .chain((start..end).map(|column| column..column + 1))
+        .chain(iter::once(end..columns.end))
+        .filter(|columns| !columns.is_empty())
+        .collect()
+}
+
+// The font gives a character in a shape another glyph than it has on its own.
+fn in_shape(cells: &[Cell], text: &TextStyle, window: &Window) -> Vec<bool> {
+    let glyph = |line: &ShapedLine, index: usize| {
+        let mut glyphs = line.runs.iter().flat_map(|run| run.glyphs.iter());
+        glyphs.find(|glyph| glyph.index == index).map(|g| g.id)
+    };
+    let together = shape(cells, Hsla::default(), text, window);
+    cells
+        .iter()
+        .enumerate()
+        .map(|(index, cell)| {
+            let alone = shape(slice::from_ref(cell), Hsla::default(), text, window);
+            glyph(&together, index) != glyph(&alone, 0)
+        })
+        .collect()
+}
+
+fn shape(cells: &[Cell], color: Hsla, text: &TextStyle, window: &Window) -> ShapedLine {
+    let characters: String = cells.iter().map(|cell| cell.text.as_str()).collect();
+    let run = TextRun {
+        len: characters.len(),
+        font: cell_font(&cells[0], &text.font),
+        color,
+        background_color: None,
+        underline: None,
+        strikethrough: None,
+    };
+    window
+        .text_system()
+        .shape_line(characters.into(), text.font_size, &[run], None)
 }
 
 // Fonts make ligatures of punctuation. Other characters stay in their own cell.
