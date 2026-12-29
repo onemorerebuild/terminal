@@ -8,6 +8,7 @@ size = 18
 underline_thickness = 1
 faint = 0.5          # strength of faint text
 step = 1             # change per shortcut
+draw_boxes = true    # draw lines, blocks and arrows ourselves, not with the font
 
 [colors]
 foreground = "#d8dee9"

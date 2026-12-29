@@ -11,6 +11,7 @@ const VALID: &str = r##"
     underline_thickness = 2
     faint = 0.5
     step = 1
+    draw_boxes = true
 
     [colors]
     foreground = "#d8dee9"
@@ -84,6 +85,7 @@ fn reads_font() {
         underline_thickness: 2.0,
         faint: 0.5,
         step: 1.0,
+        draw_boxes: true,
     };
     assert_eq!(settings.font, expected);
 }

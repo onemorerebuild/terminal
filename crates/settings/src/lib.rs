@@ -32,6 +32,7 @@ pub struct Font {
     pub underline_thickness: f32,
     pub faint: f32,
     pub step: f32,
+    pub draw_boxes: bool,
 }
 
 #[derive(Debug, Deserialize, PartialEq)]
