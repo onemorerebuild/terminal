@@ -1,11 +1,13 @@
 use std::{
     io,
-    os::fd::OwnedFd,
+    os::{fd::OwnedFd, unix::process::CommandExt},
     process::{Child, Command},
 };
 
 use rustix::{
+    process::{ioctl_tiocsctty, setsid},
     pty::{OpenptFlags, ioctl_tiocgptpeer, openpt, unlockpt},
+    stdio::stdin,
     termios::{Winsize, tcsetwinsize},
 };
 
@@ -41,6 +43,13 @@ pub fn open() -> io::Result<(Pty, OwnedFd)> {
 }
 
 pub fn spawn(shell: OwnedFd, mut command: Command) -> io::Result<Child> {
+    // SAFETY: only system calls that are allowed between fork and exec.
+    unsafe {
+        command.pre_exec(|| {
+            setsid()?;
+            Ok(ioctl_tiocsctty(stdin())?)
+        });
+    }
     command
         .stdin(shell.try_clone()?)
         .stdout(shell.try_clone()?)
@@ -82,6 +91,29 @@ mod tests {
         let (_pty, shell) = open().unwrap();
         let mut command = Command::new("sh");
         command.args(["-c", "test -t 0 && test -t 1 && test -t 2"]);
+
+        let status = spawn(shell, command).unwrap().wait().unwrap();
+
+        assert!(status.success());
+    }
+
+    #[test]
+    fn pty_is_the_controlling_terminal() {
+        let (pty, shell) = open().unwrap();
+        pty.resize(Size {
+            rows: 31,
+            columns: 101,
+        })
+        .unwrap();
+        let mut command = Command::new("sh");
+        command.args([
+            "-c",
+            r#"
+            test "$(stty size < /dev/tty)" = "31 101" || exit 1
+            read -r _ _ _ _ group _ _ foreground _ < /proc/$$/stat
+            test "$group" = "$foreground"
+            "#,
+        ]);
 
         let status = spawn(shell, command).unwrap().wait().unwrap();
 
