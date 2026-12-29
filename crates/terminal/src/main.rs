@@ -7,6 +7,7 @@ use std::{
         mpsc::{Receiver, channel},
     },
     thread,
+    time::Duration,
 };
 
 use async_channel::Sender;
@@ -73,7 +74,8 @@ fn start_session(settings: &Settings, size: GridSize) -> Session {
         }
     });
 
-    let mut camera = Camera::new().unwrap();
+    let mut camera =
+        Camera::new(Duration::from_millis(settings.drawing.wait_milliseconds)).unwrap();
     let mut keyboard = Keyboard::new().unwrap();
     Session {
         capture: Box::new({

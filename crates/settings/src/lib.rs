@@ -8,6 +8,7 @@ pub struct Settings {
     pub colors: Colors,
     pub cursor: Cursor,
     pub shell: Shell,
+    pub drawing: Drawing,
 }
 
 #[derive(Debug, Deserialize, PartialEq)]
@@ -51,6 +52,11 @@ pub struct Shell {
     pub program: String,
     pub term: String,
     pub close_on_exit: bool,
+}
+
+#[derive(Debug, Deserialize, PartialEq)]
+pub struct Drawing {
+    pub wait_milliseconds: u64,
 }
 
 pub fn load(path: &Path) -> Result<Settings, String> {

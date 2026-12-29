@@ -1,12 +1,12 @@
-use std::ops::Range;
+use std::{ops::Range, rc::Rc, time::Duration};
 
 use async_channel::Receiver;
 use gpui::{
-    App, Bounds, Context, FocusHandle, Font, Hsla, KeyDownEvent, Pixels, Size, TextAlign, TextRun,
-    UnderlineStyle, Window, WindowOptions, canvas, div, fill, font, point, prelude::*, px, rgb,
-    size,
+    App, Bounds, Context, FocusHandle, Font, Hsla, KeyDownEvent, Pixels, Size, Task, TextAlign,
+    TextRun, UnderlineStyle, Window, WindowOptions, canvas, div, fill, font, point, prelude::*, px,
+    rgb, size,
 };
-use vt::{Cell, Cursor, CursorShape, Frame, KeyPress, UnderlineShape};
+use vt::{Capture, Cell, Cursor, CursorShape, Frame, KeyPress, UnderlineShape};
 
 pub struct Style {
     pub font_family: String,
@@ -23,7 +23,7 @@ pub struct GridSize {
 }
 
 pub struct Session {
-    pub capture: Box<dyn FnMut() -> Frame>,
+    pub capture: Box<dyn FnMut() -> Capture>,
     pub resize: Box<dyn FnMut(GridSize)>,
     pub press_key: Box<dyn FnMut(KeyPress)>,
     pub redraw: Receiver<()>,
@@ -43,6 +43,8 @@ struct TerminalView {
     background: u32,
     size: Option<GridSize>,
     session: Option<Session>,
+    frame: Option<Rc<Frame>>,
+    wake: Option<Task<()>>,
     focus: FocusHandle,
 }
 
@@ -60,6 +62,17 @@ impl TerminalView {
         self.size = Some(size);
         self.session = Some(session);
         cx.notify();
+    }
+
+    // While the program is busy the last frame stays, and we look again when the wait is over.
+    fn capture(&mut self, cx: &mut Context<Self>) {
+        let Some(session) = &mut self.session else {
+            return;
+        };
+        match (session.capture)() {
+            Capture::Frame(frame) => self.frame = Some(Rc::new(frame)),
+            Capture::Busy(left) => self.wake = Some(redraw_after(left, cx)),
+        }
     }
 
     fn resize(&mut self, size: GridSize) {
@@ -98,7 +111,8 @@ impl TerminalView {
 
 impl Render for TerminalView {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let frame = self.session.as_mut().map(|session| (session.capture)());
+        self.capture(cx);
+        let frame = self.frame.clone();
         let text = self.text.clone();
 
         div()
@@ -391,6 +405,8 @@ pub fn run(style: Style, start: impl FnOnce(GridSize) -> Session + 'static) {
                     background: style.background,
                     size: None,
                     session: None,
+                    frame: None,
+                    wake: None,
                     focus,
                 }
             })
@@ -408,6 +424,13 @@ fn redraw_when_told(redraw: Receiver<()>, cx: &mut Context<TerminalView>) {
         }
     })
     .detach();
+}
+
+fn redraw_after(time: Duration, cx: &mut Context<TerminalView>) -> Task<()> {
+    cx.spawn(async move |view, cx| {
+        cx.background_executor().timer(time).await;
+        let _ = view.update(cx, |_, cx| cx.notify());
+    })
 }
 
 fn close_when_told(exit: Receiver<()>, window: &Window, cx: &mut Context<TerminalView>) {

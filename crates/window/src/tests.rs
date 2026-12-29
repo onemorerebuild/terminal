@@ -1,3 +1,5 @@
+use std::{cell::Cell, rc::Rc, time::Duration};
+
 use gpui::{TestAppContext, WindowHandle};
 
 use super::*;
@@ -49,6 +51,46 @@ fn exit_after_the_window_closed_is_ignored() {
     cx.run_until_parked();
 }
 
+#[test]
+fn busy_program_is_looked_at_again_after_the_wait() {
+    let mut cx = TestAppContext::single();
+    let window = open_window(&mut cx);
+    let captures = Rc::new(Cell::new(0));
+    let session = Session {
+        capture: Box::new({
+            let captures = captures.clone();
+            move || {
+                captures.set(captures.get() + 1);
+                if captures.get() == 1 {
+                    Capture::Busy(Duration::from_secs(1))
+                } else {
+                    Capture::Frame(Frame {
+                        rows: Vec::new(),
+                        cursor: None,
+                    })
+                }
+            }
+        }),
+        resize: Box::new(|_| {}),
+        press_key: Box::new(|_| {}),
+        redraw: async_channel::bounded(1).1,
+        exit: async_channel::bounded(1).1,
+    };
+    window
+        .update(&mut cx, |view, _, cx| {
+            view.session = Some(session);
+            cx.notify();
+        })
+        .unwrap();
+    cx.run_until_parked();
+    assert_eq!(captures.get(), 1);
+
+    cx.executor().advance_clock(Duration::from_secs(1));
+    cx.run_until_parked();
+
+    assert_eq!(captures.get(), 2);
+}
+
 fn open_window(cx: &mut TestAppContext) -> WindowHandle<TerminalView> {
     cx.add_window(|_, cx| TerminalView {
         text: TextStyle {
@@ -60,6 +102,8 @@ fn open_window(cx: &mut TestAppContext) -> WindowHandle<TerminalView> {
         background: 0,
         size: None,
         session: None,
+        frame: None,
+        wake: None,
         focus: cx.focus_handle(),
     })
 }

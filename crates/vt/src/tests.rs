@@ -22,6 +22,8 @@ const THEME: Theme = Theme {
     cursor_shape: CursorShape::Bar,
 };
 
+const WAIT: Duration = Duration::from_secs(60);
+
 #[test]
 fn escape_codes_are_applied() {
     let mut vt = Vt::new(3, 20, THEME, channel().0).unwrap();
@@ -58,7 +60,7 @@ fn frame_keeps_what_was_captured() {
     let mut vt = Vt::new(3, 20, THEME, channel().0).unwrap();
     vt.write(b"\x1b[1;38;2;255;0;0mR\x1b[0mn");
 
-    let frame = Camera::new().unwrap().capture(&vt).unwrap();
+    let frame = frame(&vt);
     vt.write(b"\x1b[Hnew text");
 
     let red = Cell {
@@ -96,7 +98,7 @@ fn every_style_is_in_the_frame() {
     let mut vt = Vt::new(3, 20, THEME, channel().0).unwrap();
     vt.write(b"\x1b[1mb\x1b[0;3mi\x1b[0;2mf\x1b[0;8mh\x1b[0;9ms\x1b[0mn");
 
-    let frame = Camera::new().unwrap().capture(&vt).unwrap();
+    let frame = frame(&vt);
 
     let styles: Vec<_> = frame.rows[0][..6]
         .iter()
@@ -128,7 +130,7 @@ fn every_underline_shape_is_in_the_frame() {
     let mut vt = Vt::new(3, 20, THEME, channel().0).unwrap();
     vt.write(b"\x1b[4ms\x1b[4:2md\x1b[4:3mc\x1b[4:4mo\x1b[4:5ma\x1b[24mn");
 
-    let frame = Camera::new().unwrap().capture(&vt).unwrap();
+    let frame = frame(&vt);
 
     let shapes: Vec<_> = frame.rows[0][..6]
         .iter()
@@ -152,7 +154,7 @@ fn underline_has_its_own_color() {
     let mut vt = Vt::new(3, 20, THEME, channel().0).unwrap();
     vt.write(b"\x1b[4mt\x1b[58:2::255:0:0mr\x1b[58:5:1mp\x1b[59mt");
 
-    let frame = Camera::new().unwrap().capture(&vt).unwrap();
+    let frame = frame(&vt);
 
     let colors: Vec<_> = frame.rows[0][..4]
         .iter()
@@ -164,14 +166,7 @@ fn underline_has_its_own_color() {
 #[test]
 fn program_changes_the_cursor() {
     let mut vt = Vt::new(3, 20, THEME, channel().0).unwrap();
-    let mut camera = Camera::new().unwrap();
-    let mut shape = |vt: &Vt| {
-        camera
-            .capture(vt)
-            .unwrap()
-            .cursor
-            .map(|cursor| cursor.shape)
-    };
+    let shape = |vt: &Vt| frame(vt).cursor.map(|cursor| cursor.shape);
 
     vt.write(b"\x1b[2 q");
     assert_eq!(shape(&vt), Some(CursorShape::Block));
@@ -186,7 +181,7 @@ fn basic_colors_come_from_the_theme() {
     let mut vt = Vt::new(3, 20, THEME, channel().0).unwrap();
     vt.write(b"\x1b[31mr\x1b[91mR");
 
-    let frame = Camera::new().unwrap().capture(&vt).unwrap();
+    let frame = frame(&vt);
 
     assert_eq!(frame.rows[0][0].foreground, 0xbf616a);
     assert_eq!(frame.rows[0][1].foreground, 0xd06f79);
@@ -197,7 +192,7 @@ fn inverse_swaps_colors() {
     let mut vt = Vt::new(3, 20, THEME, channel().0).unwrap();
     vt.write(b"\x1b[7mx");
 
-    let frame = Camera::new().unwrap().capture(&vt).unwrap();
+    let frame = frame(&vt);
 
     let cell = &frame.rows[0][0];
     assert_eq!(cell.foreground, THEME.background);
@@ -293,6 +288,50 @@ fn arrows_follow_the_mode_of_the_program() {
     assert_eq!(encode(&vt, &up), b"\x1b[A");
     vt.write(b"\x1b[?1h");
     assert_eq!(encode(&vt, &up), b"\x1bOA");
+}
+
+#[test]
+fn busy_program_is_not_captured() {
+    let mut vt = Vt::new(3, 20, THEME, channel().0).unwrap();
+    let mut camera = Camera::new(WAIT).unwrap();
+
+    vt.write(b"\x1b[?2026hhalf");
+    assert!(matches!(camera.capture(&vt).unwrap(), Capture::Busy(left) if left <= WAIT));
+
+    vt.write(b" done\x1b[?2026l");
+    assert!(matches!(camera.capture(&vt).unwrap(), Capture::Frame(_)));
+}
+
+#[test]
+fn busy_program_is_captured_after_the_wait() {
+    let mut vt = Vt::new(3, 20, THEME, channel().0).unwrap();
+    let wait = Duration::from_millis(20);
+    let mut camera = Camera::new(wait).unwrap();
+
+    vt.write(b"\x1b[?2026h");
+    thread::sleep(wait);
+
+    assert!(matches!(camera.capture(&vt).unwrap(), Capture::Frame(_)));
+}
+
+#[test]
+fn next_busy_time_starts_again() {
+    let mut vt = Vt::new(3, 20, THEME, channel().0).unwrap();
+    let wait = Duration::from_millis(200);
+    let mut camera = Camera::new(wait).unwrap();
+
+    vt.write(b"\x1b[?2026h");
+    thread::sleep(wait);
+    vt.write(b"\x1b[?2026l\x1b[?2026h");
+
+    assert!(matches!(camera.capture(&vt).unwrap(), Capture::Busy(_)));
+}
+
+fn frame(vt: &Vt) -> Frame {
+    match Camera::new(WAIT).unwrap().capture(vt).unwrap() {
+        Capture::Frame(frame) => frame,
+        Capture::Busy(left) => panic!("busy for {left:?}"),
+    }
 }
 
 fn encode(vt: &Vt, press: &KeyPress) -> Vec<u8> {

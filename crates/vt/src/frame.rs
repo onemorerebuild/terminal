@@ -1,4 +1,4 @@
-use std::ops::Deref;
+use std::{ops::Deref, time::Duration};
 
 use libghostty_vt::{
     RenderState,
@@ -80,22 +80,36 @@ impl From<CursorStyle> for CursorShape {
     }
 }
 
+#[derive(Debug, PartialEq)]
+pub enum Capture {
+    Frame(Frame),
+    /// The program is busy drawing. Holds the time left before we draw anyway.
+    Busy(Duration),
+}
+
 pub struct Camera {
+    wait: Duration,
     state: RenderState<'static>,
     rows: RowIterator<'static>,
     cells: CellIterator<'static>,
 }
 
 impl Camera {
-    pub fn new() -> Result<Self> {
+    pub fn new(wait: Duration) -> Result<Self> {
         Ok(Self {
+            wait,
             state: RenderState::new()?,
             rows: RowIterator::new()?,
             cells: CellIterator::new()?,
         })
     }
 
-    pub fn capture(&mut self, vt: impl Deref<Target = Vt>) -> Result<Frame> {
+    pub fn capture(&mut self, vt: impl Deref<Target = Vt>) -> Result<Capture> {
+        if let Some(since) = *vt.held_since.lock()
+            && let Some(left) = self.wait.checked_sub(since.elapsed())
+        {
+            return Ok(Capture::Busy(left));
+        }
         let update = self.state.begin_update(&vt.terminal)?;
         drop(vt);
         let snapshot = update.end()?;
@@ -123,7 +137,7 @@ impl Camera {
                 color: color_to_u32(colors.cursor.unwrap_or(colors.foreground)),
             });
 
-        Ok(Frame { rows, cursor })
+        Ok(Capture::Frame(Frame { rows, cursor }))
     }
 }
 
