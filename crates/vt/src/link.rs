@@ -16,7 +16,8 @@ pub struct Link {
     pub cells: Vec<(u16, u16)>,
 }
 
-struct LineCell {
+#[derive(Clone)]
+pub(crate) struct LineCell {
     text: String,
     marked: Option<String>,
     row: u32,
@@ -29,16 +30,11 @@ impl Vt {
         let Some(top) = self.screen_row(0)? else {
             return Ok(None);
         };
-        let at = top + u32::from(row);
-        let line = self.line(at)?;
-        let Some(index) = line
-            .iter()
-            .position(|cell| cell.row == at && cell.columns.contains(&column))
-        else {
+        let Some((line, index)) = self.part_around(top + u32::from(row), column)? else {
             return Ok(None);
         };
         let found = match &line[index].marked {
-            Some(address) => Some(marked_link(&line, index, address)),
+            Some(address) => Some((address.clone(), 0..line.len())),
             None => written_link(&line, index),
         };
         let bottom = top + u32::from(self.terminal.rows()?);
@@ -55,7 +51,7 @@ impl Vt {
         }))
     }
 
-    fn screen_row(&self, viewport_row: u32) -> Result<Option<u32>> {
+    pub(crate) fn screen_row(&self, viewport_row: u32) -> Result<Option<u32>> {
         let cell = self.terminal.grid_ref(Point::Viewport(Coordinate {
             x: 0,
             y: viewport_row,
@@ -71,36 +67,78 @@ impl Vt {
             .grid_ref(Point::Screen(Coordinate { x: column, y: row }))
     }
 
-    // The rows that the window has broken are one line.
-    fn line(&self, row: u32) -> Result<Vec<LineCell>> {
-        let mut first = row;
-        while first > 0 && self.cell_ref(first, 0)?.row()?.is_wrap_continuation()? {
-            first -= 1;
-        }
-        let mut line: Vec<LineCell> = Vec::new();
-        for row in first.. {
-            for column in 0..self.terminal.cols()? {
-                let cell = self.cell_ref(row, column)?;
-                match cell.cell()?.wide()? {
-                    CellWide::SpacerHead => {}
-                    CellWide::SpacerTail => {
-                        if let Some(head) = line.last_mut() {
-                            head.columns.push(column);
-                        }
+    /// The cells around this one that can belong to the same address, and where this one is
+    /// among them. A very long line is not read as a whole.
+    pub(crate) fn part_around(
+        &self,
+        row: u32,
+        column: u16,
+    ) -> Result<Option<(Vec<LineCell>, usize)>> {
+        let tail = self.cell_ref(row, column)?.cell()?.wide()? == CellWide::SpacerTail;
+        let column = column - u16::from(tail);
+        let Some(here) = self.line_cell(row, column)? else {
+            return Ok(None);
+        };
+        let marked = here.marked.clone();
+        let belongs = |cell: &LineCell| match &marked {
+            Some(address) => cell.marked.as_ref() == Some(address),
+            None => !cell.text.contains(ends_address),
+        };
+        let mut part = Vec::new();
+        let mut index = 0;
+        if belongs(&here) {
+            for forward in [false, true] {
+                let mut at = (row, column);
+                while let Some(next) = self.neighbor(at, forward)? {
+                    at = next;
+                    match self.line_cell(at.0, at.1)? {
+                        Some(cell) if belongs(&cell) => part.push(cell),
+                        Some(_) => break,
+                        None => {}
                     }
-                    _ => line.push(LineCell {
-                        text: text(&cell)?,
-                        marked: marked_address(&cell)?,
-                        row,
-                        columns: vec![column],
-                    }),
+                }
+                if !forward {
+                    part.reverse();
+                    index = part.len();
+                    part.push(here.clone());
                 }
             }
-            if !self.cell_ref(row, 0)?.row()?.is_wrapped()? {
-                break;
-            }
+        } else {
+            part.push(here);
         }
-        Ok(line)
+        Ok(Some((part, index)))
+    }
+
+    // The rows that the window has broken are one line.
+    fn neighbor(&self, (row, column): (u32, u16), forward: bool) -> Result<Option<(u32, u16)>> {
+        let last = self.terminal.cols()? - 1;
+        Ok(if forward && column < last {
+            Some((row, column + 1))
+        } else if forward {
+            let wrapped = self.cell_ref(row, 0)?.row()?.is_wrapped()?;
+            wrapped.then(|| (row + 1, 0))
+        } else if column > 0 {
+            Some((row, column - 1))
+        } else {
+            let continues = self.cell_ref(row, 0)?.row()?.is_wrap_continuation()?;
+            (row > 0 && continues).then(|| (row - 1, last))
+        })
+    }
+
+    // `None` for the columns that only make room for a wide character.
+    fn line_cell(&self, row: u32, column: u16) -> Result<Option<LineCell>> {
+        let cell = self.cell_ref(row, column)?;
+        let columns = match cell.cell()?.wide()? {
+            CellWide::SpacerHead | CellWide::SpacerTail => return Ok(None),
+            CellWide::Wide => vec![column, column + 1],
+            _ => vec![column],
+        };
+        Ok(Some(LineCell {
+            text: text(&cell)?,
+            marked: marked_address(&cell)?,
+            row,
+            columns,
+        }))
     }
 }
 
@@ -134,13 +172,6 @@ fn marked_address(cell: &GridRef) -> Result<Option<String>> {
 }
 
 type Found = (String, std::ops::Range<usize>);
-
-fn marked_link(line: &[LineCell], index: usize, address: &str) -> Found {
-    let same = |cell: &&LineCell| cell.marked.as_deref() == Some(address);
-    let start = index - line[..index].iter().rev().take_while(same).count();
-    let end = index + line[index..].iter().take_while(same).count();
-    (address.into(), start..end)
-}
 
 fn written_link(line: &[LineCell], index: usize) -> Option<Found> {
     let mut text = String::new();

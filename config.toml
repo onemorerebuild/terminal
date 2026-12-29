@@ -22,6 +22,7 @@ bright = ["#4c566a", "#bf616a", "#a3be8c", "#ebcb8b", "#81a1c1", "#b48ead", "#8f
 selection = "#434c5e"
 selection_text = "#eceff4"
 match = "#ebcb8b"   # found by the search
+match_current = "#d08770" # the match you are at
 
 [cursor]
 shape = "block"

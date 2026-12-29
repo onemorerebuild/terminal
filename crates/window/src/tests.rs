@@ -314,6 +314,7 @@ fn cursor_after(cursor_shape: CursorShape, output: &str) -> Option<Cursor> {
         selection: 0x444444,
         selection_text: 0xffffff,
         search_match: 0x777777,
+        current_match: 0x888888,
     };
     let scrollback = vt::Scrollback {
         lines: 0,
@@ -906,4 +907,43 @@ fn shape_next_to_the_cursor_stays_whole() {
 
     assert_eq!(beside, [0..4, 4..5]);
     assert_eq!(inside, [0..2, 2..3, 3..4, 4..5]);
+}
+
+#[test]
+fn only_a_new_enter_answers_the_paste_question() {
+    let mut cx = TestAppContext::single();
+    cx.update(|cx| {
+        let style = question::Style {
+            font: font("monospace"),
+            font_size: px(14.),
+            foreground: 0xffffff,
+            background: 0,
+            selection: 0x444444,
+        };
+        question::use_our_own(style, cx);
+    });
+    let window = open_window(&mut cx);
+    window
+        .update(&mut cx, |view, window, cx| {
+            view.session = Some(Session {
+                paste_needs_confirmation: Box::new(|_| true),
+                ..session()
+            });
+            view.focus.focus(window, cx);
+            view.paste(Some(ClipboardItem::new_string("a\nb".into())), window, cx);
+        })
+        .unwrap();
+    cx.run_until_parked();
+    let mut cx = VisualTestContext::from_window(window.into(), &cx);
+    let enter = |is_held| KeyDownEvent {
+        keystroke: gpui::Keystroke::parse("enter").unwrap(),
+        is_held,
+        prefer_character_input: false,
+    };
+
+    cx.simulate_event(enter(true));
+    assert!(cx.update(|window, _| window.has_active_prompt()));
+
+    cx.simulate_event(enter(false));
+    assert!(!cx.update(|window, _| window.has_active_prompt()));
 }

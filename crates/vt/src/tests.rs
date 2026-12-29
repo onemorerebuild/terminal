@@ -24,6 +24,7 @@ const THEME: Theme = Theme {
     selection: 0x434c5e,
     selection_text: 0xfafafa,
     search_match: 0x00ff00,
+    current_match: 0x0000ff,
 };
 
 const SCROLLBACK: Scrollback = Scrollback {
@@ -1137,7 +1138,7 @@ fn matches_are_found_in_old_output() {
     assert_eq!(first_row(&frame).trim_end(), "needle");
     let matched = frame.rows[0]
         .iter()
-        .filter(|cell| cell.background == THEME.search_match)
+        .filter(|cell| cell.background == THEME.current_match)
         .count();
     assert_eq!(matched, 6);
 }
@@ -1182,4 +1183,61 @@ fn letter_with_a_loose_accent_is_found_with_exact_case() {
     let row = &frame(&vt).rows[0];
     assert_ne!(row[0].background, THEME.search_match);
     assert_eq!(row[1].background, THEME.search_match);
+}
+
+#[test]
+fn current_match_has_its_own_color_that_moves_along() {
+    let mut vt = Vt::new(
+        3,
+        20,
+        THEME,
+        SCROLLBACK,
+        channel().0,
+        no_clipboard(),
+        no_alerts(),
+    )
+    .unwrap();
+    vt.write(b"hit\r\nhit");
+    let colors = |vt: &Vt| {
+        let rows = frame(vt).rows;
+        [rows[0][0].background, rows[1][0].background]
+    };
+
+    vt.find(Find::Text("hit".into()), true, true).unwrap();
+    vt.find(Find::Previous, true, true).unwrap();
+    assert_eq!(colors(&vt), [THEME.search_match, THEME.current_match]);
+
+    vt.find(Find::Previous, true, true).unwrap();
+    assert_eq!(colors(&vt), [THEME.current_match, THEME.search_match]);
+}
+
+#[test]
+fn link_in_a_very_long_line_reads_only_a_small_part() {
+    let scrollback = Scrollback {
+        lines: 20_000,
+        ..SCROLLBACK
+    };
+    let mut vt = Vt::new(
+        3,
+        80,
+        THEME,
+        scrollback,
+        channel().0,
+        no_clipboard(),
+        no_alerts(),
+    )
+    .unwrap();
+    vt.write("word ".repeat(200_000).as_bytes());
+    vt.write(b"https://example.com/page end");
+    let (row, column) = (2, 5);
+
+    let link = vt.link_at(row, column).unwrap().unwrap();
+
+    assert_eq!(link.address, "https://example.com/page");
+    let top = vt.screen_row(0).unwrap().unwrap();
+    let (part, _) = vt
+        .part_around(top + u32::from(row), column)
+        .unwrap()
+        .unwrap();
+    assert_eq!(part.len(), link.address.len());
 }

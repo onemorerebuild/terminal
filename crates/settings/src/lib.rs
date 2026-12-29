@@ -1,4 +1,4 @@
-use std::{fs, num::NonZeroU64, path::Path};
+use std::{fs, io, num::NonZeroU64, path::Path};
 
 use serde::{Deserialize, Deserializer, de::Error};
 use toml::de::{DeTable, DeValue, Deserializer as TomlDeserializer};
@@ -6,6 +6,7 @@ use toml::de::{DeTable, DeValue, Deserializer as TomlDeserializer};
 const DEFAULTS: &str = include_str!("../../../config.toml");
 
 #[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct Settings {
     pub window: Window,
     pub font: Font,
@@ -25,16 +26,19 @@ pub struct Settings {
 }
 
 #[derive(Debug, Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
 pub struct Window {
     pub title: String,
     pub title_from_programs: bool,
 }
 
 #[derive(Debug, Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
 pub struct Font {
     pub family: String,
+    #[serde(deserialize_with = "positive")]
     pub size: f32,
-    #[serde(deserialize_with = "thickness")]
+    #[serde(deserialize_with = "positive")]
     pub underline_thickness: f32,
     pub faint: f32,
     pub step: f32,
@@ -44,6 +48,7 @@ pub struct Font {
 }
 
 #[derive(Debug, Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
 pub struct Colors {
     #[serde(deserialize_with = "hex_color")]
     pub foreground: u32,
@@ -59,9 +64,12 @@ pub struct Colors {
     pub selection_text: u32,
     #[serde(rename = "match", deserialize_with = "hex_color")]
     pub search_match: u32,
+    #[serde(rename = "match_current", deserialize_with = "hex_color")]
+    pub current_match: u32,
 }
 
 #[derive(Debug, Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
 pub struct Cursor {
     pub shape: CursorShape,
     #[serde(deserialize_with = "hex_color")]
@@ -69,7 +77,7 @@ pub struct Cursor {
     pub inactive: InactiveCursor,
     pub blink: bool,
     pub blink_milliseconds: NonZeroU64,
-    #[serde(deserialize_with = "thickness")]
+    #[serde(deserialize_with = "positive")]
     pub thickness: f32,
 }
 
@@ -91,6 +99,7 @@ pub enum CursorShape {
 }
 
 #[derive(Debug, Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
 pub struct Shell {
     pub program: String,
     pub term: String,
@@ -98,11 +107,13 @@ pub struct Shell {
 }
 
 #[derive(Debug, Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
 pub struct Drawing {
     pub wait_milliseconds: u64,
 }
 
 #[derive(Debug, Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
 pub struct Scrollback {
     pub lines: usize,
     pub wheel_lines: u16,
@@ -112,6 +123,7 @@ pub struct Scrollback {
 }
 
 #[derive(Debug, Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
 pub struct Selection {
     pub copy_on_select: bool,
     pub clear_on_typing: bool,
@@ -120,6 +132,7 @@ pub struct Selection {
 }
 
 #[derive(Debug, Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
 pub struct Paste {
     pub confirm: PasteConfirm,
     pub middle_click: bool,
@@ -134,12 +147,14 @@ pub enum PasteConfirm {
 }
 
 #[derive(Debug, Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
 pub struct Clipboard {
     pub programs_write: bool,
     pub programs_read: bool,
 }
 
 #[derive(Debug, Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
 pub struct Mouse {
     pub programs: bool,
     pub select_modifier: Modifier,
@@ -156,6 +171,7 @@ pub enum Modifier {
 }
 
 #[derive(Debug, Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
 pub struct Links {
     pub modifier: LinkModifier,
     pub open_with: String,
@@ -173,12 +189,14 @@ pub enum LinkModifier {
 }
 
 #[derive(Debug, Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
 pub struct Search {
     pub ignore_case: bool,
     pub bottom_on_close: bool,
 }
 
 #[derive(Debug, Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
 pub struct Notifications {
     pub bell: Bell,
     pub bell_command: String,
@@ -195,6 +213,7 @@ pub enum Bell {
 }
 
 #[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct Shortcuts {
     #[serde(deserialize_with = "shortcuts")]
     pub font_larger: Vec<Shortcut>,
@@ -231,9 +250,16 @@ pub struct Shortcut {
     pub platform: bool,
 }
 
-pub fn load(path: &Path) -> Result<Settings, String> {
-    fs::read_to_string(path)
-        .map_err(|error| error.to_string())
+/// A `named` file must exist, the `usual` one need not.
+pub fn load(named: Option<&Path>, usual: &Path) -> Result<Settings, String> {
+    let path = named.unwrap_or(usual);
+    let text = match fs::read_to_string(path) {
+        Err(error) if named.is_none() && error.kind() == io::ErrorKind::NotFound => {
+            Ok(String::new())
+        }
+        text => text,
+    };
+    text.map_err(|error| error.to_string())
         .and_then(|text| parse(&text))
         .map_err(|error| format!("{}: {error}", path.display()))
 }
@@ -264,14 +290,12 @@ fn overlay<'a>(defaults: &mut DeTable<'a>, user: DeTable<'a>) {
     }
 }
 
-fn thickness<'de, D: Deserializer<'de>>(deserializer: D) -> Result<f32, D::Error> {
-    let thickness = f32::deserialize(deserializer)?;
-    if thickness > 0. {
-        Ok(thickness)
+fn positive<'de, D: Deserializer<'de>>(deserializer: D) -> Result<f32, D::Error> {
+    let number = f32::deserialize(deserializer)?;
+    if number > 0. {
+        Ok(number)
     } else {
-        Err(D::Error::custom(format!(
-            "`{thickness}` is not larger than 0"
-        )))
+        Err(D::Error::custom(format!("`{number}` is not larger than 0")))
     }
 }
 
