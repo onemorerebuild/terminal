@@ -3,6 +3,12 @@
 We are going to build a terminal in RUST. We are going to move slowly, understand what's what.
 Solving problems, and challenges is what we do. Not suggesting it can't be done.
 
+# VERSION 1:
+
+Version 1 is a complete terminal. It is done when tickets/ORDER.md is empty.
+
+After version 1: themes, images, input methods, and the replacement for tmux.
+
 # FRAMEWORK:
 
 - Rust : 1.101.0
