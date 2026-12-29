@@ -14,7 +14,7 @@ use async_channel::Sender;
 use pty::Pty;
 use settings::Settings;
 use vt::{CursorShape, Keyboard, SharedVt, Theme, Vt};
-use window::{GridSize, Session, Style};
+use window::{GridSize, Session, Shortcut, Shortcuts, Style};
 
 fn main() {
     let settings = settings::load(&settings_path()).unwrap_or_else(|error| stop_with(&error));
@@ -25,8 +25,24 @@ fn main() {
         underline_thickness: settings.font.underline_thickness,
         faint: settings.font.faint,
         background: settings.colors.background,
+        font_step: settings.font.step,
+        shortcuts: Shortcuts {
+            font_larger: shortcut(&settings.shortcuts.font_larger),
+            font_smaller: shortcut(&settings.shortcuts.font_smaller),
+            font_reset: shortcut(&settings.shortcuts.font_reset),
+        },
     };
     window::run(style, move |size| start_session(&settings, size));
+}
+
+fn shortcut(shortcut: &settings::Shortcut) -> Shortcut {
+    Shortcut {
+        key: shortcut.key.clone(),
+        control: shortcut.control,
+        alt: shortcut.alt,
+        shift: shortcut.shift,
+        platform: shortcut.platform,
+    }
 }
 
 fn start_session(settings: &Settings, size: GridSize) -> Session {

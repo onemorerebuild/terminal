@@ -6,6 +6,7 @@ const VALID: &str = r##"
     size = 14
     underline_thickness = 2
     faint = 0.5
+    step = 1
 
     [colors]
     foreground = "#d8dee9"
@@ -24,6 +25,11 @@ const VALID: &str = r##"
 
     [drawing]
     wait_milliseconds = 1000
+
+    [shortcuts]
+    font_larger = "ctrl-plus"
+    font_smaller = "ctrl-minus"
+    font_reset = "ctrl-0"
 "##;
 
 #[test]
@@ -35,6 +41,7 @@ fn reads_font() {
         size: 14.0,
         underline_thickness: 2.0,
         faint: 0.5,
+        step: 1.0,
     };
     assert_eq!(settings.font, expected);
 }
@@ -122,6 +129,32 @@ fn missing_value_is_named() {
     let error = parse(&VALID.replace("size = 14", "")).unwrap_err();
 
     assert!(error.contains("missing field `size`"), "{error}");
+}
+
+#[test]
+fn unknown_key_name_is_named() {
+    let error = parse(&VALID.replace("ctrl-plus", "ctrl-pluss")).unwrap_err();
+
+    assert!(error.contains("unknown key name `pluss`"), "{error}");
+}
+
+#[test]
+fn key_name_that_is_never_pressed_is_unknown() {
+    for key in ["A", "é"] {
+        let error = parse(&VALID.replace("ctrl-plus", &format!("ctrl-{key}"))).unwrap_err();
+
+        assert!(
+            error.contains(&format!("unknown key name `{key}`")),
+            "{error}"
+        );
+    }
+}
+
+#[test]
+fn shift_with_a_symbol_is_refused() {
+    let error = parse(&VALID.replace("ctrl-plus", "ctrl-shift-plus")).unwrap_err();
+
+    assert!(error.contains("`shift` only works with"), "{error}");
 }
 
 #[test]
