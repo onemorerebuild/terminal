@@ -8,3 +8,4 @@ edition = "2024"
 [workspace.dependencies]
 gpui = { version = "=0.3.0", default-features = false, features = ["font-kit", "wayland"] }
 gpui_platform = { version = "=0.3.0", default-features = false, features = ["wayland"] }
+window = { path = "crates/window" }
