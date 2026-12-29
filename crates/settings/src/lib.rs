@@ -47,6 +47,16 @@ pub struct Cursor {
     pub shape: CursorShape,
     #[serde(deserialize_with = "hex_color")]
     pub color: u32,
+    pub inactive: InactiveCursor,
+}
+
+/// The cursor in a window that is not active.
+#[derive(Debug, Clone, Copy, Deserialize, PartialEq)]
+#[serde(rename_all = "lowercase")]
+pub enum InactiveCursor {
+    Hollow,
+    Same,
+    Hidden,
 }
 
 #[derive(Debug, Clone, Copy, Deserialize, PartialEq)]

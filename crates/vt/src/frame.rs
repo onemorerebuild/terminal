@@ -55,8 +55,10 @@ pub enum UnderlineShape {
 pub struct Cursor {
     pub row: u16,
     pub column: u16,
-    /// A block covers both columns of a wide character.
-    pub width: u16,
+    /// The first column of the character under the cursor.
+    pub character_column: u16,
+    /// Two columns for a wide character.
+    pub character_width: u16,
     pub shape: CursorShape,
     pub color: u32,
 }
@@ -66,6 +68,7 @@ pub enum CursorShape {
     Block,
     Bar,
     Underline,
+    Hollow,
 }
 
 impl From<CursorShape> for CursorStyle {
@@ -74,6 +77,7 @@ impl From<CursorShape> for CursorStyle {
             CursorShape::Block => Self::Block,
             CursorShape::Bar => Self::Bar,
             CursorShape::Underline => Self::Underline,
+            CursorShape::Hollow => Self::BlockHollow,
         }
     }
 }
@@ -83,6 +87,7 @@ impl From<CursorStyle> for CursorShape {
         match style {
             CursorStyle::Bar => Self::Bar,
             CursorStyle::Underline => Self::Underline,
+            CursorStyle::BlockHollow => Self::Hollow,
             _ => Self::Block,
         }
     }
@@ -203,21 +208,15 @@ fn read_frame(
 
     let cursor = snapshot.cursor()?;
     let cursor = cursor.viewport.filter(|_| cursor.visible).map(|viewport| {
-        let shape = cursor.visual_style.into();
-        let mut column = viewport.x;
-        let mut width = 1;
-        if shape == CursorShape::Block {
-            column -= u16::from(viewport.at_wide_tail);
-            let next = usize::from(column) + 1;
-            if wide_tails[usize::from(viewport.y)].get(next) == Some(&true) {
-                width = 2;
-            }
-        }
+        let character_column = viewport.x - u16::from(viewport.at_wide_tail);
+        let next = usize::from(character_column) + 1;
+        let is_wide = wide_tails[usize::from(viewport.y)].get(next) == Some(&true);
         Cursor {
             row: viewport.y,
-            column,
-            width,
-            shape,
+            column: viewport.x,
+            character_column,
+            character_width: if is_wide { 2 } else { 1 },
+            shape: cursor.visual_style.into(),
             color: color_to_u32(colors.cursor.unwrap_or(colors.foreground)),
         }
     });

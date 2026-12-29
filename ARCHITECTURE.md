@@ -41,7 +41,7 @@ Resize:  window -> vt and pty
 ```
 
 - `pty` only passes on raw bytes.
-- `vt` turns output into terminal state, and keys and the mouse into bytes.
+- `vt` turns output into terminal state, and keys, the mouse and focus into bytes.
 - `window` draws a copy of one frame, taken from `vt`.
 - When a program starts drawing, `vt` keeps the last complete frame and gives that one until the program is done.
 - `terminal` connects the crates. Only `window` uses another crate: the types `Frame`, `Capture`, `KeyPress`, `Scroll`, `Select`, `Pointer`, `MouseEvent`, `MouseAction` and `MouseButton` of `vt`.
@@ -57,7 +57,7 @@ Resize:  window -> vt and pty
 
 - `vt` is shared between main and reader, behind one fair lock: whoever waits gets the next turn.
 - reader holds the lock for one chunk of output at a time. That includes the copy of a frame when a program starts drawing.
-- main holds the lock only to update its frame, encode a key or the mouse, scroll, select, copy, paste or resize.
+- main holds the lock only to update its frame, encode a key, the mouse or focus, scroll, select, copy, paste or resize.
 - Nobody draws, reads from `pty` or writes to `pty` while holding the lock.
 - main and reader send bytes for the shell to writer through a channel.
 - reader tells main when there is something new to draw.
