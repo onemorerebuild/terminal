@@ -36,6 +36,11 @@ wheel_as_arrows = true
 confirm = "unsafe"     # ask before several lines: always, never or unsafe
 middle_click = true    # paste the selected text
 
+[mouse]
+programs = true           # pass the mouse on to programs that ask for it
+select_modifier = "shift" # held down, the mouse selects: shift, ctrl, alt or super
+hide_while_typing = true  # hide the mouse pointer
+
 [shortcuts]
 font_larger = ["ctrl-plus", "ctrl-equal", "ctrl-numpad_plus"]
 font_smaller = ["ctrl-minus", "ctrl-numpad_minus"]

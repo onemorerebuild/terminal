@@ -12,6 +12,7 @@ pub struct Settings {
     pub scrollback: Scrollback,
     pub selection: Selection,
     pub paste: Paste,
+    pub mouse: Mouse,
     pub shortcuts: Shortcuts,
 }
 
@@ -97,6 +98,22 @@ pub enum PasteConfirm {
     Always,
     Never,
     Unsafe,
+}
+
+#[derive(Debug, Deserialize, PartialEq)]
+pub struct Mouse {
+    pub programs: bool,
+    pub select_modifier: Modifier,
+    pub hide_while_typing: bool,
+}
+
+#[derive(Debug, Clone, Copy, Deserialize, PartialEq)]
+#[serde(rename_all = "lowercase")]
+pub enum Modifier {
+    Ctrl,
+    Alt,
+    Shift,
+    Super,
 }
 
 #[derive(Debug, Deserialize)]
