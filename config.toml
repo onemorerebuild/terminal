@@ -5,3 +5,7 @@ size = 18
 [colors]
 foreground = "#d8dee9"
 background = "#1e222a"
+
+[shell]
+program = "zsh"
+term = "xterm-256color"

@@ -50,6 +50,12 @@ pub fn open() -> io::Result<(Pty, OwnedFd)> {
     Ok((Pty { terminal }, shell))
 }
 
+pub fn shell_command(program: &str, term: &str) -> Command {
+    let mut command = Command::new(program);
+    command.env("TERM", term);
+    command
+}
+
 pub fn spawn(shell: OwnedFd, mut command: Command) -> io::Result<Child> {
     // SAFETY: only system calls that are allowed between fork and exec.
     unsafe {
@@ -176,5 +182,35 @@ mod tests {
         let status = spawn(shell, command).unwrap().wait().unwrap();
 
         assert_eq!(status.signal(), Some(9));
+    }
+
+    #[test]
+    fn shell_shows_its_prompt_and_stops_when_the_pty_closes() {
+        let (pty, shell) = open().unwrap();
+        let mut command = shell_command("sh", "xterm-256color");
+        command.env("PS1", "prompt> ");
+        let mut child = spawn(shell, command).unwrap();
+
+        let mut output = String::new();
+        let mut buffer = [0; 64];
+        while !output.contains("prompt> ") {
+            let length = pty.read(&mut buffer).unwrap();
+            assert_ne!(length, 0, "{output}");
+            output += str::from_utf8(&buffer[..length]).unwrap();
+        }
+        drop(pty);
+
+        child.wait().unwrap();
+    }
+
+    #[test]
+    fn shell_gets_term() {
+        let (_pty, shell) = open().unwrap();
+        let mut command = shell_command("sh", "some-term");
+        command.args(["-c", r#"test "$TERM" = some-term"#]);
+
+        let status = spawn(shell, command).unwrap().wait().unwrap();
+
+        assert!(status.success());
     }
 }
