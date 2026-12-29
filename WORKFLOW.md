@@ -12,6 +12,7 @@
 7. **Merge:** only after the user approves. The ticket goes to `tickets/archive/`, what we noticed goes to `tickets/FINDINGS.md`.
 
 - Prompts are short: only the ticket and what to do with it.
+- Builders and reviewers only get `tools/builder.md`, the code, ARCHITECTURE.md and their own ticket. Their worktree does not show the rest.
 - End a round where the user has to feel how something works.
 - Only one agent works in a worktree.
 - The reports are in `~/.worktrees/terminal/logs`. The message comes from `.pi/extensions/chain-signal.ts`.
