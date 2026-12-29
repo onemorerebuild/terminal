@@ -3,11 +3,15 @@
 We are going to build a terminal in RUST. We are going to move slowly, understand what's what.
 Solving problems, and challenges is what we do. Not suggesting it can't be done.
 
-# VERSION 1:
+# GOAL:
 
-Version 1 is a complete terminal. It is done when tickets/ORDER.md is empty.
+One whole instead of loose tools tied together. README.md tells why.
 
-After version 1: themes, images, input methods, and the replacement for tmux.
+1. **Terminal:** done, v0.1.0.
+2. **Core:** keeps running and owns the work. Splits, tabs and sessions that stay alive. It replaces tmux without losing what tmux can do. The window is one way to look at it.
+3. **More than a terminal:** what that becomes, we find out later.
+
+We build our own core. Others, such as herdr-core, are only an example of how to solve something.
 
 # FRAMEWORK:
 
