@@ -11,16 +11,63 @@ pub struct Style {
     pub background: u32,
 }
 
+#[derive(Clone, Copy, PartialEq)]
+pub struct GridSize {
+    pub rows: u16,
+    pub columns: u16,
+}
+
+pub struct Session {
+    pub capture: Box<dyn FnMut() -> Frame>,
+    pub resize: Box<dyn FnMut(GridSize)>,
+    pub redraw: Receiver<()>,
+}
+
 struct TerminalView {
     font: Font,
     font_size: Pixels,
     background: u32,
-    capture: Box<dyn FnMut() -> Frame>,
+    size: Option<GridSize>,
+    session: Option<Session>,
+}
+
+impl TerminalView {
+    fn start(
+        &mut self,
+        start: impl FnOnce(GridSize) -> Session,
+        size: GridSize,
+        cx: &mut Context<Self>,
+    ) {
+        let session = start(size);
+        redraw_when_told(session.redraw.clone(), cx);
+        self.size = Some(size);
+        self.session = Some(session);
+        cx.notify();
+    }
+
+    fn resize(&mut self, size: GridSize) {
+        if let Some(session) = &mut self.session
+            && self.size != Some(size)
+        {
+            (session.resize)(size);
+            self.size = Some(size);
+        }
+    }
+
+    fn grid_size(&self, window: &Window) -> GridSize {
+        let cell = cell_size(&self.font, self.font_size, window);
+        let viewport = window.viewport_size();
+
+        GridSize {
+            rows: ((viewport.height / cell.height) as u16).max(1),
+            columns: ((viewport.width / cell.width) as u16).max(1),
+        }
+    }
 }
 
 impl Render for TerminalView {
     fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
-        let frame = (self.capture)();
+        let frame = self.session.as_mut().map(|session| (session.capture)());
         let font = self.font.clone();
         let font_size = self.font_size;
 
@@ -28,7 +75,9 @@ impl Render for TerminalView {
             canvas(
                 |_, _, _| {},
                 move |bounds, _, window, cx| {
-                    draw_text(&frame, &font, font_size, bounds, window, cx);
+                    if let Some(frame) = frame {
+                        draw_text(&frame, &font, font_size, bounds, window, cx);
+                    }
                 },
             )
             .size_full(),
@@ -80,18 +129,26 @@ fn cell_size(font: &Font, font_size: Pixels, window: &Window) -> Size<Pixels> {
     }
 }
 
-pub fn run(style: Style, capture: impl FnMut() -> Frame + 'static, redraw: Receiver<()>) {
+pub fn run(style: Style, start: impl FnOnce(GridSize) -> Session + 'static) {
     let view = TerminalView {
         font: font(style.font_family),
         font_size: px(style.font_size),
         background: style.background,
-        capture: Box::new(capture),
+        size: None,
+        session: None,
     };
 
     gpui_platform::application().run(|cx: &mut App| {
-        let window = cx.open_window(WindowOptions::default(), |_, cx| {
+        let window = cx.open_window(WindowOptions::default(), |window, cx| {
             cx.new(|cx| {
-                redraw_when_told(redraw, cx);
+                // The desktop decides the real size before the first frame.
+                cx.on_next_frame(window, |view: &mut TerminalView, window, cx| {
+                    view.start(start, view.grid_size(window), cx);
+                });
+                cx.observe_window_bounds(window, |view, window, _| {
+                    view.resize(view.grid_size(window));
+                })
+                .detach();
                 view
             })
         });

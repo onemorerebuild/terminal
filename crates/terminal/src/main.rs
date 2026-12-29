@@ -1,47 +1,61 @@
-use std::{env, path::PathBuf, process, sync::mpsc::channel, thread};
-
-use async_channel::Sender;
-use pty::{Pty, Size};
-use vt::{Camera, Colors, SharedVt, Vt};
-use window::Style;
-
-const SIZE: Size = Size {
-    rows: 24,
-    columns: 80,
+use std::{
+    env,
+    path::PathBuf,
+    process,
+    sync::{Arc, mpsc::channel},
+    thread,
 };
 
-fn main() {
-    let settings = settings::load(&settings_path()).unwrap_or_else(|error| {
-        eprintln!("{error}");
-        process::exit(1);
-    });
+use async_channel::Sender;
+use pty::Pty;
+use settings::Settings;
+use vt::{Camera, Colors, SharedVt, Vt};
+use window::{GridSize, Session, Style};
 
+fn main() {
+    let settings = settings::load(&settings_path()).unwrap_or_else(|error| stop_with(&error));
+
+    let style = Style {
+        font_family: settings.font.family.clone(),
+        font_size: settings.font.size,
+        background: settings.colors.background,
+    };
+    window::run(style, move |size| start_session(&settings, size));
+}
+
+fn start_session(settings: &Settings, size: GridSize) -> Session {
     let colors = Colors {
         foreground: settings.colors.foreground,
         background: settings.colors.background,
     };
-    let vt = Vt::new(SIZE.rows, SIZE.columns, colors, channel().0).unwrap();
+    let vt = Vt::new(size.rows, size.columns, colors, channel().0).unwrap();
     let vt = SharedVt::new(vt);
 
     let (pty, shell) = pty::open().unwrap();
-    pty.resize(SIZE).unwrap();
+    let pty = Arc::new(pty);
+    pty.resize(pty_size(size)).unwrap();
     let command = pty::shell_command(&settings.shell.program, &settings.shell.term);
-    pty::spawn(shell, command).unwrap_or_else(|error| {
-        eprintln!("{}: {error}", settings.shell.program);
-        process::exit(1);
-    });
+    pty::spawn(shell, command)
+        .unwrap_or_else(|error| stop_with(&format!("{}: {error}", settings.shell.program)));
 
     let (redraw_sender, redraw) = async_channel::bounded(1);
-    let reader_vt = vt.clone();
-    thread::spawn(move || read_output(&pty, &reader_vt, &redraw_sender));
+    thread::spawn({
+        let (pty, vt) = (pty.clone(), vt.clone());
+        move || read_output(&pty, &vt, &redraw_sender)
+    });
 
-    let style = Style {
-        font_family: settings.font.family,
-        font_size: settings.font.size,
-        background: settings.colors.background,
-    };
     let mut camera = Camera::new().unwrap();
-    window::run(style, move || camera.capture(vt.lock()).unwrap(), redraw);
+    Session {
+        capture: Box::new({
+            let vt = vt.clone();
+            move || camera.capture(vt.lock()).unwrap()
+        }),
+        resize: Box::new(move |size| {
+            vt.lock().resize(size.rows, size.columns).unwrap();
+            pty.resize(pty_size(size)).unwrap();
+        }),
+        redraw,
+    }
 }
 
 fn read_output(pty: &Pty, vt: &SharedVt, redraw: &Sender<()>) {
@@ -56,6 +70,13 @@ fn read_output(pty: &Pty, vt: &SharedVt, redraw: &Sender<()>) {
     }
 }
 
+fn pty_size(size: GridSize) -> pty::Size {
+    pty::Size {
+        rows: size.rows,
+        columns: size.columns,
+    }
+}
+
 fn settings_path() -> PathBuf {
     env::var_os("TERMINAL_CONFIG").map_or_else(
         || {
@@ -65,4 +86,9 @@ fn settings_path() -> PathBuf {
         },
         PathBuf::from,
     )
+}
+
+fn stop_with(message: &str) -> ! {
+    eprintln!("{message}");
+    process::exit(1)
 }
