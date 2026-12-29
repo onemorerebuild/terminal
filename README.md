@@ -36,7 +36,7 @@ We go step by step, and every step has to work before the next one starts.
 Linux with Wayland. You need [Nix](https://nixos.org/download) and [devenv](https://devenv.sh), they take care of the rest.
 
 ```sh
-git clone https://github.com/AfterTheLastRebuild/terminal
+git clone https://github.com/onemorerebuild/terminal
 cd terminal
 devenv shell -- start
 ```
