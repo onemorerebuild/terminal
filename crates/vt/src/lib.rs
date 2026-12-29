@@ -14,6 +14,10 @@ impl Vt {
     pub fn write(&mut self, bytes: &[u8]) {
         self.terminal.vt_write(bytes);
     }
+
+    pub fn resize(&mut self, rows: u16, columns: u16) -> Result<()> {
+        self.terminal.resize(columns, rows, 0, 0)
+    }
 }
 
 #[cfg(test)]
@@ -29,6 +33,18 @@ mod tests {
         vt.write(b"\x1b[31mred\x1b[0m text\x1b[3;5Hmoved");
 
         assert_eq!(screen(&vt), "red text\n\n    moved");
+    }
+
+    #[test]
+    fn lines_follow_the_width() {
+        let mut vt = Vt::new(3, 10).unwrap();
+        vt.write(b"0123456789");
+
+        vt.resize(3, 5).unwrap();
+        assert_eq!(screen(&vt), "01234\n56789");
+
+        vt.resize(3, 10).unwrap();
+        assert_eq!(screen(&vt), "0123456789");
     }
 
     fn screen(vt: &Vt) -> String {
