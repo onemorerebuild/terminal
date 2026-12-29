@@ -2,9 +2,9 @@ use std::{ops::Range, time::Duration};
 
 use async_channel::Receiver;
 use gpui::{
-    App, Bounds, Context, FocusHandle, Font, Hsla, KeyDownEvent, Pixels, Size, Task, TextAlign,
-    TextRun, UnderlineStyle, Window, WindowOptions, canvas, div, fill, font, point, prelude::*, px,
-    rgb, size,
+    App, Bounds, Context, FocusHandle, Font, Hsla, KeyDownEvent, Keystroke, Pixels, Size, Task,
+    TextAlign, TextRun, UnderlineStyle, Window, WindowOptions, canvas, div, fill, font, point,
+    prelude::*, px, rgb, size,
 };
 use vt::{Capture, Cell, Cursor, CursorShape, Frame, KeyPress, UnderlineShape};
 
@@ -14,6 +14,33 @@ pub struct Style {
     pub underline_thickness: f32,
     pub faint: f32,
     pub background: u32,
+    pub font_step: f32,
+    pub shortcuts: Shortcuts,
+}
+
+pub struct Shortcuts {
+    pub font_larger: Shortcut,
+    pub font_smaller: Shortcut,
+    pub font_reset: Shortcut,
+}
+
+pub struct Shortcut {
+    pub key: String,
+    pub control: bool,
+    pub alt: bool,
+    pub shift: bool,
+    pub platform: bool,
+}
+
+impl Shortcut {
+    fn matches(&self, keystroke: &Keystroke) -> bool {
+        let modifiers = keystroke.modifiers;
+        self.key == keystroke.key
+            && self.control == modifiers.control
+            && self.alt == modifiers.alt
+            && self.shift == modifiers.shift
+            && self.platform == modifiers.platform
+    }
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -42,6 +69,9 @@ struct TerminalView {
     text: TextStyle,
     background: u32,
     size: Option<GridSize>,
+    configured_font_size: Pixels,
+    font_step: Pixels,
+    shortcuts: Shortcuts,
     session: Option<Session>,
     wake: Option<Task<()>>,
     focus: FocusHandle,
@@ -78,8 +108,15 @@ impl TerminalView {
         }
     }
 
-    fn key_down(&mut self, event: &KeyDownEvent) {
-        if let Some(session) = &mut self.session {
+    fn key_down(&mut self, event: &KeyDownEvent, window: &Window, cx: &mut Context<Self>) {
+        if let Some(font_size) = self.shortcut_font_size(&event.keystroke) {
+            // A font without a size has no cells to count.
+            if font_size > px(0.) {
+                self.text.font_size = font_size;
+                self.resize(self.grid_size(window));
+                cx.notify();
+            }
+        } else if let Some(session) = &mut self.session {
             let modifiers = event.keystroke.modifiers;
             (session.press_key)(KeyPress {
                 key: event.keystroke.key.clone(),
@@ -89,6 +126,19 @@ impl TerminalView {
                 shift: modifiers.shift,
                 platform: modifiers.platform,
             });
+        }
+    }
+
+    fn shortcut_font_size(&self, keystroke: &Keystroke) -> Option<Pixels> {
+        let shortcuts = &self.shortcuts;
+        if shortcuts.font_larger.matches(keystroke) {
+            Some(self.text.font_size + self.font_step)
+        } else if shortcuts.font_smaller.matches(keystroke) {
+            Some(self.text.font_size - self.font_step)
+        } else if shortcuts.font_reset.matches(keystroke) {
+            Some(self.configured_font_size)
+        } else {
+            None
         }
     }
 
@@ -112,7 +162,7 @@ impl Render for TerminalView {
             .size_full()
             .bg(rgb(self.background))
             .track_focus(&self.focus)
-            .on_key_down(cx.listener(|view, event, _, _| view.key_down(event)))
+            .on_key_down(cx.listener(|view, event, window, cx| view.key_down(event, window, cx)))
             .child(
                 canvas(
                     |_, _, _| {},
@@ -397,6 +447,9 @@ pub fn run(style: Style, start: impl FnOnce(GridSize) -> Session + 'static) {
                     },
                     background: style.background,
                     size: None,
+                    configured_font_size: px(style.font_size),
+                    font_step: px(style.font_step),
+                    shortcuts: style.shortcuts,
                     session: None,
                     wake: None,
                     focus,

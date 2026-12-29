@@ -3,6 +3,7 @@ family = "SF Mono"
 size = 18
 underline_thickness = 1
 faint = 0.5          # strength of faint text
+step = 1             # change per shortcut
 
 [colors]
 foreground = "#d8dee9"
@@ -21,3 +22,8 @@ close_on_exit = true
 
 [drawing]
 wait_milliseconds = 1000  # draw anyway when a program stays busy
+
+[shortcuts]
+font_larger = "ctrl-plus"
+font_smaller = "ctrl-minus"
+font_reset = "ctrl-0"

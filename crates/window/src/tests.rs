@@ -90,6 +90,34 @@ fn busy_program_is_looked_at_again_after_the_wait() {
     assert_eq!(captures.get(), 2);
 }
 
+#[test]
+fn font_does_not_shrink_to_nothing() {
+    let mut cx = TestAppContext::single();
+    let window = open_window(&mut cx);
+
+    window
+        .update(&mut cx, |view, window, cx| {
+            let press = KeyDownEvent {
+                keystroke: gpui::Keystroke::parse("ctrl--").unwrap(),
+                is_held: false,
+                prefer_character_input: false,
+            };
+            view.key_down(&press, window, cx);
+            assert_eq!(view.text.font_size, px(14.));
+        })
+        .unwrap();
+}
+
+fn shortcut(key: &str) -> Shortcut {
+    Shortcut {
+        key: key.into(),
+        control: true,
+        alt: false,
+        shift: false,
+        platform: false,
+    }
+}
+
 fn open_window(cx: &mut TestAppContext) -> WindowHandle<TerminalView> {
     cx.add_window(|_, cx| TerminalView {
         text: TextStyle {
@@ -100,6 +128,13 @@ fn open_window(cx: &mut TestAppContext) -> WindowHandle<TerminalView> {
         },
         background: 0,
         size: None,
+        configured_font_size: px(14.),
+        font_step: px(14.),
+        shortcuts: Shortcuts {
+            font_larger: shortcut("+"),
+            font_smaller: shortcut("-"),
+            font_reset: shortcut("0"),
+        },
         session: None,
         wake: None,
         focus: cx.focus_handle(),

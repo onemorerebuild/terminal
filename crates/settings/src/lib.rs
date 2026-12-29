@@ -9,6 +9,7 @@ pub struct Settings {
     pub cursor: Cursor,
     pub shell: Shell,
     pub drawing: Drawing,
+    pub shortcuts: Shortcuts,
 }
 
 #[derive(Debug, Deserialize, PartialEq)]
@@ -18,6 +19,7 @@ pub struct Font {
     #[serde(deserialize_with = "thickness")]
     pub underline_thickness: f32,
     pub faint: f32,
+    pub step: f32,
 }
 
 #[derive(Debug, Deserialize, PartialEq)]
@@ -59,6 +61,25 @@ pub struct Drawing {
     pub wait_milliseconds: u64,
 }
 
+#[derive(Debug, Deserialize)]
+pub struct Shortcuts {
+    #[serde(deserialize_with = "shortcut")]
+    pub font_larger: Shortcut,
+    #[serde(deserialize_with = "shortcut")]
+    pub font_smaller: Shortcut,
+    #[serde(deserialize_with = "shortcut")]
+    pub font_reset: Shortcut,
+}
+
+#[derive(Debug, Default)]
+pub struct Shortcut {
+    pub key: String,
+    pub control: bool,
+    pub alt: bool,
+    pub shift: bool,
+    pub platform: bool,
+}
+
 pub fn load(path: &Path) -> Result<Settings, String> {
     fs::read_to_string(path)
         .map_err(|error| error.to_string())
@@ -78,6 +99,41 @@ fn thickness<'de, D: Deserializer<'de>>(deserializer: D) -> Result<f32, D::Error
         Err(D::Error::custom(format!(
             "`{thickness}` is not larger than 0"
         )))
+    }
+}
+
+fn shortcut<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Shortcut, D::Error> {
+    parse_shortcut(&String::deserialize(deserializer)?).map_err(D::Error::custom)
+}
+
+fn parse_shortcut(text: &str) -> Result<Shortcut, String> {
+    let mut modifiers: Vec<&str> = text.split('-').collect();
+    let key = modifiers.pop().unwrap_or_default();
+    let mut shortcut = Shortcut {
+        key: key_name(key)?,
+        ..Default::default()
+    };
+    for modifier in modifiers {
+        match modifier {
+            "ctrl" => shortcut.control = true,
+            "alt" => shortcut.alt = true,
+            "shift" => shortcut.shift = true,
+            "super" => shortcut.platform = true,
+            _ => return Err(format!("unknown modifier `{modifier}` in `{text}`")),
+        }
+    }
+    Ok(shortcut)
+}
+
+fn key_name(name: &str) -> Result<String, String> {
+    match name {
+        "plus" => Ok("+".into()),
+        "minus" => Ok("-".into()),
+        "space" | "enter" | "backspace" | "tab" | "escape" | "up" | "down" | "left" | "right"
+        | "home" | "end" | "pageup" | "pagedown" | "insert" | "delete" | "f1" | "f2" | "f3"
+        | "f4" | "f5" | "f6" | "f7" | "f8" | "f9" | "f10" | "f11" | "f12" => Ok(name.into()),
+        _ if name.chars().count() == 1 => Ok(name.into()),
+        _ => Err(format!("unknown key name `{name}`")),
     }
 }
 
