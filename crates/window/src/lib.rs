@@ -1,3 +1,5 @@
+use std::ops::Range;
+
 use async_channel::Receiver;
 use gpui::{
     App, Bounds, Context, FocusHandle, Font, KeyDownEvent, Pixels, Size, TextAlign, TextRun,
@@ -115,6 +117,7 @@ fn draw_frame(
     cx: &mut App,
 ) {
     let size = cell_size(font, font_size, window);
+    draw_backgrounds(frame, size, bounds, window);
     if let Some(cursor) = &frame.cursor {
         draw_cursor(cursor, size, bounds, window);
     }
@@ -152,23 +155,61 @@ fn draw_frame(
     }
 }
 
-fn draw_cursor(cursor: &Cursor, cell: Size<Pixels>, bounds: Bounds<Pixels>, window: &mut Window) {
-    let thickness = (cell.width / 8.).max(px(1.));
-    let mut origin = bounds.origin
-        + point(
-            cell.width * cursor.column as f32,
-            cell.height * cursor.row as f32,
-        );
-    let mut size = cell;
-    match cursor.shape {
-        CursorShape::Block => {}
-        CursorShape::Bar => size.width = thickness,
-        CursorShape::Underline => {
-            origin.y += cell.height - thickness;
-            size.height = thickness;
+fn draw_backgrounds(
+    frame: &Frame,
+    cell: Size<Pixels>,
+    bounds: Bounds<Pixels>,
+    window: &mut Window,
+) {
+    for (row, cells) in frame.rows.iter().enumerate() {
+        let mut column = 0;
+        for run in cells.chunk_by(|left, right| left.background == right.background) {
+            let columns = column..column + run.len();
+            column = columns.end;
+            let area = grid_area(row, columns, cell, bounds, window);
+            window.paint_quad(fill(area, rgb(run[0].background)));
         }
     }
-    window.paint_quad(fill(Bounds { origin, size }, rgb(cursor.color)));
+}
+
+fn draw_cursor(cursor: &Cursor, cell: Size<Pixels>, bounds: Bounds<Pixels>, window: &mut Window) {
+    let thickness = (cell.width / 8.).max(px(1.));
+    let column = cursor.column as usize;
+    let mut area = grid_area(
+        cursor.row as usize,
+        column..column + 1,
+        cell,
+        bounds,
+        window,
+    );
+    match cursor.shape {
+        CursorShape::Block => {}
+        CursorShape::Bar => area.size.width = thickness,
+        CursorShape::Underline => {
+            area.origin.y += area.size.height - thickness;
+            area.size.height = thickness;
+        }
+    }
+    window.paint_quad(fill(area, rgb(cursor.color)));
+}
+
+fn grid_area(
+    row: usize,
+    columns: Range<usize>,
+    cell: Size<Pixels>,
+    bounds: Bounds<Pixels>,
+    window: &Window,
+) -> Bounds<Pixels> {
+    let scale = window.scale_factor();
+    let on_whole_pixel = |position: Pixels| (position * scale).round() / scale;
+    let corner = |row: usize, column: usize| {
+        bounds.origin
+            + point(
+                on_whole_pixel(cell.width * column as f32),
+                on_whole_pixel(cell.height * row as f32),
+            )
+    };
+    Bounds::from_corners(corner(row, columns.start), corner(row + 1, columns.end))
 }
 
 fn cell_size(font: &Font, font_size: Pixels, window: &Window) -> Size<Pixels> {
