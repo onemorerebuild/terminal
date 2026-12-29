@@ -6,6 +6,7 @@ use serde::{Deserialize, Deserializer, de::Error};
 pub struct Settings {
     pub font: Font,
     pub colors: Colors,
+    pub shell: Shell,
 }
 
 #[derive(Debug, Deserialize, PartialEq)]
@@ -20,6 +21,12 @@ pub struct Colors {
     pub foreground: u32,
     #[serde(deserialize_with = "hex_color")]
     pub background: u32,
+}
+
+#[derive(Debug, Deserialize, PartialEq)]
+pub struct Shell {
+    pub program: String,
+    pub term: String,
 }
 
 pub fn load(path: &Path) -> Result<Settings, String> {
@@ -53,6 +60,10 @@ mod tests {
         [colors]
         foreground = "#d8dee9"
         background = "#1e222a"
+
+        [shell]
+        program = "zsh"
+        term = "xterm-256color"
     "##;
 
     #[test]
@@ -75,6 +86,17 @@ mod tests {
             background: 0x1e222a,
         };
         assert_eq!(settings.colors, expected);
+    }
+
+    #[test]
+    fn reads_shell() {
+        let settings = parse(VALID).unwrap();
+
+        let expected = Shell {
+            program: "zsh".into(),
+            term: "xterm-256color".into(),
+        };
+        assert_eq!(settings.shell, expected);
     }
 
     #[test]
