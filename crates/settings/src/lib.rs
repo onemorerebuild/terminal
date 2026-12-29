@@ -13,6 +13,7 @@ pub struct Settings {
     pub scrollback: Scrollback,
     pub selection: Selection,
     pub paste: Paste,
+    pub clipboard: Clipboard,
     pub mouse: Mouse,
     pub shortcuts: Shortcuts,
 }
@@ -115,6 +116,12 @@ pub enum PasteConfirm {
     Always,
     Never,
     Unsafe,
+}
+
+#[derive(Debug, Deserialize, PartialEq)]
+pub struct Clipboard {
+    pub programs_write: bool,
+    pub programs_read: bool,
 }
 
 #[derive(Debug, Deserialize, PartialEq)]

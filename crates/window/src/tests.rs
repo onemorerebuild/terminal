@@ -264,7 +264,12 @@ fn cursor_after(cursor_shape: CursorShape, output: &str) -> Option<Cursor> {
         bottom_on_output: false,
         wheel_as_arrows: false,
     };
-    let mut vt = vt::Vt::new(3, 10, theme, scrollback, mpsc::channel().0).unwrap();
+    let clipboard = vt::Clipboard {
+        programs_write: false,
+        programs_read: false,
+        requests: async_channel::unbounded().0,
+    };
+    let mut vt = vt::Vt::new(3, 10, theme, scrollback, mpsc::channel().0, clipboard).unwrap();
     vt.write(output.as_bytes());
     let vt = vt::SharedVt::new(vt);
     vt::capture(vt.lock(), Duration::ZERO).unwrap().frame.cursor
@@ -294,6 +299,8 @@ fn session() -> Session {
         selected_text: Box::new(|| None),
         paste_needs_confirmation: Box::new(|_| false),
         paste: Box::new(|_| {}),
+        clipboard: async_channel::unbounded().1,
+        answer_clipboard: Box::new(|_| {}),
         redraw: async_channel::bounded(1).1,
         exit: async_channel::bounded(1).1,
     }

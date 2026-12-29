@@ -1,3 +1,4 @@
+mod clipboard;
 mod focus;
 mod frame;
 mod keyboard;
@@ -17,6 +18,7 @@ use libghostty_vt::{
 };
 use parking_lot::Mutex;
 
+pub use clipboard::{Clipboard, ClipboardQuestion, ClipboardRequest};
 use frame::{Camera, Highlight};
 pub use frame::{Capture, Cell, Cursor, CursorShape, Frame, Underline, UnderlineShape, capture};
 pub use keyboard::{KeyPress, Keyboard};
@@ -62,12 +64,18 @@ const USE_DEFAULT_CURSOR: &[u8] = b"\x1b[0 q";
 
 struct Effects {
     replies: Sender<Vec<u8>>,
+    clipboard: async_channel::Sender<ClipboardRequest>,
     camera: Arc<Mutex<Camera>>,
 }
 
 impl OnPtyWrite for Effects {
     fn on_pty_write<'t>(&mut self, _: &'t Terminal<'_>, reply: &'t [u8]) {
-        let _ = self.replies.send(reply.to_vec());
+        // Only a question about the clipboard is answered like this.
+        if let Some(question) = ClipboardQuestion::from_empty_answer(reply) {
+            let _ = self.clipboard.try_send(ClipboardRequest::Read(question));
+        } else {
+            let _ = self.replies.send(reply.to_vec());
+        }
     }
 }
 
@@ -89,19 +97,27 @@ impl Vt {
         theme: Theme,
         scrollback: Scrollback,
         replies: Sender<Vec<u8>>,
+        clipboard: Clipboard,
     ) -> Result<Self> {
         let mut terminal = Terminal::new(columns, rows)?;
         let camera = Arc::new(Mutex::new(Camera::new(Highlight {
             background: color_from_u32(theme.selection),
             text: color_from_u32(theme.selection_text),
         })?));
-        terminal
+        let mut effects = terminal
             .register_effects(Effects {
                 replies,
+                clipboard: clipboard.requests,
                 camera: Arc::clone(&camera),
             })?
             .with_on_pty_write()?
             .with_on_render_hold()?;
+        if clipboard.programs_write {
+            effects = effects.with_on_clipboard_write()?;
+        }
+        if clipboard.programs_read {
+            effects.with_on_clipboard_read()?;
+        }
         let mut palette = terminal.color_palette()?;
         for (index, color) in (0..).zip(theme.palette) {
             palette.set(PaletteIndex(index), color_from_u32(color));

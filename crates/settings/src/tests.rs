@@ -54,6 +54,10 @@ const VALID: &str = r##"
     confirm = "unsafe"
     middle_click = true
 
+    [clipboard]
+    programs_write = true
+    programs_read = false
+
     [mouse]
     programs = true
     select_modifier = "shift"
@@ -153,6 +157,17 @@ fn reads_drawing() {
         wait_milliseconds: 1000,
     };
     assert_eq!(settings.drawing, expected);
+}
+
+#[test]
+fn reads_clipboard() {
+    let settings = parse(VALID).unwrap();
+
+    let expected = Clipboard {
+        programs_write: true,
+        programs_read: false,
+    };
+    assert_eq!(settings.clipboard, expected);
 }
 
 #[test]

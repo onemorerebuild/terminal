@@ -11,8 +11,8 @@ use gpui::{
     font, outline, point, prelude::*, px, rgb, size,
 };
 use vt::{
-    Capture, Cell, Cursor, CursorShape, Frame, KeyPress, MouseAction, MouseEvent, Pointer, Scroll,
-    Select, UnderlineShape,
+    Capture, Cell, ClipboardRequest, Cursor, CursorShape, Frame, KeyPress, MouseAction, MouseEvent,
+    Pointer, Scroll, Select, UnderlineShape,
 };
 
 // GPUI reports one notch of a wheel as this many lines.
@@ -138,6 +138,9 @@ pub struct Session {
     pub selected_text: Box<dyn FnMut() -> Option<String>>,
     pub paste_needs_confirmation: Box<dyn FnMut(&str) -> bool>,
     pub paste: Box<dyn FnMut(&str)>,
+    /// What programs want from the clipboard.
+    pub clipboard: Receiver<ClipboardRequest>,
+    pub answer_clipboard: Box<dyn FnMut(Vec<u8>)>,
     pub redraw: Receiver<()>,
     pub exit: Receiver<()>,
 }
@@ -189,6 +192,7 @@ impl TerminalView {
         let session = start(size);
         redraw_when_told(session.redraw.clone(), window, cx);
         close_when_told(session.exit.clone(), window, cx);
+        serve_clipboard(session.clipboard.clone(), cx);
         self.size = Some(size);
         self.session = Some(session);
         cx.notify();
@@ -436,6 +440,30 @@ impl TerminalView {
     fn copy(&mut self, cx: &mut Context<Self>) {
         if let Some(text) = self.selected_text() {
             cx.write_to_clipboard(ClipboardItem::new_string(text));
+        }
+    }
+
+    fn clipboard_request(&mut self, request: ClipboardRequest, cx: &mut Context<Self>) {
+        match request {
+            ClipboardRequest::Write { primary, text } => {
+                let item = ClipboardItem::new_string(text);
+                if primary {
+                    cx.write_to_primary(item);
+                } else {
+                    cx.write_to_clipboard(item);
+                }
+            }
+            ClipboardRequest::Read(question) => {
+                let item = if question.primary {
+                    cx.read_from_primary()
+                } else {
+                    cx.read_from_clipboard()
+                };
+                let text = item.and_then(|item| item.text()).unwrap_or_default();
+                if let Some(session) = &mut self.session {
+                    (session.answer_clipboard)(question.answer(&text));
+                }
+            }
         }
     }
 
@@ -898,6 +926,18 @@ fn redraw_when_told(redraw: Receiver<()>, window: &Window, cx: &mut Context<Term
                 cx.notify();
             });
             if told.is_err() {
+                break;
+            }
+        }
+    })
+    .detach();
+}
+
+fn serve_clipboard(requests: Receiver<ClipboardRequest>, cx: &mut Context<TerminalView>) {
+    cx.spawn(async move |view, cx| {
+        while let Ok(request) = requests.recv().await {
+            let served = view.update(cx, |view, cx| view.clipboard_request(request, cx));
+            if served.is_err() {
                 break;
             }
         }

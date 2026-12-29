@@ -5672,6 +5672,8 @@ dependencies = [
 name = "vt"
 version = "0.1.0"
 dependencies = [
+ "async-channel",
+ "base64",
  "libghostty-vt",
  "parking_lot",
 ]

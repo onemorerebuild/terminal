@@ -37,6 +37,7 @@ crates/
 Output:  shell -> pty -> vt -> window
 Input:   window -> vt -> pty -> shell
 Replies: vt -> pty -> shell
+Clipboard: vt -> window, and for a read: window -> pty -> shell
 Resize:  window -> vt and pty
 ```
 
@@ -44,7 +45,7 @@ Resize:  window -> vt and pty
 - `vt` turns output into terminal state, and keys, the mouse and focus into bytes.
 - `window` draws a copy of one frame, taken from `vt`.
 - When a program starts drawing, `vt` keeps the last complete frame and gives that one until the program is done.
-- `terminal` connects the crates. Only `window` uses another crate: the types `Frame`, `Capture`, `KeyPress`, `Scroll`, `Select`, `Pointer`, `MouseEvent`, `MouseAction` and `MouseButton` of `vt`.
+- `terminal` connects the crates. Only `window` uses another crate: the types `Frame`, `Capture`, `KeyPress`, `Scroll`, `Select`, `Pointer`, `MouseEvent`, `MouseAction`, `MouseButton` and `ClipboardRequest` of `vt`.
 
 # Threads
 
@@ -60,5 +61,5 @@ Resize:  window -> vt and pty
 - main holds the lock only to update its frame, read the title, encode a key, the mouse or focus, scroll, select, copy, paste or resize.
 - Nobody draws, reads from `pty` or writes to `pty` while holding the lock.
 - main and reader send bytes for the shell to writer through a channel.
-- reader tells main when there is something new to draw.
+- reader tells main when there is something new to draw, and what programs want from the clipboard.
 - waiter tells main when the shell has exited, also when background processes still run.
