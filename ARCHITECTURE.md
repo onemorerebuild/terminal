@@ -39,6 +39,7 @@ Input:   window -> vt -> pty -> shell
 Replies: vt -> pty -> shell
 Clipboard: vt -> window, and for a read: window -> pty -> shell
 Links:   vt -> window, and a click: terminal -> the program that opens it
+Search:  window -> vt
 Resize:  window -> vt and pty
 ```
 
@@ -46,7 +47,7 @@ Resize:  window -> vt and pty
 - `vt` turns output into terminal state, and keys, the mouse and focus into bytes.
 - `window` draws a copy of one frame, taken from `vt`.
 - When a program starts drawing, `vt` keeps the last complete frame and gives that one until the program is done.
-- `terminal` connects the crates. Only `window` uses another crate: the types `Frame`, `Capture`, `KeyPress`, `Scroll`, `Select`, `Pointer`, `MouseEvent`, `MouseAction`, `MouseButton`, `ClipboardRequest` and `Link` of `vt`.
+- `terminal` connects the crates. Only `window` uses another crate: the types `Frame`, `Capture`, `KeyPress`, `Scroll`, `Select`, `Pointer`, `MouseEvent`, `MouseAction`, `MouseButton`, `ClipboardRequest`, `Link` and `Find` of `vt`.
 
 # Threads
 

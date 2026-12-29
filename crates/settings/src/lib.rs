@@ -16,6 +16,7 @@ pub struct Settings {
     pub clipboard: Clipboard,
     pub mouse: Mouse,
     pub links: Links,
+    pub search: Search,
     pub shortcuts: Shortcuts,
 }
 
@@ -50,6 +51,8 @@ pub struct Colors {
     pub selection: u32,
     #[serde(deserialize_with = "hex_color")]
     pub selection_text: u32,
+    #[serde(rename = "match", deserialize_with = "hex_color")]
+    pub search_match: u32,
 }
 
 #[derive(Debug, Deserialize, PartialEq)]
@@ -163,6 +166,12 @@ pub enum LinkModifier {
     None,
 }
 
+#[derive(Debug, Deserialize, PartialEq)]
+pub struct Search {
+    pub ignore_case: bool,
+    pub bottom_on_close: bool,
+}
+
 #[derive(Debug, Deserialize)]
 pub struct Shortcuts {
     #[serde(deserialize_with = "shortcuts")]
@@ -183,6 +192,12 @@ pub struct Shortcuts {
     pub copy: Vec<Shortcut>,
     #[serde(deserialize_with = "shortcuts")]
     pub paste: Vec<Shortcut>,
+    #[serde(deserialize_with = "shortcuts")]
+    pub search: Vec<Shortcut>,
+    #[serde(deserialize_with = "shortcuts")]
+    pub search_previous: Vec<Shortcut>,
+    #[serde(deserialize_with = "shortcuts")]
+    pub search_next: Vec<Shortcut>,
 }
 
 #[derive(Debug, Default)]

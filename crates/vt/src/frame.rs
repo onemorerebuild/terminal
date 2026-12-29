@@ -1,4 +1,5 @@
 use std::{
+    collections::HashSet,
     ops::Deref,
     sync::Arc,
     time::{Duration, Instant},
@@ -14,7 +15,7 @@ use libghostty_vt::{
     terminal::CursorStyle,
 };
 
-use crate::{Vt, color_to_u32};
+use crate::{Vt, color_to_u32, search::Finder};
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Frame {
@@ -112,30 +113,51 @@ pub(crate) struct Highlight {
     pub text: Rgb,
 }
 
+/// The cells of the search matches, as row and column.
+pub(crate) type Matches = HashSet<(usize, usize)>;
+
 pub(crate) struct Camera {
     state: RenderState<'static>,
     rows: RowIterator<'static>,
     cells: CellIterator<'static>,
     hold: Option<Hold>,
     selection: Highlight,
+    search_match: Rgb,
+    pub finder: Option<Finder>,
 }
 
 impl Camera {
-    pub fn new(selection: Highlight) -> Result<Self> {
+    pub fn new(selection: Highlight, search_match: Rgb) -> Result<Self> {
         Ok(Self {
             state: RenderState::new()?,
             rows: RowIterator::new()?,
             cells: CellIterator::new()?,
             hold: None,
             selection,
+            search_match,
+            finder: None,
         })
     }
 
+    fn matches(&mut self, terminal: &Terminal) -> Result<Matches> {
+        match &mut self.finder {
+            Some(finder) => finder.cells(terminal),
+            None => Ok(Matches::new()),
+        }
+    }
+
     pub fn hold(&mut self, terminal: &Terminal) -> Result<()> {
+        let matches = self.matches(terminal)?;
         let snapshot = self.state.update(terminal)?;
         self.hold = Some(Hold {
             since: Instant::now(),
-            frame: read_frame(&snapshot, &mut self.rows, &mut self.cells, self.selection)?,
+            frame: read_frame(
+                &snapshot,
+                &mut self.rows,
+                &mut self.cells,
+                self.selection,
+                (&matches, self.search_match),
+            )?,
         });
         Ok(())
     }
@@ -156,17 +178,20 @@ pub fn capture(vt: impl Deref<Target = Vt>, wait: Duration) -> Result<Capture> {
             busy: Some(left),
         });
     }
+    let matches = camera.matches(&vt.terminal)?;
     let Camera {
         state,
         rows,
         cells,
         selection,
+        search_match,
         ..
     } = &mut *camera;
     let update = state.begin_update(&vt.terminal)?;
     drop(vt);
+    let matches = (&matches, *search_match);
     Ok(Capture {
-        frame: read_frame(&update.end()?, rows, cells, *selection)?,
+        frame: read_frame(&update.end()?, rows, cells, *selection, matches)?,
         busy: None,
     })
 }
@@ -176,6 +201,7 @@ fn read_frame(
     rows: &mut RowIterator<'static>,
     cells: &mut CellIterator<'static>,
     selection: Highlight,
+    (matches, search_match): (&Matches, Rgb),
 ) -> Result<Frame> {
     let colors = snapshot.colors()?;
     let mut frame_rows = Vec::new();
@@ -185,6 +211,7 @@ fn read_frame(
         let mut frame_cells = Vec::new();
         let mut tails = Vec::new();
         let mut selected: Vec<bool> = Vec::new();
+        let mut matched: Vec<bool> = Vec::new();
         let mut cell_iteration = cells.update(row)?;
         while let Some(cell) = cell_iteration.next() {
             let tail = cell.raw_cell()?.wide()? == CellWide::SpacerTail;
@@ -194,9 +221,21 @@ fn read_frame(
                 is_selected |= *head;
                 *head = is_selected;
             }
+            let mut is_matched = matches.contains(&(frame_rows.len(), matched.len()));
+            if tail && let Some(head) = matched.last_mut() {
+                is_matched |= *head;
+                *head = is_matched;
+            }
             frame_cells.push(read_cell(cell, &colors)?);
             tails.push(tail);
             selected.push(is_selected);
+            matched.push(is_matched);
+        }
+        // The text takes the color behind it, as under a block cursor.
+        for (cell, _) in frame_cells.iter_mut().zip(matched).filter(|(_, is)| *is) {
+            cell.foreground = cell.background;
+            cell.background = color_to_u32(search_match);
+            cell.faint = false;
         }
         for (cell, _) in frame_cells.iter_mut().zip(selected).filter(|(_, is)| *is) {
             cell.foreground = color_to_u32(selection.text);
