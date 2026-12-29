@@ -376,6 +376,7 @@ fn open_window(cx: &mut TestAppContext) -> WindowHandle<TerminalView> {
             font_size: px(14.),
             underline_thickness: px(1.),
             faint: 0.5,
+            draw_boxes: true,
         },
         background: 0,
         inactive_cursor: InactiveCursor::Hollow,
@@ -411,4 +412,118 @@ fn open_window(cx: &mut TestAppContext) -> WindowHandle<TerminalView> {
         wake: None,
         focus: cx.focus_handle(),
     })
+}
+
+/// The pixels that the rectangles of a character fill.
+fn pixels(character: char, width: usize, height: usize, light: f32) -> Vec<Vec<bool>> {
+    let mut pixels = vec![vec![false; width]; height];
+    let text = character.to_string();
+    for shape in boxes::shapes(&text, width as f32, height as f32, light).unwrap() {
+        let boxes::Shape::Rectangle {
+            left,
+            top,
+            right,
+            bottom,
+            ..
+        } = shape
+        else {
+            panic!("{character} is not made of rectangles");
+        };
+        assert!(left >= 0. && top >= 0., "{character}");
+        for row in &mut pixels[top as usize..bottom as usize] {
+            row[left as usize..right as usize].fill(true);
+        }
+    }
+    pixels
+}
+
+/// The pixels at the top, right, bottom and left edge of the cell.
+fn edges(pixels: &[Vec<bool>]) -> [Vec<bool>; 4] {
+    let column = |at: usize| pixels.iter().map(|row| row[at]).collect();
+    [
+        pixels[0].clone(),
+        column(pixels[0].len() - 1),
+        pixels[pixels.len() - 1].clone(),
+        column(0),
+    ]
+}
+
+// A neighbour connects when every line meets the edge where the straight line does.
+#[test]
+fn table_lines_connect_in_every_size() {
+    let straight = [
+        (['│', '─', '│', '─'], 0),
+        (['┃', '━', '┃', '━'], 1),
+        (['║', '═', '║', '═'], 2),
+    ];
+    let tables =
+        ('\u{2500}'..='\u{257f}').filter(|c| !matches!(c, '┄'..='┋' | '╌'..='╏' | '╭'..='╳'));
+    for (width, height) in [(5, 10), (8, 17), (9, 18), (11, 23), (16, 33), (30, 61)] {
+        let light = (width as f32 / 8.).round().max(1.);
+        let straight = straight.map(|(characters, _)| {
+            [0, 1, 2, 3]
+                .map(|side| edges(&pixels(characters[side], width, height, light))[side].clone())
+        });
+        for character in tables.clone() {
+            let edges = edges(&pixels(character, width, height, light));
+            for (side, edge) in edges.iter().enumerate() {
+                let connects =
+                    !edge.contains(&true) || straight.iter().any(|lines| &lines[side] == edge);
+                assert!(connects, "{character} side {side} at {width}x{height}");
+            }
+        }
+    }
+}
+
+#[test]
+fn double_corner_is_closed_and_hollow() {
+    let picture: Vec<String> = pixels('╔', 5, 5, 1.)
+        .iter()
+        .map(|row| row.iter().map(|&on| if on { '#' } else { '.' }).collect())
+        .collect();
+
+    assert_eq!(picture, [".....", ".####", ".#...", ".#.##", ".#.#."]);
+}
+
+#[test]
+fn halves_of_a_block_fill_the_cell_exactly() {
+    for (width, height) in [(7, 15), (8, 16), (9, 19)] {
+        let full = pixels('█', width, height, 1.);
+        assert!(full.iter().flatten().all(|&on| on));
+        for (one, other) in [('▀', '▄'), ('▌', '▐'), ('▚', '▞')] {
+            let one = pixels(one, width, height, 1.);
+            let other = pixels(other, width, height, 1.);
+            for (one, other) in one.iter().flatten().zip(other.iter().flatten()) {
+                assert!(one != other, "{width}x{height}");
+            }
+        }
+    }
+}
+
+#[test]
+fn arrows_are_as_large_as_the_cell() {
+    for arrow in ["\u{e0b0}", "\u{e0b1}", "\u{e0b2}", "\u{e0b3}"] {
+        let shapes = boxes::shapes(arrow, 9., 19., 1.).unwrap();
+        let [boxes::Shape::Polygon(corners)] = &shapes[..] else {
+            panic!("{shapes:?}");
+        };
+        let (across, down): (Vec<f32>, Vec<f32>) = corners.iter().copied().unzip();
+        for (values, size) in [(across, 9.), (down, 19.)] {
+            assert_eq!(values.iter().copied().fold(size, f32::min), 0., "{arrow:?}");
+            assert_eq!(values.iter().copied().fold(0., f32::max), size, "{arrow:?}");
+        }
+    }
+}
+
+#[test]
+fn every_line_block_and_arrow_is_drawn() {
+    for character in ('\u{2500}'..='\u{259f}').chain('\u{e0b0}'..='\u{e0b3}') {
+        let shapes = boxes::shapes(&character.to_string(), 9., 19., 1.);
+        assert!(
+            shapes.is_some_and(|shapes| !shapes.is_empty()),
+            "{character}"
+        );
+    }
+    assert_eq!(boxes::shapes("a", 9., 19., 1.), None);
+    assert_eq!(boxes::shapes("─\u{301}", 9., 19., 1.), None);
 }

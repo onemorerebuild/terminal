@@ -28,6 +28,7 @@ fn main() {
         font_size: settings.font.size,
         underline_thickness: settings.font.underline_thickness,
         faint: settings.font.faint,
+        draw_boxes: settings.font.draw_boxes,
         foreground: settings.colors.foreground,
         background: settings.colors.background,
         selection: settings.colors.selection,

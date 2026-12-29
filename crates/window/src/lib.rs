@@ -1,14 +1,15 @@
 use std::{ops::Range, time::Duration};
 
+mod boxes;
 mod question;
 
 use async_channel::Receiver;
 use gpui::{
     App, BorderStyle, Bounds, ClipboardItem, Context, CursorHideMode, DispatchPhase, Entity,
     FocusHandle, Font, Hsla, KeyDownEvent, Keystroke, Modifiers, MouseButton, MouseDownEvent,
-    MouseMoveEvent, MouseUpEvent, Pixels, Point, PromptLevel, ScrollDelta, ScrollEvent, Size, Task,
-    TextAlign, TextRun, TitlebarOptions, UnderlineStyle, Window, WindowOptions, canvas, div, fill,
-    font, outline, point, prelude::*, px, rgb, size,
+    MouseMoveEvent, MouseUpEvent, PathBuilder, Pixels, Point, PromptLevel, ScrollDelta,
+    ScrollEvent, Size, Task, TextAlign, TextRun, TitlebarOptions, UnderlineStyle, Window,
+    WindowOptions, canvas, div, fill, font, outline, point, prelude::*, px, rgb, size,
 };
 use vt::{
     Capture, Cell, ClipboardRequest, Cursor, CursorShape, Frame, KeyPress, MouseAction, MouseEvent,
@@ -25,6 +26,8 @@ pub struct Style {
     pub font_size: f32,
     pub underline_thickness: f32,
     pub faint: f32,
+    /// Draw lines, blocks and arrows ourselves instead of with the font.
+    pub draw_boxes: bool,
     pub foreground: u32,
     pub background: u32,
     pub selection: u32,
@@ -155,6 +158,7 @@ struct TextStyle {
     font_size: Pixels,
     underline_thickness: Pixels,
     faint: f32,
+    draw_boxes: bool,
 }
 
 struct TerminalView {
@@ -646,10 +650,17 @@ fn draw_frame(
             if cell.text.is_empty() || cell.hidden {
                 continue;
             }
+            let color = text_color(frame, row, column, text.faint);
+            if text.draw_boxes {
+                let area = grid_area(row, column..column + 1, size, bounds, window);
+                if draw_box(&cell.text, color, size, area, window) {
+                    continue;
+                }
+            }
             let run = TextRun {
                 len: cell.text.len(),
                 font: cell_font(cell, &text.font),
-                color: text_color(frame, row, column, text.faint),
+                color,
                 background_color: None,
                 underline: None,
                 strikethrough: None,
@@ -664,6 +675,62 @@ fn draw_frame(
         }
     }
     draw_lines(frame, text, size, bounds, window);
+}
+
+// Returns whether the character is one we draw ourselves.
+fn draw_box(
+    text: &str,
+    color: Hsla,
+    cell: Size<Pixels>,
+    area: Bounds<Pixels>,
+    window: &mut Window,
+) -> bool {
+    let scale = window.scale_factor();
+    // From the cell before rounding, so all lines are equally thick.
+    let light = (f32::from(cell.width) * scale / 8.).round().max(1.);
+    let width = (f32::from(area.size.width) * scale).round();
+    let height = (f32::from(area.size.height) * scale).round();
+    let Some(shapes) = boxes::shapes(text, width, height, light) else {
+        return false;
+    };
+    let at = |(x, y): (f32, f32)| area.origin + point(px(x / scale), px(y / scale));
+    for shape in shapes {
+        let path = match shape {
+            boxes::Shape::Rectangle {
+                left,
+                top,
+                right,
+                bottom,
+                opacity,
+            } => {
+                let bounds = Bounds::from_corners(at((left, top)), at((right, bottom)));
+                window.paint_quad(fill(bounds, color.opacity(opacity)));
+                continue;
+            }
+            boxes::Shape::Polygon(corners) => {
+                let mut path = PathBuilder::fill();
+                let corners: Vec<_> = corners.into_iter().map(at).collect();
+                path.add_polygon(&corners, true);
+                path
+            }
+            boxes::Shape::Arc {
+                from,
+                bend_start,
+                control,
+                bend_end,
+                to,
+            } => {
+                let mut path = PathBuilder::stroke(px(light / scale));
+                path.move_to(at(from));
+                path.line_to(at(bend_start));
+                path.curve_to(at(bend_end), at(control));
+                path.line_to(at(to));
+                path
+            }
+        };
+        window.paint_path(path.build().unwrap(), color);
+    }
+    true
 }
 
 fn cell_font(cell: &Cell, font: &Font) -> Font {
@@ -937,6 +1004,7 @@ pub fn run(style: Style, start: impl FnOnce(GridSize) -> Session + 'static) {
                         font_size: px(style.font_size),
                         underline_thickness: px(style.underline_thickness),
                         faint: style.faint,
+                        draw_boxes: style.draw_boxes,
                     },
                     background: style.background,
                     inactive_cursor: style.inactive_cursor,
