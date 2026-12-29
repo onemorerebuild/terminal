@@ -9,7 +9,7 @@ use libghostty_vt::{
     color::{PaletteIndex, Rgb},
     effect::{OnPtyWrite, OnRenderHold},
     error::Result,
-    terminal::CursorStyle,
+    terminal::{CursorStyle, ScrollViewport},
 };
 use parking_lot::Mutex;
 
@@ -21,6 +21,24 @@ pub use shared::SharedVt;
 pub struct Vt {
     terminal: Terminal<'static>,
     camera: Arc<Mutex<Camera>>,
+    scrollback: Scrollback,
+}
+
+pub struct Scrollback {
+    pub lines: usize,
+    pub bottom_on_typing: bool,
+    pub bottom_on_output: bool,
+    pub wheel_as_arrows: bool,
+}
+
+/// Negative lines go up, into the history.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Scroll {
+    Wheel(isize),
+    PageUp,
+    PageDown,
+    Top,
+    Bottom,
 }
 
 pub struct Theme {
@@ -56,7 +74,13 @@ impl OnRenderHold for Effects {
 }
 
 impl Vt {
-    pub fn new(rows: u16, columns: u16, theme: Theme, replies: Sender<Vec<u8>>) -> Result<Self> {
+    pub fn new(
+        rows: u16,
+        columns: u16,
+        theme: Theme,
+        scrollback: Scrollback,
+        replies: Sender<Vec<u8>>,
+    ) -> Result<Self> {
         let mut terminal = Terminal::new(columns, rows)?;
         let camera = Arc::new(Mutex::new(Camera::new()?));
         terminal
@@ -70,6 +94,10 @@ impl Vt {
         for (index, color) in (0..).zip(theme.palette) {
             palette.set(PaletteIndex(index), color_from_u32(color));
         }
+        // Without this only 10,000 bytes are kept, however many lines are asked for.
+        terminal
+            .set_scrollback_max_bytes(Some(usize::MAX))?
+            .set_scrollback_max_lines(Some(scrollback.lines))?;
         terminal
             .set_default_color_palette(Some(palette))?
             .set_default_fg_color(Some(color_from_u32(theme.foreground)))?
@@ -77,11 +105,36 @@ impl Vt {
             .set_default_cursor_color(Some(color_from_u32(theme.cursor_color)))?
             .set_default_cursor_style(CursorStyle::from(theme.cursor_shape))?;
         terminal.vt_write(USE_DEFAULT_CURSOR);
-        Ok(Self { terminal, camera })
+        Ok(Self {
+            terminal,
+            camera,
+            scrollback,
+        })
     }
 
     pub fn write(&mut self, bytes: &[u8]) {
         self.terminal.vt_write(bytes);
+        if self.scrollback.bottom_on_output {
+            let _ = self.terminal.scroll_viewport(ScrollViewport::Bottom);
+        }
+    }
+
+    pub fn typed(&mut self) {
+        if self.scrollback.bottom_on_typing {
+            let _ = self.terminal.scroll_viewport(ScrollViewport::Bottom);
+        }
+    }
+
+    fn scroll(&mut self, scroll: Scroll) -> Result<()> {
+        let page = self.terminal.rows()? as isize;
+        self.terminal.scroll_viewport(match scroll {
+            Scroll::Wheel(lines) => ScrollViewport::Delta(lines),
+            Scroll::PageUp => ScrollViewport::Delta(-page),
+            Scroll::PageDown => ScrollViewport::Delta(page),
+            // `ScrollViewport::Top` stays at the top, also when there is no history yet.
+            Scroll::Top => ScrollViewport::Delta(-(self.terminal.scrollback_rows()? as isize)),
+            Scroll::Bottom => ScrollViewport::Bottom,
+        })
     }
 
     pub fn resize(&mut self, rows: u16, columns: u16) -> Result<()> {

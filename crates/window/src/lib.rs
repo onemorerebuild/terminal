@@ -2,11 +2,14 @@ use std::{ops::Range, time::Duration};
 
 use async_channel::Receiver;
 use gpui::{
-    App, Bounds, Context, FocusHandle, Font, Hsla, KeyDownEvent, Keystroke, Pixels, Size, Task,
-    TextAlign, TextRun, UnderlineStyle, Window, WindowOptions, canvas, div, fill, font, point,
-    prelude::*, px, rgb, size,
+    App, Bounds, Context, FocusHandle, Font, Hsla, KeyDownEvent, Keystroke, Pixels, ScrollDelta,
+    ScrollEvent, Size, Task, TextAlign, TextRun, UnderlineStyle, Window, WindowOptions, canvas,
+    div, fill, font, point, prelude::*, px, rgb, size,
 };
-use vt::{Capture, Cell, Cursor, CursorShape, Frame, KeyPress, UnderlineShape};
+use vt::{Capture, Cell, Cursor, CursorShape, Frame, KeyPress, Scroll, UnderlineShape};
+
+// GPUI reports one notch of a wheel as this many lines.
+const LINES_PER_NOTCH: f32 = 3.;
 
 pub struct Style {
     pub font_family: String,
@@ -15,6 +18,7 @@ pub struct Style {
     pub faint: f32,
     pub background: u32,
     pub font_step: f32,
+    pub wheel_lines: f32,
     pub shortcuts: Shortcuts,
 }
 
@@ -22,6 +26,10 @@ pub struct Shortcuts {
     pub font_larger: Shortcut,
     pub font_smaller: Shortcut,
     pub font_reset: Shortcut,
+    pub page_up: Shortcut,
+    pub page_down: Shortcut,
+    pub top: Shortcut,
+    pub bottom: Shortcut,
 }
 
 pub struct Shortcut {
@@ -53,6 +61,7 @@ pub struct Session {
     pub capture: Box<dyn FnMut() -> Capture>,
     pub resize: Box<dyn FnMut(GridSize)>,
     pub press_key: Box<dyn FnMut(KeyPress)>,
+    pub scroll: Box<dyn FnMut(Scroll)>,
     pub redraw: Receiver<()>,
     pub exit: Receiver<()>,
 }
@@ -71,6 +80,9 @@ struct TerminalView {
     size: Option<GridSize>,
     configured_font_size: Pixels,
     font_step: Pixels,
+    wheel_lines: f32,
+    /// The part of a line the wheel has turned, but not scrolled yet.
+    wheel_rest: f32,
     shortcuts: Shortcuts,
     session: Option<Session>,
     wake: Option<Task<()>>,
@@ -116,6 +128,8 @@ impl TerminalView {
                 self.resize(self.grid_size(window));
                 cx.notify();
             }
+        } else if let Some(scroll) = self.shortcut_scroll(&event.keystroke) {
+            self.scroll(scroll, cx);
         } else if let Some(session) = &mut self.session {
             let modifiers = event.keystroke.modifiers;
             (session.press_key)(KeyPress {
@@ -126,6 +140,44 @@ impl TerminalView {
                 shift: modifiers.shift,
                 platform: modifiers.platform,
             });
+            // Typing can scroll to the bottom, also when the program shows nothing.
+            cx.notify();
+        }
+    }
+
+    fn wheel(&mut self, event: &ScrollEvent, window: &Window, cx: &mut Context<Self>) {
+        let lines = match event.delta {
+            ScrollDelta::Lines(delta) => delta.y / LINES_PER_NOTCH * self.wheel_lines,
+            ScrollDelta::Pixels(delta) => delta.y / cell_size(&self.text, window).height,
+        };
+        let turned = self.wheel_rest + lines;
+        self.wheel_rest = turned.fract();
+        // The wheel counts up as positive, scrolling counts it as negative.
+        let whole = -turned.trunc() as isize;
+        if whole != 0 {
+            self.scroll(Scroll::Wheel(whole), cx);
+        }
+    }
+
+    fn scroll(&mut self, scroll: Scroll, cx: &mut Context<Self>) {
+        if let Some(session) = &mut self.session {
+            (session.scroll)(scroll);
+            cx.notify();
+        }
+    }
+
+    fn shortcut_scroll(&self, keystroke: &Keystroke) -> Option<Scroll> {
+        let shortcuts = &self.shortcuts;
+        if shortcuts.page_up.matches(keystroke) {
+            Some(Scroll::PageUp)
+        } else if shortcuts.page_down.matches(keystroke) {
+            Some(Scroll::PageDown)
+        } else if shortcuts.top.matches(keystroke) {
+            Some(Scroll::Top)
+        } else if shortcuts.bottom.matches(keystroke) {
+            Some(Scroll::Bottom)
+        } else {
+            None
         }
     }
 
@@ -163,6 +215,7 @@ impl Render for TerminalView {
             .bg(rgb(self.background))
             .track_focus(&self.focus)
             .on_key_down(cx.listener(|view, event, window, cx| view.key_down(event, window, cx)))
+            .on_scroll(cx.listener(|view, event, window, cx| view.wheel(event, window, cx)))
             .child(
                 canvas(
                     |_, _, _| {},
@@ -449,6 +502,8 @@ pub fn run(style: Style, start: impl FnOnce(GridSize) -> Session + 'static) {
                     size: None,
                     configured_font_size: px(style.font_size),
                     font_step: px(style.font_step),
+                    wheel_lines: style.wheel_lines,
+                    wheel_rest: 0.,
                     shortcuts: style.shortcuts,
                     session: None,
                     wake: None,

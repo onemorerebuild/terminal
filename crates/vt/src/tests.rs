@@ -22,11 +22,18 @@ const THEME: Theme = Theme {
     cursor_shape: CursorShape::Bar,
 };
 
+const SCROLLBACK: Scrollback = Scrollback {
+    lines: 100,
+    bottom_on_typing: true,
+    bottom_on_output: false,
+    wheel_as_arrows: true,
+};
+
 const WAIT: Duration = Duration::from_secs(60);
 
 #[test]
 fn escape_codes_are_applied() {
-    let mut vt = Vt::new(3, 20, THEME, channel().0).unwrap();
+    let mut vt = Vt::new(3, 20, THEME, SCROLLBACK, channel().0).unwrap();
 
     vt.write(b"\x1b[31mred\x1b[0m text\x1b[3;5Hmoved");
 
@@ -35,7 +42,7 @@ fn escape_codes_are_applied() {
 
 #[test]
 fn lines_follow_the_width() {
-    let mut vt = Vt::new(3, 10, THEME, channel().0).unwrap();
+    let mut vt = Vt::new(3, 10, THEME, SCROLLBACK, channel().0).unwrap();
     vt.write(b"0123456789");
 
     vt.resize(3, 5).unwrap();
@@ -48,7 +55,7 @@ fn lines_follow_the_width() {
 #[test]
 fn cursor_position_is_answered() {
     let (sender, replies) = channel();
-    let mut vt = Vt::new(3, 20, THEME, sender).unwrap();
+    let mut vt = Vt::new(3, 20, THEME, SCROLLBACK, sender).unwrap();
 
     vt.write(b"\x1b[2;5H\x1b[6n");
 
@@ -57,7 +64,7 @@ fn cursor_position_is_answered() {
 
 #[test]
 fn frame_keeps_what_was_captured() {
-    let mut vt = Vt::new(3, 20, THEME, channel().0).unwrap();
+    let mut vt = Vt::new(3, 20, THEME, SCROLLBACK, channel().0).unwrap();
     vt.write(b"\x1b[1;38;2;255;0;0mR\x1b[0mn");
 
     let frame = frame(&vt);
@@ -95,7 +102,7 @@ fn frame_keeps_what_was_captured() {
 
 #[test]
 fn every_style_is_in_the_frame() {
-    let mut vt = Vt::new(3, 20, THEME, channel().0).unwrap();
+    let mut vt = Vt::new(3, 20, THEME, SCROLLBACK, channel().0).unwrap();
     vt.write(b"\x1b[1mb\x1b[0;3mi\x1b[0;2mf\x1b[0;8mh\x1b[0;9ms\x1b[0mn");
 
     let frame = frame(&vt);
@@ -127,7 +134,7 @@ fn every_style_is_in_the_frame() {
 
 #[test]
 fn every_underline_shape_is_in_the_frame() {
-    let mut vt = Vt::new(3, 20, THEME, channel().0).unwrap();
+    let mut vt = Vt::new(3, 20, THEME, SCROLLBACK, channel().0).unwrap();
     vt.write(b"\x1b[4ms\x1b[4:2md\x1b[4:3mc\x1b[4:4mo\x1b[4:5ma\x1b[24mn");
 
     let frame = frame(&vt);
@@ -151,7 +158,7 @@ fn every_underline_shape_is_in_the_frame() {
 
 #[test]
 fn underline_has_its_own_color() {
-    let mut vt = Vt::new(3, 20, THEME, channel().0).unwrap();
+    let mut vt = Vt::new(3, 20, THEME, SCROLLBACK, channel().0).unwrap();
     vt.write(b"\x1b[4mt\x1b[58:2::255:0:0mr\x1b[58:5:1mp\x1b[59mt");
 
     let frame = frame(&vt);
@@ -165,7 +172,7 @@ fn underline_has_its_own_color() {
 
 #[test]
 fn program_changes_the_cursor() {
-    let mut vt = Vt::new(3, 20, THEME, channel().0).unwrap();
+    let mut vt = Vt::new(3, 20, THEME, SCROLLBACK, channel().0).unwrap();
     let shape = |vt: &Vt| frame(vt).cursor.map(|cursor| cursor.shape);
 
     vt.write(b"\x1b[2 q");
@@ -178,7 +185,7 @@ fn program_changes_the_cursor() {
 
 #[test]
 fn basic_colors_come_from_the_theme() {
-    let mut vt = Vt::new(3, 20, THEME, channel().0).unwrap();
+    let mut vt = Vt::new(3, 20, THEME, SCROLLBACK, channel().0).unwrap();
     vt.write(b"\x1b[31mr\x1b[91mR");
 
     let frame = frame(&vt);
@@ -189,7 +196,7 @@ fn basic_colors_come_from_the_theme() {
 
 #[test]
 fn inverse_swaps_colors() {
-    let mut vt = Vt::new(3, 20, THEME, channel().0).unwrap();
+    let mut vt = Vt::new(3, 20, THEME, SCROLLBACK, channel().0).unwrap();
     vt.write(b"\x1b[7mx");
 
     let frame = frame(&vt);
@@ -201,7 +208,7 @@ fn inverse_swaps_colors() {
 
 #[test]
 fn waiting_thread_gets_its_turn() {
-    let shared = SharedVt::new(Vt::new(24, 80, THEME, channel().0).unwrap());
+    let shared = SharedVt::new(Vt::new(24, 80, THEME, SCROLLBACK, channel().0).unwrap());
     let chunk = b"some output\r\n".repeat(1000);
     let written = AtomicUsize::new(0);
     let done = AtomicBool::new(false);
@@ -229,7 +236,7 @@ fn waiting_thread_gets_its_turn() {
 
 #[test]
 fn keys_become_bytes() {
-    let vt = Vt::new(3, 20, THEME, channel().0).unwrap();
+    let vt = Vt::new(3, 20, THEME, SCROLLBACK, channel().0).unwrap();
     let key = |key: &str| KeyPress {
         key: key.into(),
         ..KeyPress::default()
@@ -279,7 +286,7 @@ fn keys_become_bytes() {
 
 #[test]
 fn arrows_follow_the_mode_of_the_program() {
-    let mut vt = Vt::new(3, 20, THEME, channel().0).unwrap();
+    let mut vt = Vt::new(3, 20, THEME, SCROLLBACK, channel().0).unwrap();
     let up = KeyPress {
         key: "up".into(),
         ..KeyPress::default()
@@ -292,7 +299,7 @@ fn arrows_follow_the_mode_of_the_program() {
 
 #[test]
 fn busy_program_is_not_captured() {
-    let mut vt = Vt::new(3, 20, THEME, channel().0).unwrap();
+    let mut vt = Vt::new(3, 20, THEME, SCROLLBACK, channel().0).unwrap();
 
     vt.write(b"old\x1b[?2026h\x1b[Hhalf");
     let busy = capture(&vt, WAIT).unwrap();
@@ -307,7 +314,7 @@ fn busy_program_is_not_captured() {
 
 #[test]
 fn busy_program_is_captured_after_the_wait() {
-    let mut vt = Vt::new(3, 20, THEME, channel().0).unwrap();
+    let mut vt = Vt::new(3, 20, THEME, SCROLLBACK, channel().0).unwrap();
     let wait = Duration::from_millis(20);
 
     vt.write(b"\x1b[?2026hhalf");
@@ -320,7 +327,7 @@ fn busy_program_is_captured_after_the_wait() {
 
 #[test]
 fn next_busy_time_starts_again() {
-    let mut vt = Vt::new(3, 20, THEME, channel().0).unwrap();
+    let mut vt = Vt::new(3, 20, THEME, SCROLLBACK, channel().0).unwrap();
     let wait = Duration::from_millis(200);
 
     vt.write(b"\x1b[?2026h");
@@ -332,11 +339,40 @@ fn next_busy_time_starts_again() {
 
 #[test]
 fn finished_frame_is_captured_when_the_next_one_has_started() {
-    let mut vt = Vt::new(3, 20, THEME, channel().0).unwrap();
+    let mut vt = Vt::new(3, 20, THEME, SCROLLBACK, channel().0).unwrap();
 
     vt.write(b"\x1b[?2026h1\x1b[?2026l\x1b[?2026h\x1b[H2");
 
     assert_eq!(first_row(&capture(&vt, WAIT).unwrap().frame), "1");
+}
+
+#[test]
+fn scrolled_frame_stays_when_output_arrives() {
+    let mut vt = Vt::new(3, 20, THEME, SCROLLBACK, channel().0).unwrap();
+    vt.write(b"1\r\n2\r\n3\r\n4\r\n5");
+
+    Keyboard::new()
+        .unwrap()
+        .scroll(&mut vt, Scroll::Wheel(-2))
+        .unwrap();
+    assert_eq!(first_row(&frame(&vt)), "1");
+
+    vt.write(b"\r\n6");
+    assert_eq!(first_row(&frame(&vt)), "1");
+}
+
+#[test]
+fn top_without_history_follows_new_output() {
+    let mut vt = Vt::new(3, 20, THEME, SCROLLBACK, channel().0).unwrap();
+    vt.write(b"1");
+
+    Keyboard::new()
+        .unwrap()
+        .scroll(&mut vt, Scroll::Top)
+        .unwrap();
+    vt.write(b"\r\n2\r\n3\r\n4");
+
+    assert_eq!(first_row(&frame(&vt)), "2");
 }
 
 fn frame(vt: &Vt) -> Frame {

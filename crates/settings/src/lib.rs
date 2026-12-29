@@ -9,6 +9,7 @@ pub struct Settings {
     pub cursor: Cursor,
     pub shell: Shell,
     pub drawing: Drawing,
+    pub scrollback: Scrollback,
     pub shortcuts: Shortcuts,
 }
 
@@ -61,6 +62,15 @@ pub struct Drawing {
     pub wait_milliseconds: u64,
 }
 
+#[derive(Debug, Deserialize, PartialEq)]
+pub struct Scrollback {
+    pub lines: usize,
+    pub wheel_lines: u16,
+    pub bottom_on_typing: bool,
+    pub bottom_on_output: bool,
+    pub wheel_as_arrows: bool,
+}
+
 #[derive(Debug, Deserialize)]
 pub struct Shortcuts {
     #[serde(deserialize_with = "shortcut")]
@@ -69,6 +79,14 @@ pub struct Shortcuts {
     pub font_smaller: Shortcut,
     #[serde(deserialize_with = "shortcut")]
     pub font_reset: Shortcut,
+    #[serde(deserialize_with = "shortcut")]
+    pub page_up: Shortcut,
+    #[serde(deserialize_with = "shortcut")]
+    pub page_down: Shortcut,
+    #[serde(deserialize_with = "shortcut")]
+    pub top: Shortcut,
+    #[serde(deserialize_with = "shortcut")]
+    pub bottom: Shortcut,
 }
 
 #[derive(Debug, Default)]
