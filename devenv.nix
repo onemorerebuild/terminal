@@ -16,6 +16,7 @@
     pkgs.fontconfig
     pkgs.libxkbcommon
     pkgs.cage
+    pkgs.wtype
     inputs.ghostty.packages.${pkgs.stdenv.system}.libghostty-vt
   ];
 

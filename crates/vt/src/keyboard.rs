@@ -53,6 +53,24 @@ impl Keyboard {
         self.encoder.set_options_from_terminal(&vt.terminal);
         drop(vt);
 
+        if self.program_takes_newer_codes()? {
+            self.encode_as_pressed(press)
+        } else {
+            self.encode_as_pressed(&without_unknown_modifiers(press))
+        }
+    }
+
+    // Shift-tab has an old code, so any other code for it was asked for by the program.
+    fn program_takes_newer_codes(&mut self) -> Result<bool> {
+        let shift_tab = KeyPress {
+            key: "tab".into(),
+            shift: true,
+            ..KeyPress::default()
+        };
+        Ok(self.encode_as_pressed(&shift_tab)? != b"\x1b[Z")
+    }
+
+    fn encode_as_pressed(&mut self, press: &KeyPress) -> Result<Vec<u8>> {
         let mut mods = Mods::empty();
         mods.set(Mods::CTRL, press.control);
         mods.set(Mods::ALT, press.alt);
@@ -82,6 +100,18 @@ impl Keyboard {
         self.encoder.encode_to_vec(&event, &mut bytes)?;
         Ok(bytes)
     }
+}
+
+// Without the newer codes, only the combinations with an old code keep shift or ctrl.
+fn without_unknown_modifiers(press: &KeyPress) -> KeyPress {
+    let mut plain = press.clone();
+    match press.key.as_str() {
+        "enter" | "escape" => (plain.shift, plain.control) = (false, false),
+        "tab" => (plain.shift, plain.control) = (press.shift && !press.alt, false),
+        "backspace" => plain.shift = false,
+        _ => {}
+    }
+    plain
 }
 
 fn character(key: &str) -> Option<char> {

@@ -430,6 +430,81 @@ fn keys_become_bytes() {
 }
 
 #[test]
+fn modified_keys_are_plain_until_the_program_asks_for_more() {
+    let mut vt = Vt::new(
+        3,
+        20,
+        THEME,
+        SCROLLBACK,
+        channel().0,
+        no_clipboard(),
+        no_alerts(),
+    )
+    .unwrap();
+    // Each key with its plain code for shift, ctrl, alt and their combinations.
+    let plain = [
+        (
+            "enter",
+            ["\r", "\r", "\r", "\x1b\r", "\x1b\r", "\x1b\r", "\x1b\r"],
+        ),
+        (
+            "tab",
+            [
+                "\x1b[Z", "\t", "\x1b[Z", "\x1b\t", "\x1b\t", "\x1b\t", "\x1b\t",
+            ],
+        ),
+        (
+            "backspace",
+            [
+                "\x7f", "\x08", "\x08", "\x1b\x7f", "\x1b\x7f", "\x1b\x08", "\x1b\x08",
+            ],
+        ),
+        (
+            "escape",
+            [
+                "\x1b", "\x1b", "\x1b", "\x1b\x1b", "\x1b\x1b", "\x1b\x1b", "\x1b\x1b",
+            ],
+        ),
+    ];
+    let press = |key: &str, modifiers: usize| KeyPress {
+        key: key.into(),
+        shift: modifiers & 1 != 0,
+        control: modifiers & 2 != 0,
+        alt: modifiers & 4 != 0,
+        ..KeyPress::default()
+    };
+
+    for (key, codes) in plain {
+        for (modifiers, code) in (1..).zip(codes) {
+            assert_eq!(
+                encode(&vt, &press(key, modifiers)),
+                code.as_bytes(),
+                "{key} {modifiers}"
+            );
+        }
+    }
+
+    let newer = [
+        ("enter", 13),
+        ("tab", 9),
+        ("backspace", 127),
+        ("escape", 27),
+    ];
+    // modifyOtherKeys, then the kitty protocol.
+    for (ask, format) in [("\x1b[>4;2m", false), ("\x1b[>4;0m\x1b[>1u", true)] {
+        vt.write(ask.as_bytes());
+        for (key, number) in newer {
+            let code = if format {
+                format!("\x1b[{number};2u")
+            } else {
+                format!("\x1b[27;2;{number}~")
+            };
+            assert_eq!(encode(&vt, &press(key, 1)), code.as_bytes(), "{key}");
+        }
+    }
+}
+
+#[test]
 fn arrows_follow_the_mode_of_the_program() {
     let mut vt = Vt::new(
         3,
