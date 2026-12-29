@@ -32,7 +32,7 @@ fn start_session(settings: &Settings, size: GridSize) -> Session {
         background: settings.colors.background,
     };
     let (input_sender, input) = channel();
-    let vt = Vt::new(size.rows, size.columns, colors, input_sender).unwrap();
+    let vt = Vt::new(size.rows, size.columns, colors, input_sender.clone()).unwrap();
     let vt = SharedVt::new(vt);
 
     let (pty, shell) = pty::open().unwrap();
@@ -61,6 +61,9 @@ fn start_session(settings: &Settings, size: GridSize) -> Session {
         resize: Box::new(move |size| {
             vt.lock().resize(size.rows, size.columns).unwrap();
             pty.resize(pty_size(size)).unwrap();
+        }),
+        type_text: Box::new(move |text| {
+            let _ = input_sender.send(text.into_bytes());
         }),
         redraw,
     }
