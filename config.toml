@@ -1,0 +1,7 @@
+[font]
+family = "SF Mono"
+size = 14
+
+[colors]
+foreground = "#d8dee9"
+background = "#1e222a"
