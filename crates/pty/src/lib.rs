@@ -38,6 +38,14 @@ impl Pty {
             result => Ok(result?),
         }
     }
+
+    pub fn write(&self, mut bytes: &[u8]) -> io::Result<()> {
+        while !bytes.is_empty() {
+            let length = rustix::io::write(&self.terminal, bytes)?;
+            bytes = &bytes[length..];
+        }
+        Ok(())
+    }
 }
 
 pub fn open() -> io::Result<(Pty, OwnedFd)> {
@@ -191,13 +199,7 @@ mod tests {
         command.env("PS1", "prompt> ");
         let mut child = spawn(shell, command).unwrap();
 
-        let mut output = String::new();
-        let mut buffer = [0; 64];
-        while !output.contains("prompt> ") {
-            let length = pty.read(&mut buffer).unwrap();
-            assert_ne!(length, 0, "{output}");
-            output += str::from_utf8(&buffer[..length]).unwrap();
-        }
+        read_until(&pty, "prompt> ");
         drop(pty);
 
         child.wait().unwrap();
@@ -212,5 +214,27 @@ mod tests {
         let status = spawn(shell, command).unwrap().wait().unwrap();
 
         assert!(status.success());
+    }
+
+    #[test]
+    fn shell_runs_what_is_written() {
+        let (pty, shell) = open().unwrap();
+        let mut child = spawn(shell, shell_command("sh", "xterm-256color")).unwrap();
+
+        pty.write(b"echo $((40+2))\n").unwrap();
+
+        read_until(&pty, "42");
+        drop(pty);
+        child.wait().unwrap();
+    }
+
+    fn read_until(pty: &Pty, expected: &str) {
+        let mut output = String::new();
+        let mut buffer = [0; 64];
+        while !output.contains(expected) {
+            let length = pty.read(&mut buffer).unwrap();
+            assert_ne!(length, 0, "{output}");
+            output += str::from_utf8(&buffer[..length]).unwrap();
+        }
     }
 }
