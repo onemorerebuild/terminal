@@ -61,13 +61,12 @@ fn busy_program_is_looked_at_again_after_the_wait() {
             let captures = captures.clone();
             move || {
                 captures.set(captures.get() + 1);
-                if captures.get() == 1 {
-                    Capture::Busy(Duration::from_secs(1))
-                } else {
-                    Capture::Frame(Frame {
+                Capture {
+                    frame: Frame {
                         rows: Vec::new(),
                         cursor: None,
-                    })
+                    },
+                    busy: (captures.get() == 1).then_some(Duration::from_secs(1)),
                 }
             }
         }),
@@ -102,7 +101,6 @@ fn open_window(cx: &mut TestAppContext) -> WindowHandle<TerminalView> {
         background: 0,
         size: None,
         session: None,
-        frame: None,
         wake: None,
         focus: cx.focus_handle(),
     })

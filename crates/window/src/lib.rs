@@ -1,4 +1,4 @@
-use std::{ops::Range, rc::Rc, time::Duration};
+use std::{ops::Range, time::Duration};
 
 use async_channel::Receiver;
 use gpui::{
@@ -43,7 +43,6 @@ struct TerminalView {
     background: u32,
     size: Option<GridSize>,
     session: Option<Session>,
-    frame: Option<Rc<Frame>>,
     wake: Option<Task<()>>,
     focus: FocusHandle,
 }
@@ -64,15 +63,10 @@ impl TerminalView {
         cx.notify();
     }
 
-    // While the program is busy the last frame stays, and we look again when the wait is over.
-    fn capture(&mut self, cx: &mut Context<Self>) {
-        let Some(session) = &mut self.session else {
-            return;
-        };
-        match (session.capture)() {
-            Capture::Frame(frame) => self.frame = Some(Rc::new(frame)),
-            Capture::Busy(left) => self.wake = Some(redraw_after(left, cx)),
-        }
+    fn capture(&mut self, cx: &mut Context<Self>) -> Option<Frame> {
+        let capture = (self.session.as_mut()?.capture)();
+        self.wake = capture.busy.map(|left| redraw_after(left, cx));
+        Some(capture.frame)
     }
 
     fn resize(&mut self, size: GridSize) {
@@ -111,8 +105,7 @@ impl TerminalView {
 
 impl Render for TerminalView {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        self.capture(cx);
-        let frame = self.frame.clone();
+        let frame = self.capture(cx);
         let text = self.text.clone();
 
         div()
@@ -405,7 +398,6 @@ pub fn run(style: Style, start: impl FnOnce(GridSize) -> Session + 'static) {
                     background: style.background,
                     size: None,
                     session: None,
-                    frame: None,
                     wake: None,
                     focus,
                 }

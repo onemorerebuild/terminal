@@ -2,10 +2,7 @@ mod frame;
 mod keyboard;
 mod shared;
 
-use std::{
-    sync::{Arc, mpsc::Sender},
-    time::Instant,
-};
+use std::sync::{Arc, mpsc::Sender};
 
 use libghostty_vt::{
     Terminal,
@@ -16,13 +13,14 @@ use libghostty_vt::{
 };
 use parking_lot::Mutex;
 
-pub use frame::{Camera, Capture, Cell, Cursor, CursorShape, Frame, Underline, UnderlineShape};
+use frame::Camera;
+pub use frame::{Capture, Cell, Cursor, CursorShape, Frame, Underline, UnderlineShape, capture};
 pub use keyboard::{KeyPress, Keyboard};
 pub use shared::SharedVt;
 
 pub struct Vt {
     terminal: Terminal<'static>,
-    held_since: Arc<Mutex<Option<Instant>>>,
+    camera: Arc<Mutex<Camera>>,
 }
 
 pub struct Theme {
@@ -37,7 +35,7 @@ const USE_DEFAULT_CURSOR: &[u8] = b"\x1b[0 q";
 
 struct Effects {
     replies: Sender<Vec<u8>>,
-    held_since: Arc<Mutex<Option<Instant>>>,
+    camera: Arc<Mutex<Camera>>,
 }
 
 impl OnPtyWrite for Effects {
@@ -47,19 +45,24 @@ impl OnPtyWrite for Effects {
 }
 
 impl OnRenderHold for Effects {
-    fn on_render_hold(&mut self, _: &Terminal<'_>, held: bool) {
-        *self.held_since.lock() = held.then(Instant::now);
+    fn on_render_hold(&mut self, terminal: &Terminal<'_>, held: bool) {
+        let mut camera = self.camera.lock();
+        camera.release();
+        if held {
+            // A panic here stops the whole program. Without a hold we draw as usual.
+            let _ = camera.hold(terminal);
+        }
     }
 }
 
 impl Vt {
     pub fn new(rows: u16, columns: u16, theme: Theme, replies: Sender<Vec<u8>>) -> Result<Self> {
         let mut terminal = Terminal::new(columns, rows)?;
-        let held_since = Arc::default();
+        let camera = Arc::new(Mutex::new(Camera::new()?));
         terminal
             .register_effects(Effects {
                 replies,
-                held_since: Arc::clone(&held_since),
+                camera: Arc::clone(&camera),
             })?
             .with_on_pty_write()?
             .with_on_render_hold()?;
@@ -74,10 +77,7 @@ impl Vt {
             .set_default_cursor_color(Some(color_from_u32(theme.cursor_color)))?
             .set_default_cursor_style(CursorStyle::from(theme.cursor_shape))?;
         terminal.vt_write(USE_DEFAULT_CURSOR);
-        Ok(Self {
-            terminal,
-            held_since,
-        })
+        Ok(Self { terminal, camera })
     }
 
     pub fn write(&mut self, bytes: &[u8]) {

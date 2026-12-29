@@ -1,9 +1,13 @@
-use std::{ops::Deref, time::Duration};
+use std::{
+    ops::Deref,
+    sync::Arc,
+    time::{Duration, Instant},
+};
 
 use libghostty_vt::{
-    RenderState,
+    RenderState, Terminal,
     error::Result,
-    render::{CellIteration, CellIterator, Colors, RowIterator},
+    render::{CellIteration, CellIterator, Colors, RowIterator, Snapshot},
     style::{self, StyleColor},
     terminal::CursorStyle,
 };
@@ -81,64 +85,102 @@ impl From<CursorStyle> for CursorShape {
 }
 
 #[derive(Debug, PartialEq)]
-pub enum Capture {
-    Frame(Frame),
-    /// The program is busy drawing. Holds the time left before we draw anyway.
-    Busy(Duration),
+pub struct Capture {
+    pub frame: Frame,
+    /// The time left before we draw anyway, while the program is busy drawing.
+    pub busy: Option<Duration>,
 }
 
-pub struct Camera {
-    wait: Duration,
+struct Hold {
+    since: Instant,
+    frame: Frame,
+}
+
+pub(crate) struct Camera {
     state: RenderState<'static>,
     rows: RowIterator<'static>,
     cells: CellIterator<'static>,
+    hold: Option<Hold>,
 }
 
 impl Camera {
-    pub fn new(wait: Duration) -> Result<Self> {
+    pub fn new() -> Result<Self> {
         Ok(Self {
-            wait,
             state: RenderState::new()?,
             rows: RowIterator::new()?,
             cells: CellIterator::new()?,
+            hold: None,
         })
     }
 
-    pub fn capture(&mut self, vt: impl Deref<Target = Vt>) -> Result<Capture> {
-        if let Some(since) = *vt.held_since.lock()
-            && let Some(left) = self.wait.checked_sub(since.elapsed())
-        {
-            return Ok(Capture::Busy(left));
-        }
-        let update = self.state.begin_update(&vt.terminal)?;
-        drop(vt);
-        let snapshot = update.end()?;
-
-        let colors = snapshot.colors()?;
-        let mut rows = Vec::new();
-        let mut row_iteration = self.rows.update(&snapshot)?;
-        while let Some(row) = row_iteration.next() {
-            let mut cells = Vec::new();
-            let mut cell_iteration = self.cells.update(row)?;
-            while let Some(cell) = cell_iteration.next() {
-                cells.push(read_cell(cell, &colors)?);
-            }
-            rows.push(cells);
-        }
-
-        let cursor = snapshot.cursor()?;
-        let cursor = cursor
-            .viewport
-            .filter(|_| cursor.visible)
-            .map(|viewport| Cursor {
-                row: viewport.y,
-                column: viewport.x,
-                shape: cursor.visual_style.into(),
-                color: color_to_u32(colors.cursor.unwrap_or(colors.foreground)),
-            });
-
-        Ok(Capture::Frame(Frame { rows, cursor }))
+    pub fn hold(&mut self, terminal: &Terminal) -> Result<()> {
+        let snapshot = self.state.update(terminal)?;
+        self.hold = Some(Hold {
+            since: Instant::now(),
+            frame: read_frame(&snapshot, &mut self.rows, &mut self.cells)?,
+        });
+        Ok(())
     }
+
+    pub fn release(&mut self) {
+        self.hold = None;
+    }
+}
+
+pub fn capture(vt: impl Deref<Target = Vt>, wait: Duration) -> Result<Capture> {
+    let camera = Arc::clone(&vt.camera);
+    let mut camera = camera.lock();
+    if let Some(hold) = &camera.hold
+        && let Some(left) = wait.checked_sub(hold.since.elapsed())
+    {
+        return Ok(Capture {
+            frame: hold.frame.clone(),
+            busy: Some(left),
+        });
+    }
+    let Camera {
+        state, rows, cells, ..
+    } = &mut *camera;
+    let update = state.begin_update(&vt.terminal)?;
+    drop(vt);
+    Ok(Capture {
+        frame: read_frame(&update.end()?, rows, cells)?,
+        busy: None,
+    })
+}
+
+fn read_frame(
+    snapshot: &Snapshot<'static, '_>,
+    rows: &mut RowIterator<'static>,
+    cells: &mut CellIterator<'static>,
+) -> Result<Frame> {
+    let colors = snapshot.colors()?;
+    let mut frame_rows = Vec::new();
+    let mut row_iteration = rows.update(snapshot)?;
+    while let Some(row) = row_iteration.next() {
+        let mut frame_cells = Vec::new();
+        let mut cell_iteration = cells.update(row)?;
+        while let Some(cell) = cell_iteration.next() {
+            frame_cells.push(read_cell(cell, &colors)?);
+        }
+        frame_rows.push(frame_cells);
+    }
+
+    let cursor = snapshot.cursor()?;
+    let cursor = cursor
+        .viewport
+        .filter(|_| cursor.visible)
+        .map(|viewport| Cursor {
+            row: viewport.y,
+            column: viewport.x,
+            shape: cursor.visual_style.into(),
+            color: color_to_u32(colors.cursor.unwrap_or(colors.foreground)),
+        });
+
+    Ok(Frame {
+        rows: frame_rows,
+        cursor,
+    })
 }
 
 fn read_cell(cell: &CellIteration, colors: &Colors) -> Result<Cell> {

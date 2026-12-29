@@ -293,45 +293,61 @@ fn arrows_follow_the_mode_of_the_program() {
 #[test]
 fn busy_program_is_not_captured() {
     let mut vt = Vt::new(3, 20, THEME, channel().0).unwrap();
-    let mut camera = Camera::new(WAIT).unwrap();
 
-    vt.write(b"\x1b[?2026hhalf");
-    assert!(matches!(camera.capture(&vt).unwrap(), Capture::Busy(left) if left <= WAIT));
+    vt.write(b"old\x1b[?2026h\x1b[Hhalf");
+    let busy = capture(&vt, WAIT).unwrap();
+    assert_eq!(first_row(&busy.frame), "old");
+    assert!(busy.busy.is_some_and(|left| left <= WAIT));
 
     vt.write(b" done\x1b[?2026l");
-    assert!(matches!(camera.capture(&vt).unwrap(), Capture::Frame(_)));
+    let complete = capture(&vt, WAIT).unwrap();
+    assert_eq!(first_row(&complete.frame), "half done");
+    assert_eq!(complete.busy, None);
 }
 
 #[test]
 fn busy_program_is_captured_after_the_wait() {
     let mut vt = Vt::new(3, 20, THEME, channel().0).unwrap();
     let wait = Duration::from_millis(20);
-    let mut camera = Camera::new(wait).unwrap();
 
-    vt.write(b"\x1b[?2026h");
-    thread::sleep(wait);
+    vt.write(b"\x1b[?2026hhalf");
+    thread::sleep(wait * 2);
 
-    assert!(matches!(camera.capture(&vt).unwrap(), Capture::Frame(_)));
+    let late = capture(&vt, wait).unwrap();
+    assert_eq!(first_row(&late.frame), "half");
+    assert_eq!(late.busy, None);
 }
 
 #[test]
 fn next_busy_time_starts_again() {
     let mut vt = Vt::new(3, 20, THEME, channel().0).unwrap();
     let wait = Duration::from_millis(200);
-    let mut camera = Camera::new(wait).unwrap();
 
     vt.write(b"\x1b[?2026h");
     thread::sleep(wait);
     vt.write(b"\x1b[?2026l\x1b[?2026h");
 
-    assert!(matches!(camera.capture(&vt).unwrap(), Capture::Busy(_)));
+    assert!(capture(&vt, wait).unwrap().busy.is_some());
+}
+
+#[test]
+fn finished_frame_is_captured_when_the_next_one_has_started() {
+    let mut vt = Vt::new(3, 20, THEME, channel().0).unwrap();
+
+    vt.write(b"\x1b[?2026h1\x1b[?2026l\x1b[?2026h\x1b[H2");
+
+    assert_eq!(first_row(&capture(&vt, WAIT).unwrap().frame), "1");
 }
 
 fn frame(vt: &Vt) -> Frame {
-    match Camera::new(WAIT).unwrap().capture(vt).unwrap() {
-        Capture::Frame(frame) => frame,
-        Capture::Busy(left) => panic!("busy for {left:?}"),
-    }
+    capture(vt, WAIT).unwrap().frame
+}
+
+fn first_row(frame: &Frame) -> String {
+    frame.rows[0]
+        .iter()
+        .map(|cell| cell.text.as_str())
+        .collect()
 }
 
 fn encode(vt: &Vt, press: &KeyPress) -> Vec<u8> {
