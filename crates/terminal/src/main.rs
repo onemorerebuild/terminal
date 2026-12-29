@@ -13,7 +13,7 @@ use std::{
 use async_channel::Sender;
 use pty::Pty;
 use settings::Settings;
-use vt::{CursorShape, Keyboard, SharedVt, Theme, Vt};
+use vt::{CursorShape, Keyboard, Scrollback, SharedVt, Theme, Vt};
 use window::{GridSize, Session, Shortcut, Shortcuts, Style};
 
 fn main() {
@@ -26,10 +26,15 @@ fn main() {
         faint: settings.font.faint,
         background: settings.colors.background,
         font_step: settings.font.step,
+        wheel_lines: f32::from(settings.scrollback.wheel_lines),
         shortcuts: Shortcuts {
             font_larger: shortcut(&settings.shortcuts.font_larger),
             font_smaller: shortcut(&settings.shortcuts.font_smaller),
             font_reset: shortcut(&settings.shortcuts.font_reset),
+            page_up: shortcut(&settings.shortcuts.page_up),
+            page_down: shortcut(&settings.shortcuts.page_down),
+            top: shortcut(&settings.shortcuts.top),
+            bottom: shortcut(&settings.shortcuts.bottom),
         },
     };
     window::run(style, move |size| start_session(&settings, size));
@@ -61,7 +66,20 @@ fn start_session(settings: &Settings, size: GridSize) -> Session {
         },
     };
     let (input_sender, input) = channel();
-    let vt = Vt::new(size.rows, size.columns, theme, input_sender.clone()).unwrap();
+    let scrollback = Scrollback {
+        lines: settings.scrollback.lines,
+        bottom_on_typing: settings.scrollback.bottom_on_typing,
+        bottom_on_output: settings.scrollback.bottom_on_output,
+        wheel_as_arrows: settings.scrollback.wheel_as_arrows,
+    };
+    let vt = Vt::new(
+        size.rows,
+        size.columns,
+        theme,
+        scrollback,
+        input_sender.clone(),
+    )
+    .unwrap();
     let vt = SharedVt::new(vt);
 
     let (pty, shell) = pty::open().unwrap();
@@ -92,6 +110,7 @@ fn start_session(settings: &Settings, size: GridSize) -> Session {
 
     let wait = Duration::from_millis(settings.drawing.wait_milliseconds);
     let mut keyboard = Keyboard::new().unwrap();
+    let mut wheel_keyboard = Keyboard::new().unwrap();
     Session {
         capture: Box::new({
             let vt = vt.clone();
@@ -104,8 +123,18 @@ fn start_session(settings: &Settings, size: GridSize) -> Session {
                 pty.resize(pty_size(size)).unwrap();
             }
         }),
-        press_key: Box::new(move |press| {
-            let bytes = keyboard.encode(vt.lock(), &press).unwrap();
+        press_key: Box::new({
+            let (vt, input_sender) = (vt.clone(), input_sender.clone());
+            move |press| {
+                let bytes = keyboard.encode(vt.lock(), &press).unwrap();
+                if !bytes.is_empty() {
+                    vt.lock().typed();
+                }
+                let _ = input_sender.send(bytes);
+            }
+        }),
+        scroll: Box::new(move |scroll| {
+            let bytes = wheel_keyboard.scroll(vt.lock(), scroll).unwrap();
             let _ = input_sender.send(bytes);
         }),
         redraw,

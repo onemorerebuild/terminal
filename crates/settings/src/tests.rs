@@ -30,6 +30,17 @@ const VALID: &str = r##"
     font_larger = "ctrl-plus"
     font_smaller = "ctrl-minus"
     font_reset = "ctrl-0"
+    page_up = "shift-pageup"
+    page_down = "shift-pagedown"
+    top = "shift-home"
+    bottom = "shift-end"
+
+    [scrollback]
+    lines = 10000
+    wheel_lines = 3
+    bottom_on_typing = true
+    bottom_on_output = false
+    wheel_as_arrows = true
 "##;
 
 #[test]

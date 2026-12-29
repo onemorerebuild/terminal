@@ -1,11 +1,12 @@
-use std::ops::Deref;
+use std::ops::{Deref, DerefMut};
 
 use libghostty_vt::{
     error::Result,
     key::{Action, Encoder, Event, Key, Mods},
+    screen::Screen,
 };
 
-use crate::Vt;
+use crate::{Scroll, Vt};
 
 #[derive(Debug, Clone, Default)]
 pub struct KeyPress {
@@ -26,6 +27,26 @@ impl Keyboard {
         Ok(Self {
             encoder: Encoder::new()?,
         })
+    }
+
+    /// The bytes are for a program without scrollback, which gets the wheel as arrow keys.
+    pub fn scroll(
+        &mut self,
+        mut vt: impl DerefMut<Target = Vt>,
+        scroll: Scroll,
+    ) -> Result<Vec<u8>> {
+        if let Scroll::Wheel(lines) = scroll
+            && vt.scrollback.wheel_as_arrows
+            && vt.terminal.active_screen()? == Screen::Alternate
+        {
+            let arrow = KeyPress {
+                key: if lines < 0 { "up" } else { "down" }.into(),
+                ..KeyPress::default()
+            };
+            return Ok(self.encode(vt, &arrow)?.repeat(lines.unsigned_abs()));
+        }
+        vt.scroll(scroll)?;
+        Ok(Vec::new())
     }
 
     pub fn encode(&mut self, vt: impl Deref<Target = Vt>, press: &KeyPress) -> Result<Vec<u8>> {
