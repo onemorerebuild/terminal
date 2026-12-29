@@ -12,6 +12,8 @@ const VALID: &str = r##"
     faint = 0.5
     step = 1
     draw_boxes = true
+    ligatures = true
+    ligature_under_cursor = false
 
     [colors]
     foreground = "#d8dee9"
@@ -104,6 +106,8 @@ fn reads_font() {
         faint: 0.5,
         step: 1.0,
         draw_boxes: true,
+        ligatures: true,
+        ligature_under_cursor: false,
     };
     assert_eq!(settings.font, expected);
 }

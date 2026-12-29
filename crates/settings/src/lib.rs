@@ -36,6 +36,8 @@ pub struct Font {
     pub faint: f32,
     pub step: f32,
     pub draw_boxes: bool,
+    pub ligatures: bool,
+    pub ligature_under_cursor: bool,
 }
 
 #[derive(Debug, Deserialize, PartialEq)]

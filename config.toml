@@ -9,6 +9,8 @@ underline_thickness = 1
 faint = 0.5          # strength of faint text
 step = 1             # change per shortcut
 draw_boxes = true    # draw lines, blocks and arrows ourselves, not with the font
+ligatures = true     # draw characters such as -> as one shape, if the font can
+ligature_under_cursor = false # false: separate characters under the cursor
 
 [colors]
 foreground = "#d8dee9"
