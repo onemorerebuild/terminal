@@ -8,6 +8,8 @@ const VALID: &str = r##"
     [colors]
     foreground = "#d8dee9"
     background = "#1e222a"
+    normal = ["#3b4252", "#bf616a", "#a3be8c", "#ebcb8b", "#81a1c1", "#b48ead", "#88c0d0", "#e5e9f0"]
+    bright = ["#4c566a", "#bf616a", "#a3be8c", "#ebcb8b", "#81a1c1", "#b48ead", "#8fbcbb", "#eceff4"]
 
     [cursor]
     shape = "bar"
@@ -36,8 +38,21 @@ fn reads_colors() {
     let expected = Colors {
         foreground: 0xd8dee9,
         background: 0x1e222a,
+        normal: [
+            0x3b4252, 0xbf616a, 0xa3be8c, 0xebcb8b, 0x81a1c1, 0xb48ead, 0x88c0d0, 0xe5e9f0,
+        ],
+        bright: [
+            0x4c566a, 0xbf616a, 0xa3be8c, 0xebcb8b, 0x81a1c1, 0xb48ead, 0x8fbcbb, 0xeceff4,
+        ],
     };
     assert_eq!(settings.colors, expected);
+}
+
+#[test]
+fn too_few_colors_are_named() {
+    let error = parse(&VALID.replace("\"#3b4252\", ", "")).unwrap_err();
+
+    assert!(error.contains("invalid length 7"), "{error}");
 }
 
 #[test]
