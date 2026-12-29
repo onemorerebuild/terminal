@@ -52,10 +52,12 @@ Resize:  window -> vt and pty
 | main | `window`: draws frames, handles keys and resize |
 | reader | Reads from `pty` and feeds the bytes to `vt` |
 | writer | Writes bytes to `pty` |
+| waiter | Waits until the shell exits |
 
 - `vt` is shared between main and reader, behind one fair lock: whoever waits gets the next turn.
 - reader holds the lock for one chunk of output at a time.
 - main holds the lock only to update its frame, encode a key or resize.
 - Nobody draws, reads from `pty` or writes to `pty` while holding the lock.
 - main and reader send bytes for the shell to writer through a channel.
-- reader tells main when there is something new to draw, and when the shell has exited.
+- reader tells main when there is something new to draw.
+- waiter tells main when the shell has exited, also when background processes still run.
