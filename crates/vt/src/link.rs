@@ -151,18 +151,20 @@ fn written_link(line: &[LineCell], index: usize) -> Option<Found> {
     }
     let at = starts[index];
     let cell_of = |byte| starts.partition_point(|start| *start < byte);
-    SCHEMES
+    let mut schemes: Vec<_> = SCHEMES
         .iter()
         .flat_map(|scheme| text.match_indices(scheme))
-        .find_map(|(start, scheme)| {
-            let address = address_at_start(&text[start..]);
-            let found =
-                address.len() > scheme.len() && (start..start + address.len()).contains(&at);
-            found.then(|| {
-                let cells = cell_of(start)..cell_of(start + address.len());
-                (address.to_string(), cells)
-            })
+        .collect();
+    // An address can contain another one, then the outer one is the link.
+    schemes.sort_unstable();
+    schemes.into_iter().find_map(|(start, scheme)| {
+        let address = address_at_start(&text[start..]);
+        let found = address.len() > scheme.len() && (start..start + address.len()).contains(&at);
+        found.then(|| {
+            let cells = cell_of(start)..cell_of(start + address.len());
+            (address.to_string(), cells)
         })
+    })
 }
 
 fn address_at_start(text: &str) -> &str {
