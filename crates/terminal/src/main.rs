@@ -12,7 +12,7 @@ use std::{
 use async_channel::Sender;
 use pty::Pty;
 use settings::Settings;
-use vt::{Camera, Colors, Keyboard, SharedVt, Vt};
+use vt::{Camera, CursorShape, Keyboard, SharedVt, Theme, Vt};
 use window::{GridSize, Session, Style};
 
 fn main() {
@@ -27,12 +27,18 @@ fn main() {
 }
 
 fn start_session(settings: &Settings, size: GridSize) -> Session {
-    let colors = Colors {
+    let theme = Theme {
         foreground: settings.colors.foreground,
         background: settings.colors.background,
+        cursor_color: settings.cursor.color,
+        cursor_shape: match settings.cursor.shape {
+            settings::CursorShape::Block => CursorShape::Block,
+            settings::CursorShape::Bar => CursorShape::Bar,
+            settings::CursorShape::Underline => CursorShape::Underline,
+        },
     };
     let (input_sender, input) = channel();
-    let vt = Vt::new(size.rows, size.columns, colors, input_sender.clone()).unwrap();
+    let vt = Vt::new(size.rows, size.columns, theme, input_sender.clone()).unwrap();
     let vt = SharedVt::new(vt);
 
     let (pty, shell) = pty::open().unwrap();

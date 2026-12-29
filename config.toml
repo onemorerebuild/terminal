@@ -6,6 +6,10 @@ size = 18
 foreground = "#d8dee9"
 background = "#1e222a"
 
+[cursor]
+shape = "block"
+color = "#d8dee9"
+
 [shell]
 program = "zsh"
 term = "xterm-256color"

@@ -11,14 +11,16 @@ use libghostty_vt::fmt::Formatter;
 
 use super::*;
 
-const COLORS: Colors = Colors {
+const THEME: Theme = Theme {
     foreground: 0xd8dee9,
     background: 0x1e222a,
+    cursor_color: 0xffcc00,
+    cursor_shape: CursorShape::Bar,
 };
 
 #[test]
 fn escape_codes_are_applied() {
-    let mut vt = Vt::new(3, 20, COLORS, channel().0).unwrap();
+    let mut vt = Vt::new(3, 20, THEME, channel().0).unwrap();
 
     vt.write(b"\x1b[31mred\x1b[0m text\x1b[3;5Hmoved");
 
@@ -27,7 +29,7 @@ fn escape_codes_are_applied() {
 
 #[test]
 fn lines_follow_the_width() {
-    let mut vt = Vt::new(3, 10, COLORS, channel().0).unwrap();
+    let mut vt = Vt::new(3, 10, THEME, channel().0).unwrap();
     vt.write(b"0123456789");
 
     vt.resize(3, 5).unwrap();
@@ -40,7 +42,7 @@ fn lines_follow_the_width() {
 #[test]
 fn cursor_position_is_answered() {
     let (sender, replies) = channel();
-    let mut vt = Vt::new(3, 20, COLORS, sender).unwrap();
+    let mut vt = Vt::new(3, 20, THEME, sender).unwrap();
 
     vt.write(b"\x1b[2;5H\x1b[6n");
 
@@ -49,7 +51,7 @@ fn cursor_position_is_answered() {
 
 #[test]
 fn frame_keeps_what_was_captured() {
-    let mut vt = Vt::new(3, 20, COLORS, channel().0).unwrap();
+    let mut vt = Vt::new(3, 20, THEME, channel().0).unwrap();
     vt.write(b"\x1b[1;38;2;255;0;0mR\x1b[0mn");
 
     let frame = Camera::new().unwrap().capture(&vt).unwrap();
@@ -58,37 +60,65 @@ fn frame_keeps_what_was_captured() {
     let red = Cell {
         text: "R".into(),
         foreground: 0xff0000,
-        background: COLORS.background,
+        background: THEME.background,
         bold: true,
         italic: false,
         underline: false,
     };
     let normal = Cell {
         text: "n".into(),
-        foreground: COLORS.foreground,
+        foreground: THEME.foreground,
         bold: false,
         ..red.clone()
     };
     assert_eq!(frame.rows[0][..2], [red, normal]);
     assert_eq!((frame.rows.len(), frame.rows[0].len()), (3, 20));
-    assert_eq!(frame.cursor, Some(Position { row: 0, column: 2 }));
+    assert_eq!(
+        frame.cursor,
+        Some(Cursor {
+            row: 0,
+            column: 2,
+            shape: CursorShape::Bar,
+            color: 0xffcc00,
+        })
+    );
+}
+
+#[test]
+fn program_changes_the_cursor() {
+    let mut vt = Vt::new(3, 20, THEME, channel().0).unwrap();
+    let mut camera = Camera::new().unwrap();
+    let mut shape = |vt: &Vt| {
+        camera
+            .capture(vt)
+            .unwrap()
+            .cursor
+            .map(|cursor| cursor.shape)
+    };
+
+    vt.write(b"\x1b[2 q");
+    assert_eq!(shape(&vt), Some(CursorShape::Block));
+    vt.write(b"\x1b[0 q");
+    assert_eq!(shape(&vt), Some(CursorShape::Bar));
+    vt.write(b"\x1b[?25l");
+    assert_eq!(shape(&vt), None);
 }
 
 #[test]
 fn inverse_swaps_colors() {
-    let mut vt = Vt::new(3, 20, COLORS, channel().0).unwrap();
+    let mut vt = Vt::new(3, 20, THEME, channel().0).unwrap();
     vt.write(b"\x1b[7mx");
 
     let frame = Camera::new().unwrap().capture(&vt).unwrap();
 
     let cell = &frame.rows[0][0];
-    assert_eq!(cell.foreground, COLORS.background);
-    assert_eq!(cell.background, COLORS.foreground);
+    assert_eq!(cell.foreground, THEME.background);
+    assert_eq!(cell.background, THEME.foreground);
 }
 
 #[test]
 fn waiting_thread_gets_its_turn() {
-    let shared = SharedVt::new(Vt::new(24, 80, COLORS, channel().0).unwrap());
+    let shared = SharedVt::new(Vt::new(24, 80, THEME, channel().0).unwrap());
     let chunk = b"some output\r\n".repeat(1000);
     let written = AtomicUsize::new(0);
     let done = AtomicBool::new(false);
@@ -116,7 +146,7 @@ fn waiting_thread_gets_its_turn() {
 
 #[test]
 fn keys_become_bytes() {
-    let vt = Vt::new(3, 20, COLORS, channel().0).unwrap();
+    let vt = Vt::new(3, 20, THEME, channel().0).unwrap();
     let key = |key: &str| KeyPress {
         key: key.into(),
         ..KeyPress::default()
@@ -166,7 +196,7 @@ fn keys_become_bytes() {
 
 #[test]
 fn arrows_follow_the_mode_of_the_program() {
-    let mut vt = Vt::new(3, 20, COLORS, channel().0).unwrap();
+    let mut vt = Vt::new(3, 20, THEME, channel().0).unwrap();
     let up = KeyPress {
         key: "up".into(),
         ..KeyPress::default()

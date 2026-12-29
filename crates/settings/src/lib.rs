@@ -6,6 +6,7 @@ use serde::{Deserialize, Deserializer, de::Error};
 pub struct Settings {
     pub font: Font,
     pub colors: Colors,
+    pub cursor: Cursor,
     pub shell: Shell,
 }
 
@@ -21,6 +22,21 @@ pub struct Colors {
     pub foreground: u32,
     #[serde(deserialize_with = "hex_color")]
     pub background: u32,
+}
+
+#[derive(Debug, Deserialize, PartialEq)]
+pub struct Cursor {
+    pub shape: CursorShape,
+    #[serde(deserialize_with = "hex_color")]
+    pub color: u32,
+}
+
+#[derive(Debug, Clone, Copy, Deserialize, PartialEq)]
+#[serde(rename_all = "lowercase")]
+pub enum CursorShape {
+    Block,
+    Bar,
+    Underline,
 }
 
 #[derive(Debug, Deserialize, PartialEq)]

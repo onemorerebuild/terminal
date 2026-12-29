@@ -5,6 +5,7 @@ use libghostty_vt::{
     error::Result,
     render::{CellIteration, CellIterator, Colors, RowIterator},
     style::Underline,
+    terminal::CursorStyle,
 };
 
 use crate::{Vt, color_to_u32};
@@ -12,7 +13,7 @@ use crate::{Vt, color_to_u32};
 #[derive(Debug, Clone, PartialEq)]
 pub struct Frame {
     pub rows: Vec<Vec<Cell>>,
-    pub cursor: Option<Position>,
+    pub cursor: Option<Cursor>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -26,9 +27,38 @@ pub struct Cell {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
-pub struct Position {
+pub struct Cursor {
     pub row: u16,
     pub column: u16,
+    pub shape: CursorShape,
+    pub color: u32,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum CursorShape {
+    Block,
+    Bar,
+    Underline,
+}
+
+impl From<CursorShape> for CursorStyle {
+    fn from(shape: CursorShape) -> Self {
+        match shape {
+            CursorShape::Block => Self::Block,
+            CursorShape::Bar => Self::Bar,
+            CursorShape::Underline => Self::Underline,
+        }
+    }
+}
+
+impl From<CursorStyle> for CursorShape {
+    fn from(style: CursorStyle) -> Self {
+        match style {
+            CursorStyle::Bar => Self::Bar,
+            CursorStyle::Underline => Self::Underline,
+            _ => Self::Block,
+        }
+    }
 }
 
 pub struct Camera {
@@ -67,9 +97,11 @@ impl Camera {
         let cursor = cursor
             .viewport
             .filter(|_| cursor.visible)
-            .map(|viewport| Position {
+            .map(|viewport| Cursor {
                 row: viewport.y,
                 column: viewport.x,
+                shape: cursor.visual_style.into(),
+                color: color_to_u32(colors.cursor.unwrap_or(colors.foreground)),
             });
 
         Ok(Frame { rows, cursor })
