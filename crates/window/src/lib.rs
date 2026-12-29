@@ -402,7 +402,9 @@ pub fn run(style: Style, start: impl FnOnce(GridSize) -> Session + 'static) {
 fn redraw_when_told(redraw: Receiver<()>, cx: &mut Context<TerminalView>) {
     cx.spawn(async move |view, cx| {
         while redraw.recv().await.is_ok() {
-            view.update(cx, |_, cx| cx.notify()).unwrap();
+            if view.update(cx, |_, cx| cx.notify()).is_err() {
+                break;
+            }
         }
     })
     .detach();
@@ -411,8 +413,11 @@ fn redraw_when_told(redraw: Receiver<()>, cx: &mut Context<TerminalView>) {
 fn close_when_told(exit: Receiver<()>, window: &Window, cx: &mut Context<TerminalView>) {
     cx.spawn_in(window, async move |_, cx| {
         if exit.recv().await.is_ok() {
-            cx.update(|window, _| window.remove_window()).unwrap();
+            let _ = cx.update(|window, _| window.remove_window());
         }
     })
     .detach();
 }
+
+#[cfg(test)]
+mod tests;

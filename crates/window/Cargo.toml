@@ -8,3 +8,6 @@ async-channel.workspace = true
 gpui.workspace = true
 gpui_platform.workspace = true
 vt.workspace = true
+
+[dev-dependencies]
+gpui = { workspace = true, features = ["test-support"] }
