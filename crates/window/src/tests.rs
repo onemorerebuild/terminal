@@ -1,6 +1,6 @@
 use std::{cell::Cell, rc::Rc, time::Duration};
 
-use gpui::{Modifiers, TestAppContext, VisualTestContext, WindowHandle, fallback_prompt_renderer};
+use gpui::{Modifiers, TestAppContext, VisualTestContext, WindowHandle};
 
 use super::*;
 
@@ -106,7 +106,16 @@ fn font_does_not_shrink_to_nothing() {
 fn mouse_does_not_reach_the_terminal_behind_the_paste_question() {
     let mut cx = TestAppContext::single();
     // The test platform has its own prompt, Linux draws it in the window.
-    cx.update(|cx| cx.set_prompt_builder(fallback_prompt_renderer));
+    cx.update(|cx| {
+        let style = question::Style {
+            font: font("monospace"),
+            font_size: px(14.),
+            foreground: 0xffffff,
+            background: 0,
+            selection: 0x444444,
+        };
+        question::use_our_own(style, cx);
+    });
     let window = open_window(&mut cx);
     let reached = Rc::new(Cell::new(0));
     let count = || {
@@ -148,6 +157,28 @@ fn mouse_does_not_reach_the_terminal_behind_the_paste_question() {
     cx.simulate_keystrokes("x");
 
     assert_eq!(reached.get(), 0);
+}
+
+#[test]
+fn every_key_in_the_list_works() {
+    let mut cx = TestAppContext::single();
+    let window = open_window(&mut cx);
+
+    window
+        .update(&mut cx, |view, window, cx| {
+            view.shortcuts.font_larger = ["+", "=", "add"].map(shortcut).into();
+            for key in ["ctrl-+", "ctrl-=", "ctrl-add"] {
+                view.text.font_size = px(14.);
+                let press = KeyDownEvent {
+                    keystroke: gpui::Keystroke::parse(key).unwrap(),
+                    is_held: false,
+                    prefer_character_input: false,
+                };
+                view.key_down(&press, window, cx);
+                assert_eq!(view.text.font_size, px(28.), "{key}");
+            }
+        })
+        .unwrap();
 }
 
 fn empty_capture() -> Capture {
@@ -203,16 +234,17 @@ fn open_window(cx: &mut TestAppContext) -> WindowHandle<TerminalView> {
         middle_click_paste: false,
         selecting: None,
         autoscroll: None,
+        autoscroll_interval: Duration::from_millis(50),
         shortcuts: Shortcuts {
-            font_larger: shortcut("+"),
-            font_smaller: shortcut("-"),
-            font_reset: shortcut("0"),
-            page_up: shortcut("pageup"),
-            page_down: shortcut("pagedown"),
-            top: shortcut("home"),
-            bottom: shortcut("end"),
-            copy: shortcut("c"),
-            paste: shortcut("v"),
+            font_larger: vec![shortcut("+")],
+            font_smaller: vec![shortcut("-")],
+            font_reset: vec![shortcut("0")],
+            page_up: vec![shortcut("pageup")],
+            page_down: vec![shortcut("pagedown")],
+            top: vec![shortcut("home")],
+            bottom: vec![shortcut("end")],
+            copy: vec![shortcut("c")],
+            paste: vec![shortcut("v")],
         },
         session: None,
         wake: None,

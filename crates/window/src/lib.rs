@@ -1,5 +1,7 @@
 use std::{ops::Range, time::Duration};
 
+mod question;
+
 use async_channel::Receiver;
 use gpui::{
     App, Bounds, ClipboardItem, Context, DispatchPhase, Entity, FocusHandle, Font, Hsla,
@@ -13,32 +15,34 @@ use vt::{
 
 // GPUI reports one notch of a wheel as this many lines.
 const LINES_PER_NOTCH: f32 = 3.;
-// The time between two lines while dragging past the edge.
-const AUTOSCROLL_INTERVAL: Duration = Duration::from_millis(50);
 
 pub struct Style {
     pub font_family: String,
     pub font_size: f32,
     pub underline_thickness: f32,
     pub faint: f32,
+    pub foreground: u32,
     pub background: u32,
+    pub selection: u32,
     pub font_step: f32,
     pub wheel_lines: f32,
     pub copy_on_select: bool,
+    /// The time between two lines while dragging past the edge.
+    pub autoscroll_interval: Duration,
     pub middle_click_paste: bool,
     pub shortcuts: Shortcuts,
 }
 
 pub struct Shortcuts {
-    pub font_larger: Shortcut,
-    pub font_smaller: Shortcut,
-    pub font_reset: Shortcut,
-    pub page_up: Shortcut,
-    pub page_down: Shortcut,
-    pub top: Shortcut,
-    pub bottom: Shortcut,
-    pub copy: Shortcut,
-    pub paste: Shortcut,
+    pub font_larger: Vec<Shortcut>,
+    pub font_smaller: Vec<Shortcut>,
+    pub font_reset: Vec<Shortcut>,
+    pub page_up: Vec<Shortcut>,
+    pub page_down: Vec<Shortcut>,
+    pub top: Vec<Shortcut>,
+    pub bottom: Vec<Shortcut>,
+    pub copy: Vec<Shortcut>,
+    pub paste: Vec<Shortcut>,
 }
 
 pub struct Shortcut {
@@ -58,6 +62,10 @@ impl Shortcut {
             && self.shift == modifiers.shift
             && self.platform == modifiers.platform
     }
+}
+
+fn pressed(shortcuts: &[Shortcut], keystroke: &Keystroke) -> bool {
+    shortcuts.iter().any(|shortcut| shortcut.matches(keystroke))
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -102,6 +110,7 @@ struct TerminalView {
     /// Where the mouse was last, while its button selects.
     selecting: Option<Pointer>,
     autoscroll: Option<Task<()>>,
+    autoscroll_interval: Duration,
     shortcuts: Shortcuts,
     session: Option<Session>,
     wake: Option<Task<()>>,
@@ -147,9 +156,9 @@ impl TerminalView {
                 self.resize(self.grid_size(window));
                 cx.notify();
             }
-        } else if self.shortcuts.copy.matches(&event.keystroke) {
+        } else if pressed(&self.shortcuts.copy, &event.keystroke) {
             self.copy(cx);
-        } else if self.shortcuts.paste.matches(&event.keystroke) {
+        } else if pressed(&self.shortcuts.paste, &event.keystroke) {
             self.paste(cx.read_from_clipboard(), window, cx);
         } else if let Some(scroll) = self.shortcut_scroll(&event.keystroke) {
             self.scroll(scroll, cx);
@@ -208,7 +217,7 @@ impl TerminalView {
             if !self.select(Select::Drag(at), cx) {
                 self.autoscroll = None;
             } else if self.autoscroll.is_none() {
-                self.autoscroll = Some(scroll_along(cx));
+                self.autoscroll = Some(scroll_along(self.autoscroll_interval, cx));
             }
         }
     }
@@ -297,13 +306,13 @@ impl TerminalView {
 
     fn shortcut_scroll(&self, keystroke: &Keystroke) -> Option<Scroll> {
         let shortcuts = &self.shortcuts;
-        if shortcuts.page_up.matches(keystroke) {
+        if pressed(&shortcuts.page_up, keystroke) {
             Some(Scroll::PageUp)
-        } else if shortcuts.page_down.matches(keystroke) {
+        } else if pressed(&shortcuts.page_down, keystroke) {
             Some(Scroll::PageDown)
-        } else if shortcuts.top.matches(keystroke) {
+        } else if pressed(&shortcuts.top, keystroke) {
             Some(Scroll::Top)
-        } else if shortcuts.bottom.matches(keystroke) {
+        } else if pressed(&shortcuts.bottom, keystroke) {
             Some(Scroll::Bottom)
         } else {
             None
@@ -312,11 +321,11 @@ impl TerminalView {
 
     fn shortcut_font_size(&self, keystroke: &Keystroke) -> Option<Pixels> {
         let shortcuts = &self.shortcuts;
-        if shortcuts.font_larger.matches(keystroke) {
+        if pressed(&shortcuts.font_larger, keystroke) {
             Some(self.text.font_size + self.font_step)
-        } else if shortcuts.font_smaller.matches(keystroke) {
+        } else if pressed(&shortcuts.font_smaller, keystroke) {
             Some(self.text.font_size - self.font_step)
-        } else if shortcuts.font_reset.matches(keystroke) {
+        } else if pressed(&shortcuts.font_reset, keystroke) {
             Some(self.configured_font_size)
         } else {
             None
@@ -443,7 +452,8 @@ fn text_color(frame: &Frame, row: usize, column: usize, faint: f32) -> Hsla {
     let cell = &frame.rows[row][column];
     let under_block = frame.cursor.is_some_and(|cursor| {
         cursor.shape == CursorShape::Block
-            && (cursor.row as usize, cursor.column as usize) == (row, column)
+            && cursor.row as usize == row
+            && (cursor.column..cursor.column + cursor.width).contains(&(column as u16))
     });
     let mut color = rgb(if under_block {
         cell.background
@@ -592,7 +602,7 @@ fn draw_cursor(cursor: &Cursor, cell: Size<Pixels>, bounds: Bounds<Pixels>, wind
     let column = cursor.column as usize;
     let mut area = grid_area(
         cursor.row as usize,
-        column..column + 1,
+        column..column + cursor.width as usize,
         cell,
         bounds,
         window,
@@ -639,6 +649,16 @@ fn cell_size(style: &TextStyle, window: &Window) -> Size<Pixels> {
 
 pub fn run(style: Style, start: impl FnOnce(GridSize) -> Session + 'static) {
     gpui_platform::application().run(move |cx: &mut App| {
+        question::use_our_own(
+            question::Style {
+                font: font(style.font_family.clone()),
+                font_size: px(style.font_size),
+                foreground: style.foreground,
+                background: style.background,
+                selection: style.selection,
+            },
+            cx,
+        );
         let window = cx.open_window(WindowOptions::default(), move |window, cx| {
             cx.new(|cx| {
                 let focus = cx.focus_handle();
@@ -668,6 +688,7 @@ pub fn run(style: Style, start: impl FnOnce(GridSize) -> Session + 'static) {
                     middle_click_paste: style.middle_click_paste,
                     selecting: None,
                     autoscroll: None,
+                    autoscroll_interval: style.autoscroll_interval,
                     shortcuts: style.shortcuts,
                     session: None,
                     wake: None,
@@ -697,10 +718,10 @@ fn redraw_after(time: Duration, cx: &mut Context<TerminalView>) -> Task<()> {
     })
 }
 
-fn scroll_along(cx: &mut Context<TerminalView>) -> Task<()> {
+fn scroll_along(interval: Duration, cx: &mut Context<TerminalView>) -> Task<()> {
     cx.spawn(async move |view, cx| {
         loop {
-            cx.background_executor().timer(AUTOSCROLL_INTERVAL).await;
+            cx.background_executor().timer(interval).await;
             let more = view.update(cx, |view, cx| {
                 let more = view
                     .selecting

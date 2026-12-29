@@ -37,6 +37,8 @@ pub struct Colors {
     pub bright: [u32; 8],
     #[serde(deserialize_with = "hex_color")]
     pub selection: u32,
+    #[serde(deserialize_with = "hex_color")]
+    pub selection_text: u32,
 }
 
 #[derive(Debug, Deserialize, PartialEq)]
@@ -80,6 +82,7 @@ pub struct Selection {
     pub copy_on_select: bool,
     pub clear_on_typing: bool,
     pub word_separators: String,
+    pub scroll_milliseconds: u64,
 }
 
 #[derive(Debug, Deserialize, PartialEq)]
@@ -98,24 +101,24 @@ pub enum PasteConfirm {
 
 #[derive(Debug, Deserialize)]
 pub struct Shortcuts {
-    #[serde(deserialize_with = "shortcut")]
-    pub font_larger: Shortcut,
-    #[serde(deserialize_with = "shortcut")]
-    pub font_smaller: Shortcut,
-    #[serde(deserialize_with = "shortcut")]
-    pub font_reset: Shortcut,
-    #[serde(deserialize_with = "shortcut")]
-    pub page_up: Shortcut,
-    #[serde(deserialize_with = "shortcut")]
-    pub page_down: Shortcut,
-    #[serde(deserialize_with = "shortcut")]
-    pub top: Shortcut,
-    #[serde(deserialize_with = "shortcut")]
-    pub bottom: Shortcut,
-    #[serde(deserialize_with = "shortcut")]
-    pub copy: Shortcut,
-    #[serde(deserialize_with = "shortcut")]
-    pub paste: Shortcut,
+    #[serde(deserialize_with = "shortcuts")]
+    pub font_larger: Vec<Shortcut>,
+    #[serde(deserialize_with = "shortcuts")]
+    pub font_smaller: Vec<Shortcut>,
+    #[serde(deserialize_with = "shortcuts")]
+    pub font_reset: Vec<Shortcut>,
+    #[serde(deserialize_with = "shortcuts")]
+    pub page_up: Vec<Shortcut>,
+    #[serde(deserialize_with = "shortcuts")]
+    pub page_down: Vec<Shortcut>,
+    #[serde(deserialize_with = "shortcuts")]
+    pub top: Vec<Shortcut>,
+    #[serde(deserialize_with = "shortcuts")]
+    pub bottom: Vec<Shortcut>,
+    #[serde(deserialize_with = "shortcuts")]
+    pub copy: Vec<Shortcut>,
+    #[serde(deserialize_with = "shortcuts")]
+    pub paste: Vec<Shortcut>,
 }
 
 #[derive(Debug, Default)]
@@ -149,8 +152,11 @@ fn thickness<'de, D: Deserializer<'de>>(deserializer: D) -> Result<f32, D::Error
     }
 }
 
-fn shortcut<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Shortcut, D::Error> {
-    parse_shortcut(&String::deserialize(deserializer)?).map_err(D::Error::custom)
+fn shortcuts<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Vec<Shortcut>, D::Error> {
+    Vec::<String>::deserialize(deserializer)?
+        .iter()
+        .map(|text| parse_shortcut(text).map_err(D::Error::custom))
+        .collect()
 }
 
 fn parse_shortcut(text: &str) -> Result<Shortcut, String> {
@@ -182,6 +188,10 @@ fn key_name(name: &str) -> Result<String, String> {
     match name {
         "plus" => Ok("+".into()),
         "minus" => Ok("-".into()),
+        "equal" => Ok("=".into()),
+        // The names the window reports for the number pad.
+        "numpad_plus" => Ok("add".into()),
+        "numpad_minus" => Ok("subtract".into()),
         "space" | "enter" | "backspace" | "tab" | "escape" | "up" | "down" | "left" | "right"
         | "home" | "end" | "pageup" | "pagedown" | "insert" | "delete" | "f1" | "f2" | "f3"
         | "f4" | "f5" | "f6" | "f7" | "f8" | "f9" | "f10" | "f11" | "f12" => Ok(name.into()),

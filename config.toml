@@ -11,6 +11,7 @@ background = "#1e222a"
 normal = ["#3b4252", "#bf616a", "#a3be8c", "#ebcb8b", "#81a1c1", "#b48ead", "#88c0d0", "#e5e9f0"]
 bright = ["#4c566a", "#bf616a", "#a3be8c", "#ebcb8b", "#81a1c1", "#b48ead", "#8fbcbb", "#eceff4"]
 selection = "#434c5e"
+selection_text = "#eceff4"
 
 [cursor]
 shape = "block"
@@ -36,17 +37,18 @@ confirm = "unsafe"     # ask before several lines: always, never or unsafe
 middle_click = true    # paste the selected text
 
 [shortcuts]
-font_larger = "ctrl-plus"
-font_smaller = "ctrl-minus"
-font_reset = "ctrl-0"
-page_up = "shift-pageup"
-page_down = "shift-pagedown"
-top = "shift-home"
-bottom = "shift-end"
-copy = "ctrl-shift-c"
-paste = "ctrl-shift-v"
+font_larger = ["ctrl-plus", "ctrl-equal", "ctrl-numpad_plus"]
+font_smaller = ["ctrl-minus", "ctrl-numpad_minus"]
+font_reset = ["ctrl-0"]
+page_up = ["shift-pageup"]
+page_down = ["shift-pagedown"]
+top = ["shift-home"]
+bottom = ["shift-end"]
+copy = ["ctrl-shift-c"]
+paste = ["ctrl-shift-v"]
 
 [selection]
 copy_on_select = false
 clear_on_typing = true
 word_separators = " \t'\"`|:;,()[]{}<>"
+scroll_milliseconds = 50  # one line while selecting past the edge
