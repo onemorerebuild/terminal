@@ -4,9 +4,11 @@ mod shared;
 
 use std::sync::mpsc::Sender;
 
-use libghostty_vt::{Terminal, color::Rgb, effect::OnPtyWrite, error::Result};
+use libghostty_vt::{
+    Terminal, color::Rgb, effect::OnPtyWrite, error::Result, terminal::CursorStyle,
+};
 
-pub use frame::{Camera, Cell, Frame, Position};
+pub use frame::{Camera, Cell, Cursor, CursorShape, Frame};
 pub use keyboard::{KeyPress, Keyboard};
 pub use shared::SharedVt;
 
@@ -14,10 +16,14 @@ pub struct Vt {
     terminal: Terminal<'static>,
 }
 
-pub struct Colors {
+pub struct Theme {
     pub foreground: u32,
     pub background: u32,
+    pub cursor_color: u32,
+    pub cursor_shape: CursorShape,
 }
+
+const USE_DEFAULT_CURSOR: &[u8] = b"\x1b[0 q";
 
 struct Replies(Sender<Vec<u8>>);
 
@@ -28,14 +34,17 @@ impl OnPtyWrite for Replies {
 }
 
 impl Vt {
-    pub fn new(rows: u16, columns: u16, colors: Colors, replies: Sender<Vec<u8>>) -> Result<Self> {
+    pub fn new(rows: u16, columns: u16, theme: Theme, replies: Sender<Vec<u8>>) -> Result<Self> {
         let mut terminal = Terminal::new(columns, rows)?;
         terminal
             .register_effects(Replies(replies))?
             .with_on_pty_write()?;
         terminal
-            .set_default_fg_color(Some(color_from_u32(colors.foreground)))?
-            .set_default_bg_color(Some(color_from_u32(colors.background)))?;
+            .set_default_fg_color(Some(color_from_u32(theme.foreground)))?
+            .set_default_bg_color(Some(color_from_u32(theme.background)))?
+            .set_default_cursor_color(Some(color_from_u32(theme.cursor_color)))?
+            .set_default_cursor_style(CursorStyle::from(theme.cursor_shape))?;
+        terminal.vt_write(USE_DEFAULT_CURSOR);
         Ok(Self { terminal })
     }
 

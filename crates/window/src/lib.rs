@@ -1,9 +1,9 @@
 use async_channel::Receiver;
 use gpui::{
     App, Bounds, Context, FocusHandle, Font, KeyDownEvent, Pixels, Size, TextAlign, TextRun,
-    Window, WindowOptions, canvas, div, font, point, prelude::*, px, rgb,
+    Window, WindowOptions, canvas, div, fill, font, point, prelude::*, px, rgb,
 };
-use vt::{Frame, KeyPress};
+use vt::{Cursor, CursorShape, Frame, KeyPress};
 
 pub struct Style {
     pub font_family: String,
@@ -97,7 +97,7 @@ impl Render for TerminalView {
                     |_, _, _| {},
                     move |bounds, _, window, cx| {
                         if let Some(frame) = frame {
-                            draw_text(&frame, &font, font_size, bounds, window, cx);
+                            draw_frame(&frame, &font, font_size, bounds, window, cx);
                         }
                     },
                 )
@@ -106,7 +106,7 @@ impl Render for TerminalView {
     }
 }
 
-fn draw_text(
+fn draw_frame(
     frame: &Frame,
     font: &Font,
     font_size: Pixels,
@@ -115,16 +115,28 @@ fn draw_text(
     cx: &mut App,
 ) {
     let size = cell_size(font, font_size, window);
+    if let Some(cursor) = &frame.cursor {
+        draw_cursor(cursor, size, bounds, window);
+    }
 
     for (row, cells) in frame.rows.iter().enumerate() {
         for (column, cell) in cells.iter().enumerate() {
             if cell.text.is_empty() {
                 continue;
             }
+            let under_block = frame.cursor.is_some_and(|cursor| {
+                cursor.shape == CursorShape::Block
+                    && (cursor.row as usize, cursor.column as usize) == (row, column)
+            });
+            let color = if under_block {
+                cell.background
+            } else {
+                cell.foreground
+            };
             let run = TextRun {
                 len: cell.text.len(),
                 font: font.clone(),
-                color: rgb(cell.foreground).into(),
+                color: rgb(color).into(),
                 background_color: None,
                 underline: None,
                 strikethrough: None,
@@ -138,6 +150,25 @@ fn draw_text(
                 .unwrap();
         }
     }
+}
+
+fn draw_cursor(cursor: &Cursor, cell: Size<Pixels>, bounds: Bounds<Pixels>, window: &mut Window) {
+    let thickness = (cell.width / 8.).max(px(1.));
+    let mut origin = bounds.origin
+        + point(
+            cell.width * cursor.column as f32,
+            cell.height * cursor.row as f32,
+        );
+    let mut size = cell;
+    match cursor.shape {
+        CursorShape::Block => {}
+        CursorShape::Bar => size.width = thickness,
+        CursorShape::Underline => {
+            origin.y += cell.height - thickness;
+            size.height = thickness;
+        }
+    }
+    window.paint_quad(fill(Bounds { origin, size }, rgb(cursor.color)));
 }
 
 fn cell_size(font: &Font, font_size: Pixels, window: &Window) -> Size<Pixels> {

@@ -9,6 +9,10 @@ const VALID: &str = r##"
     foreground = "#d8dee9"
     background = "#1e222a"
 
+    [cursor]
+    shape = "bar"
+    color = "#d8dee9"
+
     [shell]
     program = "zsh"
     term = "xterm-256color"
@@ -34,6 +38,24 @@ fn reads_colors() {
         background: 0x1e222a,
     };
     assert_eq!(settings.colors, expected);
+}
+
+#[test]
+fn reads_cursor() {
+    let settings = parse(VALID).unwrap();
+
+    let expected = Cursor {
+        shape: CursorShape::Bar,
+        color: 0xd8dee9,
+    };
+    assert_eq!(settings.cursor, expected);
+}
+
+#[test]
+fn invalid_cursor_shape_is_named() {
+    let error = parse(&VALID.replace("\"bar\"", "\"circle\"")).unwrap_err();
+
+    assert!(error.contains("unknown variant `circle`"), "{error}");
 }
 
 #[test]
