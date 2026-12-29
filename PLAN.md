@@ -32,7 +32,7 @@ After version 1: themes, images, input methods, and the replacement for tmux.
 |---|---|
 | `pty` | Unit tests, with a real PTY |
 | `vt` | Unit tests: bytes in, terminal state out |
-| `window` | Human |
+| `window` | Human, and unit tests for keys, the mouse and closing |
 | `terminal` | Human |
 
 - Unit tests are in `src/tests.rs` of each crate.
