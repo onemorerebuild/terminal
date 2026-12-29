@@ -2,7 +2,10 @@ use std::{
     env,
     path::PathBuf,
     process,
-    sync::{Arc, mpsc::channel},
+    sync::{
+        Arc,
+        mpsc::{Receiver, channel},
+    },
     thread,
 };
 
@@ -28,7 +31,8 @@ fn start_session(settings: &Settings, size: GridSize) -> Session {
         foreground: settings.colors.foreground,
         background: settings.colors.background,
     };
-    let vt = Vt::new(size.rows, size.columns, colors, channel().0).unwrap();
+    let (input_sender, input) = channel();
+    let vt = Vt::new(size.rows, size.columns, colors, input_sender).unwrap();
     let vt = SharedVt::new(vt);
 
     let (pty, shell) = pty::open().unwrap();
@@ -42,6 +46,10 @@ fn start_session(settings: &Settings, size: GridSize) -> Session {
     thread::spawn({
         let (pty, vt) = (pty.clone(), vt.clone());
         move || read_output(&pty, &vt, &redraw_sender)
+    });
+    thread::spawn({
+        let pty = pty.clone();
+        move || write_input(&pty, &input)
     });
 
     let mut camera = Camera::new().unwrap();
@@ -67,6 +75,14 @@ fn read_output(pty: &Pty, vt: &SharedVt, redraw: &Sender<()>) {
         }
         vt.write(&buffer[..length]);
         let _ = redraw.try_send(());
+    }
+}
+
+fn write_input(pty: &Pty, input: &Receiver<Vec<u8>>) {
+    for bytes in input {
+        if pty.write(&bytes).is_err() {
+            break;
+        }
     }
 }
 
