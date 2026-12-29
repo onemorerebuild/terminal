@@ -36,11 +36,16 @@ const VALID: &str = r##"
     top = "shift-home"
     bottom = "shift-end"
     copy = "ctrl-shift-c"
+    paste = "ctrl-shift-v"
 
     [selection]
     copy_on_select = false
     clear_on_typing = true
     word_separators = " \t'\"`|:;,()[]{}<>"
+
+    [paste]
+    confirm = "unsafe"
+    middle_click = true
 
     [scrollback]
     lines = 10000

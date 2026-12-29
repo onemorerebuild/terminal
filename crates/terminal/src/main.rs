@@ -13,7 +13,7 @@ use std::{
 use async_channel::Sender;
 use pty::Pty;
 use settings::Settings;
-use vt::{CursorShape, Keyboard, Scrollback, Selector, SharedVt, Theme, Vt};
+use vt::{CursorShape, Keyboard, PasteConfirm, Scrollback, Selector, SharedVt, Theme, Vt};
 use window::{GridSize, Session, Shortcut, Shortcuts, Style};
 
 fn main() {
@@ -28,6 +28,7 @@ fn main() {
         font_step: settings.font.step,
         wheel_lines: f32::from(settings.scrollback.wheel_lines),
         copy_on_select: settings.selection.copy_on_select,
+        middle_click_paste: settings.paste.middle_click,
         shortcuts: Shortcuts {
             font_larger: shortcut(&settings.shortcuts.font_larger),
             font_smaller: shortcut(&settings.shortcuts.font_smaller),
@@ -37,6 +38,7 @@ fn main() {
             top: shortcut(&settings.shortcuts.top),
             bottom: shortcut(&settings.shortcuts.bottom),
             copy: shortcut(&settings.shortcuts.copy),
+            paste: shortcut(&settings.shortcuts.paste),
         },
     };
     window::run(style, move |size| start_session(&settings, size));
@@ -116,6 +118,11 @@ fn start_session(settings: &Settings, size: GridSize) -> Session {
     let mut wheel_keyboard = Keyboard::new().unwrap();
     let mut selector = Selector::new(&settings.selection.word_separators).unwrap();
     let clear_on_typing = settings.selection.clear_on_typing;
+    let confirm = match settings.paste.confirm {
+        settings::PasteConfirm::Always => PasteConfirm::Always,
+        settings::PasteConfirm::Never => PasteConfirm::Never,
+        settings::PasteConfirm::Unsafe => PasteConfirm::Unsafe,
+    };
     Session {
         capture: Box::new({
             let vt = vt.clone();
@@ -153,7 +160,22 @@ fn start_session(settings: &Settings, size: GridSize) -> Session {
             let vt = vt.clone();
             move |select| selector.select(vt.lock(), select).unwrap()
         }),
-        selected_text: Box::new(move || vt.lock().selected_text().unwrap()),
+        selected_text: Box::new({
+            let vt = vt.clone();
+            move || vt.lock().selected_text().unwrap()
+        }),
+        paste_needs_confirmation: Box::new({
+            let vt = vt.clone();
+            move |text| vt.lock().paste_needs_confirmation(text, confirm).unwrap()
+        }),
+        paste: Box::new(move |text| {
+            let mut vt = vt.lock();
+            vt.typed();
+            if clear_on_typing {
+                vt.clear_selection().unwrap();
+            }
+            vt.paste(text).unwrap();
+        }),
         redraw,
         exit,
     }

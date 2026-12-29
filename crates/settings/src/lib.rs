@@ -11,6 +11,7 @@ pub struct Settings {
     pub drawing: Drawing,
     pub scrollback: Scrollback,
     pub selection: Selection,
+    pub paste: Paste,
     pub shortcuts: Shortcuts,
 }
 
@@ -81,6 +82,20 @@ pub struct Selection {
     pub word_separators: String,
 }
 
+#[derive(Debug, Deserialize, PartialEq)]
+pub struct Paste {
+    pub confirm: PasteConfirm,
+    pub middle_click: bool,
+}
+
+#[derive(Debug, Clone, Copy, Deserialize, PartialEq)]
+#[serde(rename_all = "lowercase")]
+pub enum PasteConfirm {
+    Always,
+    Never,
+    Unsafe,
+}
+
 #[derive(Debug, Deserialize)]
 pub struct Shortcuts {
     #[serde(deserialize_with = "shortcut")]
@@ -99,6 +114,8 @@ pub struct Shortcuts {
     pub bottom: Shortcut,
     #[serde(deserialize_with = "shortcut")]
     pub copy: Shortcut,
+    #[serde(deserialize_with = "shortcut")]
+    pub paste: Shortcut,
 }
 
 #[derive(Debug, Default)]

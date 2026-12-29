@@ -31,6 +31,10 @@ bottom_on_typing = true
 bottom_on_output = false
 wheel_as_arrows = true
 
+[paste]
+confirm = "unsafe"     # ask before several lines: always, never or unsafe
+middle_click = true    # paste the selected text
+
 [shortcuts]
 font_larger = "ctrl-plus"
 font_smaller = "ctrl-minus"
@@ -40,6 +44,7 @@ page_down = "shift-pagedown"
 top = "shift-home"
 bottom = "shift-end"
 copy = "ctrl-shift-c"
+paste = "ctrl-shift-v"
 
 [selection]
 copy_on_select = false

@@ -75,6 +75,8 @@ fn busy_program_is_looked_at_again_after_the_wait() {
         scroll: Box::new(|_| {}),
         select: Box::new(|_| false),
         selected_text: Box::new(|| None),
+        paste_needs_confirmation: Box::new(|_| false),
+        paste: Box::new(|_| {}),
         redraw: async_channel::bounded(1).1,
         exit: async_channel::bounded(1).1,
     };
@@ -136,6 +138,7 @@ fn open_window(cx: &mut TestAppContext) -> WindowHandle<TerminalView> {
         wheel_lines: 3.,
         wheel_rest: 0.,
         copy_on_select: false,
+        middle_click_paste: false,
         selecting: None,
         autoscroll: None,
         shortcuts: Shortcuts {
@@ -147,6 +150,7 @@ fn open_window(cx: &mut TestAppContext) -> WindowHandle<TerminalView> {
             top: shortcut("home"),
             bottom: shortcut("end"),
             copy: shortcut("c"),
+            paste: shortcut("v"),
         },
         session: None,
         wake: None,
