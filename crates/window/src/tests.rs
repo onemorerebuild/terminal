@@ -181,6 +181,38 @@ fn every_key_in_the_list_works() {
         .unwrap();
 }
 
+#[test]
+fn one_notch_of_the_wheel_is_one_event_for_the_program() {
+    let mut cx = TestAppContext::single();
+    let window = open_window(&mut cx);
+    let events = Rc::new(Cell::new(0));
+    let session = Session {
+        program_takes_mouse: Box::new(|| true),
+        mouse: Box::new({
+            let events = events.clone();
+            move |_| events.set(events.get() + 1)
+        }),
+        ..session()
+    };
+
+    window
+        .update(&mut cx, |view, window, cx| {
+            view.size = Some(GridSize {
+                rows: 24,
+                columns: 80,
+            });
+            view.session = Some(session);
+            let notch = ScrollEvent {
+                delta: ScrollDelta::Lines(point(0., LINES_PER_NOTCH)),
+                ..Default::default()
+            };
+            view.wheel(&notch, window, cx);
+        })
+        .unwrap();
+
+    assert_eq!(events.get(), 1);
+}
+
 fn empty_capture() -> Capture {
     Capture {
         frame: Frame {
@@ -197,7 +229,8 @@ fn session() -> Session {
         resize: Box::new(|_| {}),
         press_key: Box::new(|_| {}),
         scroll: Box::new(|_| {}),
-        mouse: Box::new(|_| false),
+        program_takes_mouse: Box::new(|| false),
+        mouse: Box::new(|_| {}),
         select: Box::new(|_| false),
         selected_text: Box::new(|| None),
         paste_needs_confirmation: Box::new(|_| false),

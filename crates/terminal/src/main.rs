@@ -165,16 +165,15 @@ fn start_session(settings: &Settings, size: GridSize) -> Session {
                 let _ = input_sender.send(bytes);
             }
         }),
+        program_takes_mouse: Box::new({
+            let vt = vt.clone();
+            move || programs && vt.lock().program_takes_mouse().unwrap()
+        }),
         mouse: Box::new({
             let (vt, input_sender) = (vt.clone(), input_sender.clone());
             move |event| {
-                if !programs {
-                    return false;
-                }
                 let bytes = mouse.encode(vt.lock(), &event).unwrap();
-                let taken = bytes.is_some();
-                let _ = input_sender.send(bytes.unwrap_or_default());
-                taken
+                let _ = input_sender.send(bytes);
             }
         }),
         scroll: Box::new({

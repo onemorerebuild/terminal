@@ -103,8 +103,8 @@ pub struct Session {
     pub resize: Box<dyn FnMut(GridSize)>,
     pub press_key: Box<dyn FnMut(KeyPress)>,
     pub scroll: Box<dyn FnMut(Scroll)>,
-    /// Returns whether the program takes the mouse.
-    pub mouse: Box<dyn FnMut(MouseEvent) -> bool>,
+    pub program_takes_mouse: Box<dyn FnMut() -> bool>,
+    pub mouse: Box<dyn FnMut(MouseEvent)>,
     /// Returns whether ticks are needed to scroll along.
     pub select: Box<dyn FnMut(Select) -> bool>,
     pub selected_text: Box<dyn FnMut() -> Option<String>>,
@@ -129,7 +129,7 @@ struct TerminalView {
     configured_font_size: Pixels,
     font_step: Pixels,
     wheel_lines: f32,
-    /// The part of a line the wheel has turned, but not scrolled yet.
+    /// The part of a step the wheel has turned, but not scrolled yet.
     wheel_rest: f32,
     copy_on_select: bool,
     middle_click_paste: bool,
@@ -207,37 +207,42 @@ impl TerminalView {
     }
 
     fn wheel(&mut self, event: &ScrollEvent, window: &Window, cx: &mut Context<Self>) {
-        let lines = match event.delta {
-            ScrollDelta::Lines(delta) => delta.y / LINES_PER_NOTCH * self.wheel_lines,
+        let for_program = self.is_for_program(event.modifiers);
+        // A program chooses itself how far one notch scrolls.
+        let steps_per_notch = if for_program { 1. } else { self.wheel_lines };
+        let steps = match event.delta {
+            ScrollDelta::Lines(delta) => delta.y / LINES_PER_NOTCH * steps_per_notch,
             ScrollDelta::Pixels(delta) => delta.y / cell_size(&self.text, window).height,
         };
-        let turned = self.wheel_rest + lines;
+        let turned = self.wheel_rest + steps;
         self.wheel_rest = turned.fract();
         // The wheel counts up as positive, scrolling counts it as negative.
         let whole = -turned.trunc() as isize;
-        if whole != 0 && !self.wheel_to_program(whole, event, window) {
+        if for_program {
+            self.wheel_to_program(whole, event, window);
+        } else if whole != 0 {
             self.scroll(Scroll::Wheel(whole), cx);
         }
     }
 
-    fn wheel_to_program(&mut self, lines: isize, event: &ScrollEvent, window: &Window) -> bool {
-        if self.select_modifier.held(event.modifiers) {
-            return false;
-        }
-        let button = if lines < 0 {
+    fn is_for_program(&mut self, modifiers: Modifiers) -> bool {
+        !self.select_modifier.held(modifiers)
+            && self
+                .session
+                .as_mut()
+                .is_some_and(|session| (session.program_takes_mouse)())
+    }
+
+    fn wheel_to_program(&mut self, steps: isize, event: &ScrollEvent, window: &Window) {
+        let button = if steps < 0 {
             vt::MouseButton::WheelUp
         } else {
             vt::MouseButton::WheelDown
         };
-        (0..lines.unsigned_abs()).all(|_| {
-            self.report(
-                MouseAction::Press,
-                button,
-                event.position,
-                event.modifiers,
-                window,
-            )
-        })
+        let (position, modifiers) = (event.position, event.modifiers);
+        for _ in 0..steps.unsigned_abs() {
+            self.report(MouseAction::Press, button, position, modifiers, window);
+        }
     }
 
     fn report(
@@ -247,12 +252,12 @@ impl TerminalView {
         position: Point<Pixels>,
         modifiers: Modifiers,
         window: &Window,
-    ) -> bool {
+    ) {
         let Some(at) = self.pointer(position, window) else {
-            return false;
+            return;
         };
         let Some(session) = &mut self.session else {
-            return false;
+            return;
         };
         (session.mouse)(MouseEvent {
             action,
@@ -262,7 +267,7 @@ impl TerminalView {
             control: modifiers.control,
             alt: modifiers.alt,
             shift: modifiers.shift,
-        })
+        });
     }
 
     fn scroll(&mut self, scroll: Scroll, cx: &mut Context<Self>) {
@@ -276,10 +281,9 @@ impl TerminalView {
         let Some(button) = program_button(event.button) else {
             return;
         };
-        let (position, modifiers) = (event.position, event.modifiers);
-        if !self.select_modifier.held(modifiers)
-            && self.report(MouseAction::Press, button, position, modifiers, window)
-        {
+        if self.is_for_program(event.modifiers) {
+            let (position, modifiers) = (event.position, event.modifiers);
+            self.report(MouseAction::Press, button, position, modifiers, window);
             self.held.push(button);
         } else if event.button == MouseButton::Left {
             self.start_selecting(event, window, cx);

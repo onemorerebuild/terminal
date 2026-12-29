@@ -3,7 +3,6 @@ use std::ops::Deref;
 use libghostty_vt::{
     error::Result,
     key::Mods,
-    mode::Mode,
     mouse::{Action, Button, Encoder, EncoderSize, Event, Position},
 };
 
@@ -47,21 +46,9 @@ impl Mouse {
         Ok(Self { encoder })
     }
 
-    /// `None` when the program does not ask for the mouse. The bytes can be empty, for an event
-    /// the program did not ask for.
-    pub fn encode(
-        &mut self,
-        vt: impl Deref<Target = Vt>,
-        event: &MouseEvent,
-    ) -> Result<Option<Vec<u8>>> {
+    /// The bytes are empty for an event the program does not ask for.
+    pub fn encode(&mut self, vt: impl Deref<Target = Vt>, event: &MouseEvent) -> Result<Vec<u8>> {
         let terminal = &vt.terminal;
-        let asked = terminal.mode(Mode::X10_MOUSE)?
-            || terminal.mode(Mode::NORMAL_MOUSE)?
-            || terminal.mode(Mode::BUTTON_MOUSE)?
-            || terminal.mode(Mode::ANY_MOUSE)?;
-        if !asked {
-            return Ok(None);
-        }
         // The position is in cells, so a cell is one pixel.
         let size = EncoderSize {
             screen_width: terminal.cols()?.into(),
@@ -101,6 +88,22 @@ impl Mouse {
 
         let mut bytes = Vec::new();
         self.encoder.encode_to_vec(&encoded, &mut bytes)?;
-        Ok(Some(bytes))
+        Ok(bytes)
+    }
+}
+
+impl Vt {
+    // The modes can still say yes after a program stopped asking. The encoder knows better, and
+    // every program that asks gets a left click.
+    pub fn program_takes_mouse(&self) -> Result<bool> {
+        let mut click = Event::new()?;
+        click
+            .set_action(Action::Press)
+            .set_button(Some(Button::Left));
+        let mut bytes = Vec::new();
+        Encoder::new()?
+            .set_options_from_terminal(&self.terminal)
+            .encode_to_vec(&click, &mut bytes)?;
+        Ok(!bytes.is_empty())
     }
 }

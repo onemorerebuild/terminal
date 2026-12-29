@@ -41,7 +41,7 @@ Resize:  window -> vt and pty
 ```
 
 - `pty` only passes on raw bytes.
-- `vt` turns output into terminal state, and keys into bytes.
+- `vt` turns output into terminal state, and keys and the mouse into bytes.
 - `window` draws a copy of one frame, taken from `vt`.
 - When a program starts drawing, `vt` keeps the last complete frame and gives that one until the program is done.
 - `terminal` connects the crates. Only `window` uses another crate: the types `Frame`, `Capture`, `KeyPress`, `Scroll`, `Select`, `Pointer`, `MouseEvent`, `MouseAction` and `MouseButton` of `vt`.
