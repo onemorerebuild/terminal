@@ -1,16 +1,16 @@
-use std::{iter, ops::Range, time::Duration};
+use std::{iter, ops::Range, slice, time::Duration};
 
 mod boxes;
 mod question;
 
 use async_channel::Receiver;
 use gpui::{
-    App, BorderStyle, Bounds, ClipboardItem, Context, CursorHideMode, DispatchPhase, Entity,
-    FocusHandle, Font, Hsla, KeyDownEvent, Keystroke, Modifiers, MouseButton, MouseDownEvent,
-    MouseExitEvent, MouseMoveEvent, MouseUpEvent, PathBuilder, Pixels, Point, PromptLevel,
-    ScrollDelta, ScrollEvent, Size, SystemNotification, Task, TextAlign, TextRun, TitlebarOptions,
-    UnderlineStyle, Window, WindowOptions, canvas, div, fill, font, outline, point, prelude::*, px,
-    rgb, size,
+    App, BorderStyle, Bounds, ClipboardItem, ContentMask, Context, CursorHideMode, DispatchPhase,
+    Entity, FocusHandle, Font, Hsla, KeyDownEvent, Keystroke, Modifiers, MouseButton,
+    MouseDownEvent, MouseExitEvent, MouseMoveEvent, MouseUpEvent, PathBuilder, Pixels, Point,
+    PromptLevel, ScrollDelta, ScrollEvent, ShapedLine, Size, SystemNotification, Task, TextAlign,
+    TextRun, TitlebarOptions, UnderlineStyle, Window, WindowOptions, canvas, div, fill, font,
+    outline, point, prelude::*, px, rgb, size,
 };
 use vt::{
     Alert, Capture, Cell, ClipboardRequest, Cursor, CursorShape, Find, Frame, KeyPress, Link,
@@ -32,6 +32,9 @@ pub struct Style {
     pub faint: f32,
     /// Draw lines, blocks and arrows ourselves instead of with the font.
     pub draw_boxes: bool,
+    /// Draw characters such as `->` as one shape, if the font can.
+    pub ligatures: bool,
+    pub ligature_under_cursor: bool,
     pub foreground: u32,
     pub background: u32,
     pub selection: u32,
@@ -187,6 +190,8 @@ struct TextStyle {
     underline_thickness: Pixels,
     faint: f32,
     draw_boxes: bool,
+    ligatures: bool,
+    ligature_under_cursor: bool,
 }
 
 struct TerminalView {
@@ -798,12 +803,15 @@ impl TerminalView {
 impl Render for TerminalView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let mut frame = self.capture(cx);
+        let mut apart = None;
         if let Some(frame) = &mut frame {
             self.underline_link(frame, window);
-            self.blink(frame, window, cx);
             if !window.is_window_active() {
                 frame.cursor = self.inactive_cursor.apply(frame.cursor);
             }
+            // Before blinking, so the characters stay apart while the cursor is off.
+            apart = frame.cursor.filter(|_| !self.text.ligature_under_cursor);
+            self.blink(frame, window, cx);
         }
         let text = self.text.clone();
         let thickness = self.cursor_thickness;
@@ -825,7 +833,7 @@ impl Render for TerminalView {
                     move |bounds, _, window, cx| {
                         follow_mouse(view, window);
                         if let Some(frame) = frame {
-                            draw_frame(&frame, &text, thickness, bounds, window, cx);
+                            draw_frame(&frame, &text, apart, thickness, bounds, window, cx);
                         }
                     },
                 )
@@ -872,6 +880,7 @@ fn program_button(button: MouseButton) -> Option<vt::MouseButton> {
 fn draw_frame(
     frame: &Frame,
     text: &TextStyle,
+    apart: Option<Cursor>,
     cursor_thickness: Pixels,
     bounds: Bounds<Pixels>,
     window: &mut Window,
@@ -884,32 +893,42 @@ fn draw_frame(
     }
 
     for (row, cells) in frame.rows.iter().enumerate() {
-        for (column, cell) in cells.iter().enumerate() {
+        let apart = apart
+            .filter(|cursor| usize::from(cursor.row) == row)
+            .map(|cursor| usize::from(cursor.column));
+        for columns in text_runs(cells, text.ligatures, apart, |columns| {
+            in_shape(&cells[columns], text, window)
+        }) {
+            let cell = &cells[columns.start];
             if cell.text.is_empty() || cell.hidden {
                 continue;
             }
-            let color = text_color(frame, row, column, text.faint);
             if text.draw_boxes {
-                let area = grid_area(row, column..column + 1, size, bounds, window);
+                let color = text_color(frame, row, columns.start, text.faint);
+                let area = grid_area(row, columns.clone(), size, bounds, window);
                 if draw_box(&cell.text, color, size, area, window) {
                     continue;
                 }
             }
-            let run = TextRun {
-                len: cell.text.len(),
-                font: cell_font(cell, &text.font),
-                color,
-                background_color: None,
-                underline: None,
-                strikethrough: None,
-            };
             let origin =
-                bounds.origin + point(size.width * column as f32, size.height * row as f32);
-            window
-                .text_system()
-                .shape_line(cell.text.clone().into(), text.font_size, &[run], None)
-                .paint(origin, size.height, TextAlign::Left, None, window, cx)
-                .unwrap();
+                bounds.origin + point(size.width * columns.start as f32, size.height * row as f32);
+            let colors: Vec<Hsla> = columns
+                .clone()
+                .map(|column| text_color(frame, row, column, text.faint))
+                .collect();
+            let one_color = colors.iter().all(|color| *color == colors[0]);
+            let mut column = columns.start;
+            // A block cursor gives one cell of a shape another color: each color paints its part.
+            for part in colors.chunk_by(|left, right| left == right) {
+                let area = grid_area(row, column..column + part.len(), size, bounds, window);
+                column += part.len();
+                let line = shape(&cells[columns.clone()], part[0], text, window);
+                let mask = (!one_color).then_some(ContentMask { bounds: area });
+                window.with_content_mask(mask, |window| {
+                    line.paint(origin, size.height, TextAlign::Left, None, window, cx)
+                        .unwrap();
+                });
+            }
         }
     }
     draw_lines(frame, text, size, bounds, window);
@@ -969,6 +988,92 @@ fn draw_box(
         window.paint_path(path.build().unwrap(), color);
     }
     true
+}
+
+// The columns that are shaped together. A cursor in a shape takes only that shape apart.
+fn text_runs(
+    cells: &[Cell],
+    ligatures: bool,
+    apart: Option<usize>,
+    in_shape: impl Fn(Range<usize>) -> Vec<bool>,
+) -> Vec<Range<usize>> {
+    let mut column = 0;
+    cells
+        .chunk_by(|left, right| ligatures && joins(left, right))
+        .flat_map(|run| {
+            let columns = column..column + run.len();
+            column = columns.end;
+            match apart {
+                Some(at) if columns.len() > 1 && columns.contains(&at) => {
+                    take_apart(columns.clone(), at, &in_shape(columns))
+                }
+                _ => vec![columns],
+            }
+        })
+        .collect()
+}
+
+fn take_apart(columns: Range<usize>, at: usize, in_shape: &[bool]) -> Vec<Range<usize>> {
+    let (before, after) = in_shape.split_at(at - columns.start);
+    if !after[0] {
+        return vec![columns];
+    }
+    let start = at - before.iter().rev().take_while(|shaped| **shaped).count();
+    let end = at + after.iter().take_while(|shaped| **shaped).count();
+    iter::once(columns.start..start)
+        .chain((start..end).map(|column| column..column + 1))
+        .chain(iter::once(end..columns.end))
+        .filter(|columns| !columns.is_empty())
+        .collect()
+}
+
+// The font gives a character in a shape another glyph than it has on its own.
+fn in_shape(cells: &[Cell], text: &TextStyle, window: &Window) -> Vec<bool> {
+    let glyph = |line: &ShapedLine, index: usize| {
+        let mut glyphs = line.runs.iter().flat_map(|run| run.glyphs.iter());
+        glyphs.find(|glyph| glyph.index == index).map(|g| g.id)
+    };
+    let together = shape(cells, Hsla::default(), text, window);
+    cells
+        .iter()
+        .enumerate()
+        .map(|(index, cell)| {
+            let alone = shape(slice::from_ref(cell), Hsla::default(), text, window);
+            glyph(&together, index) != glyph(&alone, 0)
+        })
+        .collect()
+}
+
+fn shape(cells: &[Cell], color: Hsla, text: &TextStyle, window: &Window) -> ShapedLine {
+    let characters: String = cells.iter().map(|cell| cell.text.as_str()).collect();
+    let run = TextRun {
+        len: characters.len(),
+        font: cell_font(&cells[0], &text.font),
+        color,
+        background_color: None,
+        underline: None,
+        strikethrough: None,
+    };
+    window
+        .text_system()
+        .shape_line(characters.into(), text.font_size, &[run], None)
+}
+
+// Fonts make ligatures of punctuation. Other characters stay in their own cell.
+fn joins(left: &Cell, right: &Cell) -> bool {
+    let punctuation = |cell: &Cell| {
+        !cell.hidden && matches!(cell.text.as_bytes(), [byte] if byte.is_ascii_punctuation())
+    };
+    let style = |cell: &Cell| {
+        (
+            cell.foreground,
+            cell.background,
+            cell.bold,
+            cell.italic,
+            cell.faint,
+        )
+    };
+    punctuation(left) && punctuation(right) && style(left) == style(right)
 }
 
 fn cell_font(cell: &Cell, font: &Font) -> Font {
@@ -1245,6 +1350,8 @@ pub fn run(style: Style, start: impl FnOnce(GridSize) -> Session + 'static) {
                         underline_thickness: px(style.underline_thickness),
                         faint: style.faint,
                         draw_boxes: style.draw_boxes,
+                        ligatures: style.ligatures,
+                        ligature_under_cursor: style.ligature_under_cursor,
                     },
                     foreground: style.foreground,
                     background: style.background,

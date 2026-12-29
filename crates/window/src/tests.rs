@@ -397,6 +397,8 @@ fn open_window(cx: &mut TestAppContext) -> WindowHandle<TerminalView> {
             underline_thickness: px(1.),
             faint: 0.5,
             draw_boxes: true,
+            ligatures: true,
+            ligature_under_cursor: false,
         },
         foreground: 0xffffff,
         background: 0,
@@ -844,4 +846,64 @@ fn ring(
         .unwrap();
     cx.run_until_parked();
     rung.get()
+}
+
+fn row(text: &str) -> Vec<vt::Cell> {
+    text.chars()
+        .map(|character| vt::Cell {
+            text: character.to_string(),
+            foreground: 0xffffff,
+            background: 0,
+            bold: false,
+            italic: false,
+            faint: false,
+            hidden: false,
+            struck_through: false,
+            underline: None,
+        })
+        .collect()
+}
+
+fn all_shaped(columns: Range<usize>) -> Vec<bool> {
+    vec![true; columns.len()]
+}
+
+#[test]
+fn characters_that_belong_together_are_shaped_as_one() {
+    let runs = text_runs(&row("a->b != 1"), true, None, all_shaped);
+
+    assert_eq!(runs, [0..1, 1..3, 3..4, 4..5, 5..7, 7..8, 8..9]);
+}
+
+#[test]
+fn characters_in_another_style_are_not_joined() {
+    let mut cells = row("=>");
+    cells[1].foreground = 0;
+
+    assert_eq!(text_runs(&cells, true, None, all_shaped), [0..1, 1..2]);
+}
+
+#[test]
+fn without_ligatures_every_cell_is_on_its_own() {
+    let runs = text_runs(&row("->"), false, None, all_shaped);
+
+    assert_eq!(runs, [0..1, 1..2]);
+}
+
+#[test]
+fn shape_under_the_cursor_is_taken_apart() {
+    let runs = text_runs(&row("=> ==="), true, Some(4), all_shaped);
+
+    assert_eq!(runs, [0..2, 2..3, 3..4, 4..5, 5..6]);
+}
+
+#[test]
+fn shape_next_to_the_cursor_stays_whole() {
+    let arrow = |_| vec![false, false, true, true];
+
+    let beside = text_runs(&row("()-> "), true, Some(1), arrow);
+    let inside = text_runs(&row("()-> "), true, Some(2), arrow);
+
+    assert_eq!(beside, [0..4, 4..5]);
+    assert_eq!(inside, [0..2, 2..3, 3..4, 4..5]);
 }
