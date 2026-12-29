@@ -348,3 +348,28 @@ fn font_without_size_is_refused() {
         assert!(error.contains("is not larger than 0"), "{error}");
     }
 }
+
+#[test]
+fn monospace_is_an_installed_font_with_a_fixed_width() {
+    let family = installed_font("monospace").unwrap();
+
+    let fixed_width = fontconfig("fc-list", &[":spacing=mono", "--format=%{family[0]}\n"]).unwrap();
+    assert!(fixed_width.lines().any(|name| name == family), "{family}");
+}
+
+#[test]
+fn unknown_font_is_an_error_that_names_it() {
+    let error = installed_font("No Such Font").unwrap_err();
+
+    assert_eq!(error, "font `No Such Font` is not installed");
+}
+
+#[test]
+fn font_is_found_by_each_of_its_names() {
+    let installed = "DejaVu Sans Mono\nJetBrainsMono Nerd Font,JetBrainsMono NF\n";
+
+    for name in ["JetBrainsMono Nerd Font", "JetBrainsMono NF"] {
+        let family = family_with_name(installed, name);
+        assert_eq!(family, Some("JetBrainsMono Nerd Font"), "{name}");
+    }
+}

@@ -5,7 +5,7 @@ title = "terminal"
 title_from_programs = true  # show the title that a program sets
 
 [font]
-family = "SF Mono"
+family = "monospace"    # the one your system has chosen, or the name of an installed font
 size = 18
 underline_thickness = 1
 faint = 0.5          # strength of faint text
