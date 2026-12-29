@@ -27,3 +27,17 @@ crates/
   window/           GPUI: window, drawing, keyboard
     src/lib.rs
 ```
+
+# Data flow
+
+```
+Output:  shell -> pty -> vt -> window
+Input:   window -> vt -> pty -> shell
+Replies: vt -> pty -> shell
+Resize:  window -> vt and pty
+```
+
+- `pty` only passes on raw bytes.
+- `vt` turns output into terminal state, and keys into bytes.
+- `window` draws the state of `vt` and keeps no copy of its own.
+- `terminal` connects the crates. They do not call each other.
