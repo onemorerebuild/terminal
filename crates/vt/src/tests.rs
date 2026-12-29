@@ -430,6 +430,99 @@ fn keys_become_bytes() {
 }
 
 #[test]
+fn modified_keys_are_plain_until_the_program_asks_for_more() {
+    let mut vt = Vt::new(
+        3,
+        20,
+        THEME,
+        SCROLLBACK,
+        channel().0,
+        no_clipboard(),
+        no_alerts(),
+    )
+    .unwrap();
+    // Each key with its plain code for shift, ctrl, alt and their combinations.
+    let plain = [
+        (
+            "enter",
+            ["\r", "\r", "\r", "\x1b\r", "\x1b\r", "\x1b\r", "\x1b\r"],
+        ),
+        (
+            "tab",
+            [
+                "\x1b[Z", "\t", "\x1b[Z", "\x1b\t", "\x1b\t", "\x1b\t", "\x1b\t",
+            ],
+        ),
+        (
+            "backspace",
+            [
+                "\x7f", "\x08", "\x08", "\x1b\x7f", "\x1b\x7f", "\x1b\x08", "\x1b\x08",
+            ],
+        ),
+        (
+            "escape",
+            [
+                "\x1b", "\x1b", "\x1b", "\x1b\x1b", "\x1b\x1b", "\x1b\x1b", "\x1b\x1b",
+            ],
+        ),
+    ];
+    let press = |key: &str, modifiers: usize| KeyPress {
+        key: key.into(),
+        shift: modifiers & 1 != 0,
+        control: modifiers & 2 != 0,
+        alt: modifiers & 4 != 0,
+        ..KeyPress::default()
+    };
+
+    for (key, codes) in plain {
+        for (modifiers, code) in (1..).zip(codes) {
+            assert_eq!(
+                encode(&vt, &press(key, modifiers)),
+                code.as_bytes(),
+                "{key} {modifiers}"
+            );
+        }
+    }
+
+    let keys = [
+        ("enter", 13),
+        ("tab", 9),
+        ("backspace", 127),
+        ("escape", 27),
+    ];
+    let shift_control_alt = [(1, 2), (2, 5), (4, 3)];
+
+    vt.write(b"\x1b[>4;2m");
+    for (key, number) in keys {
+        for (modifiers, sent) in shift_control_alt {
+            let code = match (key, modifiers) {
+                ("backspace", 2) => "\x08".into(),
+                _ => format!("\x1b[27;{sent};{number}~"),
+            };
+            assert_eq!(
+                encode(&vt, &press(key, modifiers)),
+                code.as_bytes(),
+                "modifyOtherKeys: {key} {modifiers}"
+            );
+        }
+    }
+
+    vt.write(b"\x1b[>4;0m\x1b[>1u");
+    for (key, number) in keys {
+        for (modifiers, sent) in shift_control_alt {
+            assert_eq!(
+                encode(&vt, &press(key, modifiers)),
+                format!("\x1b[{number};{sent}u").as_bytes(),
+                "kitty: {key} {modifiers}"
+            );
+        }
+    }
+
+    vt.write(b"\x1b[<u");
+    assert_eq!(encode(&vt, &press("enter", 1)), b"\r");
+}
+
+#[test]
 fn arrows_follow_the_mode_of_the_program() {
     let mut vt = Vt::new(
         3,
