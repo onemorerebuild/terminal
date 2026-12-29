@@ -27,7 +27,7 @@
   # services.postgres.enable = true;
 
   # https://devenv.sh/scripts/
-  scripts.start.exec = "cargo run";
+  scripts.start.exec = "cargo run -p terminal";
   scripts.hello.exec = ''
     echo hello from $GREET
   '';
