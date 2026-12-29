@@ -36,6 +36,8 @@ fn main() {
             settings::InactiveCursor::Same => InactiveCursor::Same,
             settings::InactiveCursor::Hidden => InactiveCursor::Hidden,
         },
+        cursor_thickness: settings.cursor.thickness,
+        blink_interval: Duration::from_millis(settings.cursor.blink_milliseconds),
         font_step: settings.font.step,
         wheel_lines: f32::from(settings.scrollback.wheel_lines),
         copy_on_select: settings.selection.copy_on_select,
@@ -90,6 +92,7 @@ fn start_session(settings: &Settings, size: GridSize) -> Session {
             settings::CursorShape::Bar => CursorShape::Bar,
             settings::CursorShape::Underline => CursorShape::Underline,
         },
+        cursor_blink: settings.cursor.blink,
         selection: settings.colors.selection,
         selection_text: settings.colors.selection_text,
     };

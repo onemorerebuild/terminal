@@ -56,6 +56,10 @@ pub struct Cursor {
     #[serde(deserialize_with = "hex_color")]
     pub color: u32,
     pub inactive: InactiveCursor,
+    pub blink: bool,
+    pub blink_milliseconds: u64,
+    #[serde(deserialize_with = "thickness")]
+    pub thickness: f32,
 }
 
 /// The cursor in a window that is not active.

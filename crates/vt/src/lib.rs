@@ -56,6 +56,7 @@ pub struct Theme {
     pub palette: [u32; 16],
     pub cursor_color: u32,
     pub cursor_shape: CursorShape,
+    pub cursor_blink: bool,
     pub selection: u32,
     pub selection_text: u32,
 }
@@ -131,7 +132,8 @@ impl Vt {
             .set_default_fg_color(Some(color_from_u32(theme.foreground)))?
             .set_default_bg_color(Some(color_from_u32(theme.background)))?
             .set_default_cursor_color(Some(color_from_u32(theme.cursor_color)))?
-            .set_default_cursor_style(CursorStyle::from(theme.cursor_shape))?;
+            .set_default_cursor_style(CursorStyle::from(theme.cursor_shape))?
+            .enable_default_cursor_blink(theme.cursor_blink)?;
         terminal.vt_write(USE_DEFAULT_CURSOR);
         Ok(Self {
             terminal,

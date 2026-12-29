@@ -21,6 +21,9 @@ selection_text = "#eceff4"
 shape = "block"
 color = "#d8dee9"
 inactive = "hollow" # in a window that is not active: hollow, same or hidden
+blink = true        # programs can switch it on and off
+blink_milliseconds = 500
+thickness = 2       # of the bar and the underline
 
 [shell]
 program = "zsh"

@@ -24,6 +24,9 @@ const VALID: &str = r##"
     shape = "bar"
     color = "#d8dee9"
     inactive = "hollow"
+    blink = true
+    blink_milliseconds = 500
+    thickness = 2
 
     [shell]
     program = "zsh"
@@ -126,6 +129,9 @@ fn reads_cursor() {
         shape: CursorShape::Bar,
         color: 0xd8dee9,
         inactive: InactiveCursor::Hollow,
+        blink: true,
+        blink_milliseconds: 500,
+        thickness: 2.0,
     };
     assert_eq!(settings.cursor, expected);
 }

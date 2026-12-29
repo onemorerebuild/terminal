@@ -61,6 +61,7 @@ pub struct Cursor {
     pub character_width: u16,
     pub shape: CursorShape,
     pub color: u32,
+    pub blinking: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -207,6 +208,7 @@ fn read_frame(
     }
 
     let cursor = snapshot.cursor()?;
+    let blinking = cursor.blinking;
     let cursor = cursor.viewport.filter(|_| cursor.visible).map(|viewport| {
         let character_column = viewport.x - u16::from(viewport.at_wide_tail);
         let next = usize::from(character_column) + 1;
@@ -218,6 +220,7 @@ fn read_frame(
             character_width: if is_wide { 2 } else { 1 },
             shape: cursor.visual_style.into(),
             color: color_to_u32(colors.cursor.unwrap_or(colors.foreground)),
+            blinking,
         }
     });
 
