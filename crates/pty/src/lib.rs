@@ -5,6 +5,7 @@ use std::{
 };
 
 use rustix::{
+    io::Errno,
     process::{ioctl_tiocsctty, setsid},
     pty::{OpenptFlags, ioctl_tiocgptpeer, openpt, unlockpt},
     stdio::stdin,
@@ -29,6 +30,13 @@ impl Pty {
             ws_ypixel: 0,
         };
         Ok(tcsetwinsize(&self.terminal, winsize)?)
+    }
+
+    pub fn read(&self, buffer: &mut [u8]) -> io::Result<usize> {
+        match rustix::io::read(&self.terminal, buffer) {
+            Err(Errno::IO) => Ok(0),
+            result => Ok(result?),
+        }
     }
 }
 
@@ -118,5 +126,26 @@ mod tests {
         let status = spawn(shell, command).unwrap().wait().unwrap();
 
         assert!(status.success());
+    }
+
+    #[test]
+    fn output_is_read_in_full() {
+        let (pty, shell) = open().unwrap();
+        let mut command = Command::new("seq");
+        command.args(["1", "100000"]);
+        let mut child = spawn(shell, command).unwrap();
+
+        let mut output = Vec::new();
+        let mut buffer = [0; 4096];
+        loop {
+            match pty.read(&mut buffer).unwrap() {
+                0 => break,
+                length => output.extend_from_slice(&buffer[..length]),
+            }
+        }
+        child.wait().unwrap();
+
+        let expected: String = (1..=100_000).map(|line| format!("{line}\r\n")).collect();
+        assert!(output == expected.as_bytes());
     }
 }
