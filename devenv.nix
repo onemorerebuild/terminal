@@ -11,7 +11,11 @@
   env.GREET = "devenv";
 
   # https://devenv.sh/packages/
-  packages = [ pkgs.git ];
+  packages = [
+    pkgs.git
+    pkgs.fontconfig
+    pkgs.libxkbcommon
+  ];
 
   # https://devenv.sh/languages/
   languages.rust = {
