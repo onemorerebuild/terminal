@@ -8,13 +8,17 @@ use gpui::{
     App, BorderStyle, Bounds, ClipboardItem, Context, CursorHideMode, DispatchPhase, Entity,
     FocusHandle, Font, Hsla, KeyDownEvent, Keystroke, Modifiers, MouseButton, MouseDownEvent,
     MouseExitEvent, MouseMoveEvent, MouseUpEvent, PathBuilder, Pixels, Point, PromptLevel,
-    ScrollDelta, ScrollEvent, Size, Task, TextAlign, TextRun, TitlebarOptions, UnderlineStyle,
-    Window, WindowOptions, canvas, div, fill, font, outline, point, prelude::*, px, rgb, size,
+    ScrollDelta, ScrollEvent, Size, SystemNotification, Task, TextAlign, TextRun, TitlebarOptions,
+    UnderlineStyle, Window, WindowOptions, canvas, div, fill, font, outline, point, prelude::*, px,
+    rgb, size,
 };
 use vt::{
-    Capture, Cell, ClipboardRequest, Cursor, CursorShape, Find, Frame, KeyPress, Link, MouseAction,
-    MouseEvent, Pointer, Scroll, Select, Underline, UnderlineShape,
+    Alert, Capture, Cell, ClipboardRequest, Cursor, CursorShape, Find, Frame, KeyPress, Link,
+    MouseAction, MouseEvent, Pointer, Scroll, Select, Underline, UnderlineShape,
 };
+
+// The desktop knows the window and its notifications by this name.
+const APP_ID: &str = "terminal";
 
 // GPUI reports one notch of a wheel as this many lines.
 const LINES_PER_NOTCH: f32 = 3.;
@@ -46,7 +50,19 @@ pub struct Style {
     pub hide_pointer_while_typing: bool,
     /// Held down, the mouse points at links. `None` needs no key.
     pub link_modifier: Option<Modifier>,
+    pub bell: Bell,
+    /// Show the notifications of programs.
+    pub program_notifications: bool,
+    /// Also ring and notify when the window is active.
+    pub alert_when_active: bool,
     pub shortcuts: Shortcuts,
+}
+
+#[derive(Clone, Copy)]
+pub enum Bell {
+    Attention,
+    Command,
+    Nothing,
 }
 
 /// The cursor in a window that is not active.
@@ -157,6 +173,9 @@ pub struct Session {
     /// What programs want from the clipboard.
     pub clipboard: Receiver<ClipboardRequest>,
     pub answer_clipboard: Box<dyn FnMut(Vec<u8>)>,
+    /// What programs want the user to notice.
+    pub alerts: Receiver<Alert>,
+    pub run_bell_command: Box<dyn FnMut()>,
     pub redraw: Receiver<()>,
     pub exit: Receiver<()>,
 }
@@ -195,6 +214,9 @@ struct TerminalView {
     middle_click_paste: bool,
     select_modifier: Modifier,
     link_modifier: Option<Modifier>,
+    bell: Bell,
+    program_notifications: bool,
+    alert_when_active: bool,
     /// The cell the mouse was in when it last moved.
     mouse_cell: Option<(u16, u16)>,
     /// The cell and link the left button went down on.
@@ -225,6 +247,7 @@ impl TerminalView {
         redraw_when_told(session.redraw.clone(), window, cx);
         close_when_told(session.exit.clone(), window, cx);
         serve_clipboard(session.clipboard.clone(), cx);
+        alert_when_told(session.alerts.clone(), window, cx);
         self.size = Some(size);
         self.session = Some(session);
         cx.notify();
@@ -678,6 +701,40 @@ impl TerminalView {
                 let text = item.and_then(|item| item.text()).unwrap_or_default();
                 if let Some(session) = &mut self.session {
                     (session.answer_clipboard)(question.answer(&text));
+                }
+            }
+        }
+    }
+
+    fn alert(&mut self, alert: Alert, window: &Window, cx: &mut Context<Self>) {
+        if window.is_window_active() && !self.alert_when_active {
+            return;
+        }
+        match alert {
+            Alert::Bell => match self.bell {
+                // On Wayland `request_attention` does nothing. Asking to be activated without a
+                // recent key press is how a window asks for attention there.
+                Bell::Attention => window.activate_window(),
+                Bell::Command => {
+                    if let Some(session) = &mut self.session {
+                        (session.run_bell_command)();
+                    }
+                }
+                Bell::Nothing => {}
+            },
+            Alert::Notification { title, body } => {
+                if self.program_notifications {
+                    let title = if title.is_empty() {
+                        self.title.clone()
+                    } else {
+                        title
+                    };
+                    cx.show_system_notification(SystemNotification {
+                        tag: APP_ID.into(),
+                        title: title.into(),
+                        body: body.into(),
+                        actions: Vec::new(),
+                    });
                 }
             }
         }
@@ -1144,6 +1201,7 @@ pub fn run(style: Style, start: impl FnOnce(GridSize) -> Session + 'static) {
         } else {
             CursorHideMode::Never
         });
+        cx.set_app_identity(APP_ID, APP_ID);
         question::use_our_own(
             question::Style {
                 font: font(style.font_family.clone()),
@@ -1155,6 +1213,7 @@ pub fn run(style: Style, start: impl FnOnce(GridSize) -> Session + 'static) {
             cx,
         );
         let options = WindowOptions {
+            app_id: Some(APP_ID.into()),
             titlebar: Some(TitlebarOptions {
                 title: Some(style.title.clone().into()),
                 ..Default::default()
@@ -1204,6 +1263,9 @@ pub fn run(style: Style, start: impl FnOnce(GridSize) -> Session + 'static) {
                     middle_click_paste: style.middle_click_paste,
                     select_modifier: style.select_modifier,
                     link_modifier: style.link_modifier,
+                    bell: style.bell,
+                    program_notifications: style.program_notifications,
+                    alert_when_active: style.alert_when_active,
                     mouse_cell: None,
                     pressed_link: None,
                     held: Vec::new(),
@@ -1243,6 +1305,18 @@ fn serve_clipboard(requests: Receiver<ClipboardRequest>, cx: &mut Context<Termin
         while let Ok(request) = requests.recv().await {
             let served = view.update(cx, |view, cx| view.clipboard_request(request, cx));
             if served.is_err() {
+                break;
+            }
+        }
+    })
+    .detach();
+}
+
+fn alert_when_told(alerts: Receiver<Alert>, window: &Window, cx: &mut Context<TerminalView>) {
+    cx.spawn_in(window, async move |view, cx| {
+        while let Ok(alert) = alerts.recv().await {
+            let told = view.update_in(cx, |view, window, cx| view.alert(alert, window, cx));
+            if told.is_err() {
                 break;
             }
         }

@@ -77,6 +77,12 @@ search_next = ["shift-enter"] # only while searching
 ignore_case = true
 bottom_on_close = true   # escape goes back to the bottom
 
+[notifications]
+bell = "attention"     # attention, command or nothing
+bell_command = ""      # for `command`, run by sh, it can play a sound
+programs = true        # show notifications of programs
+when_active = false    # also when the window is active
+
 [selection]
 copy_on_select = false
 clear_on_typing = true

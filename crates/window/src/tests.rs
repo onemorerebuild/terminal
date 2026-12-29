@@ -326,7 +326,16 @@ fn cursor_after(cursor_shape: CursorShape, output: &str) -> Option<Cursor> {
         programs_read: false,
         requests: async_channel::unbounded().0,
     };
-    let mut vt = vt::Vt::new(3, 10, theme, scrollback, mpsc::channel().0, clipboard).unwrap();
+    let mut vt = vt::Vt::new(
+        3,
+        10,
+        theme,
+        scrollback,
+        mpsc::channel().0,
+        clipboard,
+        async_channel::unbounded().0,
+    )
+    .unwrap();
     vt.write(output.as_bytes());
     let vt = vt::SharedVt::new(vt);
     vt::capture(vt.lock(), Duration::ZERO).unwrap().frame.cursor
@@ -361,6 +370,8 @@ fn session() -> Session {
         link: Box::new(|_, _| None),
         open_link: Box::new(|_| {}),
         answer_clipboard: Box::new(|_| {}),
+        alerts: async_channel::unbounded().1,
+        run_bell_command: Box::new(|| {}),
         redraw: async_channel::bounded(1).1,
         exit: async_channel::bounded(1).1,
     }
@@ -404,6 +415,9 @@ fn open_window(cx: &mut TestAppContext) -> WindowHandle<TerminalView> {
         middle_click_paste: false,
         select_modifier: Modifier::Shift,
         link_modifier: Some(Modifier::Control),
+        bell: Bell::Nothing,
+        program_notifications: false,
+        alert_when_active: false,
         mouse_cell: None,
         pressed_link: None,
         held: Vec::new(),
@@ -666,4 +680,114 @@ fn click_on_the_search_field_does_not_reach_the_terminal() {
 
     cx.simulate_click(point(px(5.), px(5.)), Modifiers::default());
     assert_eq!(selected.get(), 1);
+}
+
+#[test]
+fn bell_asks_for_attention_when_the_window_is_not_active() {
+    let mut cx = TestAppContext::single();
+    let window = open_window(&mut cx);
+    let mut cx = VisualTestContext::from_window(window.into(), &cx);
+    cx.deactivate_window();
+
+    ring(window, &mut cx, Bell::Attention, false);
+
+    assert!(cx.update(|window, _| window.is_window_active()));
+}
+
+#[test]
+fn bell_runs_the_command() {
+    let mut cx = TestAppContext::single();
+    let window = open_window(&mut cx);
+    let mut cx = VisualTestContext::from_window(window.into(), &cx);
+    cx.deactivate_window();
+
+    let rung = ring(window, &mut cx, Bell::Command, false);
+
+    assert_eq!(rung, 1);
+    assert!(!cx.update(|window, _| window.is_window_active()));
+}
+
+#[test]
+fn bell_can_do_nothing() {
+    let mut cx = TestAppContext::single();
+    let window = open_window(&mut cx);
+    let mut cx = VisualTestContext::from_window(window.into(), &cx);
+    cx.deactivate_window();
+
+    let rung = ring(window, &mut cx, Bell::Nothing, false);
+
+    assert_eq!(rung, 0);
+    assert!(!cx.update(|window, _| window.is_window_active()));
+}
+
+#[test]
+fn bell_in_the_active_window_follows_the_setting() {
+    for when_active in [false, true] {
+        let mut cx = TestAppContext::single();
+        let window = open_window(&mut cx);
+        let mut cx = VisualTestContext::from_window(window.into(), &cx);
+        cx.update(|window, _| window.activate_window());
+        cx.run_until_parked();
+
+        let rung = ring(window, &mut cx, Bell::Command, when_active);
+
+        assert_eq!(rung, u32::from(when_active));
+    }
+}
+
+#[test]
+fn notification_of_a_program_is_shown_when_allowed() {
+    for programs in [false, true] {
+        let mut cx = TestAppContext::single();
+        cx.update(|cx| cx.set_app_identity(APP_ID, APP_ID));
+        let window = open_window(&mut cx);
+        let mut cx = VisualTestContext::from_window(window.into(), &cx);
+        cx.deactivate_window();
+
+        window
+            .update(&mut cx, |view, window, cx| {
+                view.title = "terminal".into();
+                view.program_notifications = programs;
+                let alert = Alert::Notification {
+                    title: String::new(),
+                    body: "done".into(),
+                };
+                view.alert(alert, window, cx);
+            })
+            .unwrap();
+
+        let shown: Vec<_> = cx
+            .shown_system_notifications()
+            .into_iter()
+            .map(|notification| (notification.title, notification.body))
+            .collect();
+        let expected = programs.then(|| ("terminal".into(), "done".into()));
+        assert_eq!(shown, Vec::from_iter(expected));
+    }
+}
+
+// Returns how often the command ran.
+fn ring(
+    window: WindowHandle<TerminalView>,
+    cx: &mut VisualTestContext,
+    bell: Bell,
+    when_active: bool,
+) -> u32 {
+    let rung = Rc::new(Cell::new(0));
+    window
+        .update(cx, |view, window, cx| {
+            view.bell = bell;
+            view.alert_when_active = when_active;
+            view.session = Some(Session {
+                run_bell_command: Box::new({
+                    let rung = rung.clone();
+                    move || rung.set(rung.get() + 1)
+                }),
+                ..session()
+            });
+            view.alert(Alert::Bell, window, cx);
+        })
+        .unwrap();
+    cx.run_until_parked();
+    rung.get()
 }
