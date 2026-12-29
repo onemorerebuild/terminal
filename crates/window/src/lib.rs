@@ -2,14 +2,17 @@ use std::ops::Range;
 
 use async_channel::Receiver;
 use gpui::{
-    App, Bounds, Context, FocusHandle, Font, KeyDownEvent, Pixels, Size, TextAlign, TextRun,
-    Window, WindowOptions, canvas, div, fill, font, point, prelude::*, px, rgb,
+    App, Bounds, Context, FocusHandle, Font, Hsla, KeyDownEvent, Pixels, Size, TextAlign, TextRun,
+    UnderlineStyle, Window, WindowOptions, canvas, div, fill, font, point, prelude::*, px, rgb,
+    size,
 };
-use vt::{Cursor, CursorShape, Frame, KeyPress};
+use vt::{Cell, Cursor, CursorShape, Frame, KeyPress, UnderlineShape};
 
 pub struct Style {
     pub font_family: String,
     pub font_size: f32,
+    pub underline_thickness: f32,
+    pub faint: f32,
     pub background: u32,
 }
 
@@ -26,9 +29,16 @@ pub struct Session {
     pub redraw: Receiver<()>,
 }
 
-struct TerminalView {
+#[derive(Clone)]
+struct TextStyle {
     font: Font,
     font_size: Pixels,
+    underline_thickness: Pixels,
+    faint: f32,
+}
+
+struct TerminalView {
+    text: TextStyle,
     background: u32,
     size: Option<GridSize>,
     session: Option<Session>,
@@ -73,7 +83,7 @@ impl TerminalView {
     }
 
     fn grid_size(&self, window: &Window) -> GridSize {
-        let cell = cell_size(&self.font, self.font_size, window);
+        let cell = cell_size(&self.text, window);
         let viewport = window.viewport_size();
 
         GridSize {
@@ -86,8 +96,7 @@ impl TerminalView {
 impl Render for TerminalView {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let frame = self.session.as_mut().map(|session| (session.capture)());
-        let font = self.font.clone();
-        let font_size = self.font_size;
+        let text = self.text.clone();
 
         div()
             .size_full()
@@ -99,7 +108,7 @@ impl Render for TerminalView {
                     |_, _, _| {},
                     move |bounds, _, window, cx| {
                         if let Some(frame) = frame {
-                            draw_frame(&frame, &font, font_size, bounds, window, cx);
+                            draw_frame(&frame, &text, bounds, window, cx);
                         }
                     },
                 )
@@ -110,13 +119,12 @@ impl Render for TerminalView {
 
 fn draw_frame(
     frame: &Frame,
-    font: &Font,
-    font_size: Pixels,
+    text: &TextStyle,
     bounds: Bounds<Pixels>,
     window: &mut Window,
     cx: &mut App,
 ) {
-    let size = cell_size(font, font_size, window);
+    let size = cell_size(text, window);
     draw_backgrounds(frame, size, bounds, window);
     if let Some(cursor) = &frame.cursor {
         draw_cursor(cursor, size, bounds, window);
@@ -124,22 +132,13 @@ fn draw_frame(
 
     for (row, cells) in frame.rows.iter().enumerate() {
         for (column, cell) in cells.iter().enumerate() {
-            if cell.text.is_empty() {
+            if cell.text.is_empty() || cell.hidden {
                 continue;
             }
-            let under_block = frame.cursor.is_some_and(|cursor| {
-                cursor.shape == CursorShape::Block
-                    && (cursor.row as usize, cursor.column as usize) == (row, column)
-            });
-            let color = if under_block {
-                cell.background
-            } else {
-                cell.foreground
-            };
             let run = TextRun {
                 len: cell.text.len(),
-                font: font.clone(),
-                color: rgb(color).into(),
+                font: cell_font(cell, &text.font),
+                color: text_color(frame, row, column, text.faint),
                 background_color: None,
                 underline: None,
                 strikethrough: None,
@@ -148,11 +147,154 @@ fn draw_frame(
                 bounds.origin + point(size.width * column as f32, size.height * row as f32);
             window
                 .text_system()
-                .shape_line(cell.text.clone().into(), font_size, &[run], None)
+                .shape_line(cell.text.clone().into(), text.font_size, &[run], None)
                 .paint(origin, size.height, TextAlign::Left, None, window, cx)
                 .unwrap();
         }
     }
+    draw_lines(frame, text, size, bounds, window);
+}
+
+fn cell_font(cell: &Cell, font: &Font) -> Font {
+    let mut font = font.clone();
+    if cell.bold {
+        font = font.bold();
+    }
+    if cell.italic {
+        font = font.italic();
+    }
+    font
+}
+
+fn text_color(frame: &Frame, row: usize, column: usize, faint: f32) -> Hsla {
+    let cell = &frame.rows[row][column];
+    let under_block = frame.cursor.is_some_and(|cursor| {
+        cursor.shape == CursorShape::Block
+            && (cursor.row as usize, cursor.column as usize) == (row, column)
+    });
+    let mut color = rgb(if under_block {
+        cell.background
+    } else {
+        cell.foreground
+    });
+    if cell.faint {
+        color.a = faint;
+    }
+    color.into()
+}
+
+#[derive(Clone, Copy, PartialEq)]
+struct Lines {
+    underline: Option<(UnderlineShape, Hsla)>,
+    strikethrough: Option<Hsla>,
+}
+
+// Neighbours with the same lines are drawn as one, so waves and dashes do not restart in each cell.
+fn draw_lines(
+    frame: &Frame,
+    text: &TextStyle,
+    cell: Size<Pixels>,
+    bounds: Bounds<Pixels>,
+    window: &mut Window,
+) {
+    for (row, cells) in frame.rows.iter().enumerate() {
+        let lines: Vec<Lines> = cells
+            .iter()
+            .enumerate()
+            .map(|(column, cell)| {
+                let color = text_color(frame, row, column, text.faint);
+                Lines {
+                    underline: cell.underline.filter(|_| !cell.hidden).map(|underline| {
+                        let own = underline.color.map(|color| rgb(color).into());
+                        (underline.shape, own.unwrap_or(color))
+                    }),
+                    strikethrough: (cell.struck_through && !cell.hidden).then_some(color),
+                }
+            })
+            .collect();
+
+        let mut column = 0;
+        for run in lines.chunk_by(|left, right| left == right) {
+            let columns = column..column + run.len();
+            column = columns.end;
+            let area = grid_area(row, columns, cell, bounds, window);
+            if let Some((shape, color)) = run[0].underline {
+                draw_underline(shape, color, text.underline_thickness, area, window);
+            }
+            if let Some(color) = run[0].strikethrough {
+                let middle = (area.size.height - text.underline_thickness) / 2.;
+                draw_line(area, middle, text.underline_thickness, color, window);
+            }
+        }
+    }
+}
+
+fn draw_underline(
+    shape: UnderlineShape,
+    color: Hsla,
+    thickness: Pixels,
+    area: Bounds<Pixels>,
+    window: &mut Window,
+) {
+    // The lowest three thicknesses of the cell: room for a wave or two lines.
+    let top = area.size.height - thickness * 3.;
+    let middle = top + thickness;
+    let bottom = middle + thickness;
+    match shape {
+        UnderlineShape::Straight => draw_line(area, middle, thickness, color, window),
+        UnderlineShape::Double => {
+            draw_line(area, top, thickness, color, window);
+            draw_line(area, bottom, thickness, color, window);
+        }
+        UnderlineShape::Curly => window.paint_underline(
+            area.origin + point(px(0.), top),
+            area.size.width,
+            &UnderlineStyle {
+                thickness,
+                color: Some(color),
+                wavy: true,
+            },
+        ),
+        UnderlineShape::Dotted => {
+            draw_dashes(area, middle, thickness, thickness, color, window);
+        }
+        UnderlineShape::Dashed => {
+            draw_dashes(area, middle, thickness, thickness * 3., color, window);
+        }
+    }
+}
+
+fn draw_dashes(
+    area: Bounds<Pixels>,
+    top: Pixels,
+    thickness: Pixels,
+    length: Pixels,
+    color: Hsla,
+    window: &mut Window,
+) {
+    let mut left = area.left();
+    while left < area.right() {
+        let dash = Bounds::new(
+            point(left, area.top()),
+            size(length.min(area.right() - left), area.size.height),
+        );
+        draw_line(dash, top, thickness, color, window);
+        left += length + thickness;
+    }
+}
+
+fn draw_line(
+    area: Bounds<Pixels>,
+    top: Pixels,
+    thickness: Pixels,
+    color: Hsla,
+    window: &mut Window,
+) {
+    let line = Bounds::new(
+        area.origin + point(px(0.), top),
+        size(area.size.width, thickness),
+    );
+    window.paint_quad(fill(line, color));
 }
 
 fn draw_backgrounds(
@@ -212,13 +354,13 @@ fn grid_area(
     Bounds::from_corners(corner(row, columns.start), corner(row + 1, columns.end))
 }
 
-fn cell_size(font: &Font, font_size: Pixels, window: &Window) -> Size<Pixels> {
+fn cell_size(style: &TextStyle, window: &Window) -> Size<Pixels> {
     let text = window.text_system();
-    let font = text.resolve_font(font);
+    let font = text.resolve_font(&style.font);
 
     Size {
-        width: text.ch_advance(font, font_size).unwrap(),
-        height: text.ascent(font, font_size) - text.descent(font, font_size),
+        width: text.ch_advance(font, style.font_size).unwrap(),
+        height: text.ascent(font, style.font_size) - text.descent(font, style.font_size),
     }
 }
 
@@ -237,8 +379,12 @@ pub fn run(style: Style, start: impl FnOnce(GridSize) -> Session + 'static) {
                 })
                 .detach();
                 TerminalView {
-                    font: font(style.font_family),
-                    font_size: px(style.font_size),
+                    text: TextStyle {
+                        font: font(style.font_family),
+                        font_size: px(style.font_size),
+                        underline_thickness: px(style.underline_thickness),
+                        faint: style.faint,
+                    },
                     background: style.background,
                     size: None,
                     session: None,

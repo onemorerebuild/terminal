@@ -4,6 +4,8 @@ const VALID: &str = r##"
     [font]
     family = "SF Mono"
     size = 14
+    underline_thickness = 2
+    faint = 0.5
 
     [colors]
     foreground = "#d8dee9"
@@ -27,6 +29,8 @@ fn reads_font() {
     let expected = Font {
         family: "SF Mono".into(),
         size: 14.0,
+        underline_thickness: 2.0,
+        faint: 0.5,
     };
     assert_eq!(settings.font, expected);
 }

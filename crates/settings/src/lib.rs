@@ -14,6 +14,8 @@ pub struct Settings {
 pub struct Font {
     pub family: String,
     pub size: f32,
+    pub underline_thickness: f32,
+    pub faint: f32,
 }
 
 #[derive(Debug, Deserialize, PartialEq)]

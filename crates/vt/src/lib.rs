@@ -12,7 +12,7 @@ use libghostty_vt::{
     terminal::CursorStyle,
 };
 
-pub use frame::{Camera, Cell, Cursor, CursorShape, Frame};
+pub use frame::{Camera, Cell, Cursor, CursorShape, Frame, Underline, UnderlineShape};
 pub use keyboard::{KeyPress, Keyboard};
 pub use shared::SharedVt;
 

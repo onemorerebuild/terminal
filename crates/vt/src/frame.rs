@@ -4,7 +4,7 @@ use libghostty_vt::{
     RenderState,
     error::Result,
     render::{CellIteration, CellIterator, Colors, RowIterator},
-    style::Underline,
+    style::{self, StyleColor},
     terminal::CursorStyle,
 };
 
@@ -23,7 +23,26 @@ pub struct Cell {
     pub background: u32,
     pub bold: bool,
     pub italic: bool,
-    pub underline: bool,
+    pub faint: bool,
+    pub hidden: bool,
+    pub struck_through: bool,
+    pub underline: Option<Underline>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Underline {
+    pub shape: UnderlineShape,
+    /// `None` follows the color of the text.
+    pub color: Option<u32>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum UnderlineShape {
+    Straight,
+    Double,
+    Curly,
+    Dotted,
+    Dashed,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -122,6 +141,30 @@ fn read_cell(cell: &CellIteration, colors: &Colors) -> Result<Cell> {
         background: color_to_u32(background),
         bold: style.bold,
         italic: style.italic,
-        underline: style.underline != Underline::None,
+        faint: style.faint,
+        hidden: style.invisible,
+        struck_through: style.strikethrough,
+        underline: read_underline(&style, colors),
+    })
+}
+
+fn read_underline(style: &style::Style, colors: &Colors) -> Option<Underline> {
+    let shape = match style.underline {
+        style::Underline::Single => UnderlineShape::Straight,
+        style::Underline::Double => UnderlineShape::Double,
+        style::Underline::Curly => UnderlineShape::Curly,
+        style::Underline::Dotted => UnderlineShape::Dotted,
+        style::Underline::Dashed => UnderlineShape::Dashed,
+        _ => return None,
+    };
+    let color = match style.underline_color {
+        StyleColor::None => None,
+        StyleColor::Palette(index) => Some(colors.palette[usize::from(index.0)]),
+        StyleColor::Rgb(color) => Some(color),
+    };
+
+    Some(Underline {
+        shape,
+        color: color.map(color_to_u32),
     })
 }

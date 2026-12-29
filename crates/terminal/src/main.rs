@@ -21,6 +21,8 @@ fn main() {
     let style = Style {
         font_family: settings.font.family.clone(),
         font_size: settings.font.size,
+        underline_thickness: settings.font.underline_thickness,
+        faint: settings.font.faint,
         background: settings.colors.background,
     };
     window::run(style, move |size| start_session(&settings, size));
