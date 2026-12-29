@@ -14,6 +14,10 @@ use super::*;
 const THEME: Theme = Theme {
     foreground: 0xd8dee9,
     background: 0x1e222a,
+    palette: [
+        0x3b4252, 0xbf616a, 0xa3be8c, 0xebcb8b, 0x81a1c1, 0xb48ead, 0x88c0d0, 0xe5e9f0, 0x4c566a,
+        0xd06f79, 0xb1d196, 0xf0d399, 0x8cafd2, 0xc895bf, 0x93ccdc, 0xeceff4,
+    ],
     cursor_color: 0xffcc00,
     cursor_shape: CursorShape::Bar,
 };
@@ -102,6 +106,17 @@ fn program_changes_the_cursor() {
     assert_eq!(shape(&vt), Some(CursorShape::Bar));
     vt.write(b"\x1b[?25l");
     assert_eq!(shape(&vt), None);
+}
+
+#[test]
+fn basic_colors_come_from_the_theme() {
+    let mut vt = Vt::new(3, 20, THEME, channel().0).unwrap();
+    vt.write(b"\x1b[31mr\x1b[91mR");
+
+    let frame = Camera::new().unwrap().capture(&vt).unwrap();
+
+    assert_eq!(frame.rows[0][0].foreground, 0xbf616a);
+    assert_eq!(frame.rows[0][1].foreground, 0xd06f79);
 }
 
 #[test]

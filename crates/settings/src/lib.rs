@@ -22,6 +22,10 @@ pub struct Colors {
     pub foreground: u32,
     #[serde(deserialize_with = "hex_color")]
     pub background: u32,
+    #[serde(deserialize_with = "hex_colors")]
+    pub normal: [u32; 8],
+    #[serde(deserialize_with = "hex_colors")]
+    pub bright: [u32; 8],
 }
 
 #[derive(Debug, Deserialize, PartialEq)]
@@ -57,11 +61,23 @@ fn parse(text: &str) -> Result<Settings, String> {
 }
 
 fn hex_color<'de, D: Deserializer<'de>>(deserializer: D) -> Result<u32, D::Error> {
-    let text = String::deserialize(deserializer)?;
+    parse_color(&String::deserialize(deserializer)?).map_err(D::Error::custom)
+}
+
+fn hex_colors<'de, D: Deserializer<'de>>(deserializer: D) -> Result<[u32; 8], D::Error> {
+    let colors = <[String; 8]>::deserialize(deserializer)?;
+    let mut parsed = [0; 8];
+    for (parsed, text) in parsed.iter_mut().zip(&colors) {
+        *parsed = parse_color(text).map_err(D::Error::custom)?;
+    }
+    Ok(parsed)
+}
+
+fn parse_color(text: &str) -> Result<u32, String> {
     text.strip_prefix('#')
         .filter(|hex| hex.len() == 6)
         .and_then(|hex| u32::from_str_radix(hex, 16).ok())
-        .ok_or_else(|| D::Error::custom(format!("`{text}` is not a color like `#1e222a`")))
+        .ok_or_else(|| format!("`{text}` is not a color like `#1e222a`"))
 }
 
 #[cfg(test)]

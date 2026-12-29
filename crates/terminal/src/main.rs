@@ -27,9 +27,13 @@ fn main() {
 }
 
 fn start_session(settings: &Settings, size: GridSize) -> Session {
+    let mut palette = [0; 16];
+    palette[..8].copy_from_slice(&settings.colors.normal);
+    palette[8..].copy_from_slice(&settings.colors.bright);
     let theme = Theme {
         foreground: settings.colors.foreground,
         background: settings.colors.background,
+        palette,
         cursor_color: settings.cursor.color,
         cursor_shape: match settings.cursor.shape {
             settings::CursorShape::Block => CursorShape::Block,

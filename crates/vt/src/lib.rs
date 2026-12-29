@@ -5,7 +5,11 @@ mod shared;
 use std::sync::mpsc::Sender;
 
 use libghostty_vt::{
-    Terminal, color::Rgb, effect::OnPtyWrite, error::Result, terminal::CursorStyle,
+    Terminal,
+    color::{PaletteIndex, Rgb},
+    effect::OnPtyWrite,
+    error::Result,
+    terminal::CursorStyle,
 };
 
 pub use frame::{Camera, Cell, Cursor, CursorShape, Frame};
@@ -19,6 +23,7 @@ pub struct Vt {
 pub struct Theme {
     pub foreground: u32,
     pub background: u32,
+    pub palette: [u32; 16],
     pub cursor_color: u32,
     pub cursor_shape: CursorShape,
 }
@@ -39,7 +44,12 @@ impl Vt {
         terminal
             .register_effects(Replies(replies))?
             .with_on_pty_write()?;
+        let mut palette = terminal.color_palette()?;
+        for (index, color) in (0..).zip(theme.palette) {
+            palette.set(PaletteIndex(index), color_from_u32(color));
+        }
         terminal
+            .set_default_color_palette(Some(palette))?
             .set_default_fg_color(Some(color_from_u32(theme.foreground)))?
             .set_default_bg_color(Some(color_from_u32(theme.background)))?
             .set_default_cursor_color(Some(color_from_u32(theme.cursor_color)))?
