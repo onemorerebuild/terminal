@@ -60,6 +60,13 @@ fn too_few_colors_are_named() {
 }
 
 #[test]
+fn line_without_thickness_is_named() {
+    let error = parse(&VALID.replace("underline_thickness = 2", "underline_thickness = 0"));
+
+    assert!(error.unwrap_err().contains("`0` is not larger than 0"));
+}
+
+#[test]
 fn reads_cursor() {
     let settings = parse(VALID).unwrap();
 

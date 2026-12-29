@@ -14,6 +14,7 @@ pub struct Settings {
 pub struct Font {
     pub family: String,
     pub size: f32,
+    #[serde(deserialize_with = "thickness")]
     pub underline_thickness: f32,
     pub faint: f32,
 }
@@ -60,6 +61,17 @@ pub fn load(path: &Path) -> Result<Settings, String> {
 
 fn parse(text: &str) -> Result<Settings, String> {
     toml::from_str(text).map_err(|error| error.to_string())
+}
+
+fn thickness<'de, D: Deserializer<'de>>(deserializer: D) -> Result<f32, D::Error> {
+    let thickness = f32::deserialize(deserializer)?;
+    if thickness > 0. {
+        Ok(thickness)
+    } else {
+        Err(D::Error::custom(format!(
+            "`{thickness}` is not larger than 0"
+        )))
+    }
 }
 
 fn hex_color<'de, D: Deserializer<'de>>(deserializer: D) -> Result<u32, D::Error> {
