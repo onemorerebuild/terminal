@@ -356,9 +356,14 @@ impl TerminalView {
         } else {
             return;
         }
-        let text = text.clone();
-        self.find(Find::Text(text));
-        cx.notify();
+        self.find_text(cx);
+    }
+
+    fn find_text(&mut self, cx: &mut Context<Self>) {
+        if let Some(text) = self.search.clone() {
+            self.find(Find::Text(text));
+            cx.notify();
+        }
     }
 
     fn find(&mut self, find: Find) {
@@ -382,6 +387,7 @@ impl TerminalView {
             .text_color(rgb(self.foreground))
             .font_family(self.text.font.family.clone())
             .text_size(self.text.font_size)
+            .occlude()
             .child(format!("{text}▏"))
     }
 
@@ -603,6 +609,11 @@ impl TerminalView {
         let Some(text) = item.and_then(|item| item.text()) else {
             return;
         };
+        if let Some(search) = &mut self.search {
+            search.extend(text.chars().filter(|character| !character.is_control()));
+            self.find_text(cx);
+            return;
+        }
         let Some(session) = &mut self.session else {
             return;
         };

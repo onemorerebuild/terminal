@@ -773,3 +773,27 @@ fn matches_are_found_in_old_output() {
         .count();
     assert_eq!(matched, 6);
 }
+
+#[test]
+fn match_is_readable_on_its_own_color() {
+    let mut vt = Vt::new(3, 20, THEME, SCROLLBACK, channel().0, no_clipboard()).unwrap();
+    vt.write(b"\x1b[48;2;0;255;0mneedle");
+
+    vt.find(Find::Text("needle".into()), true, true).unwrap();
+
+    let cell = &frame(&vt).rows[0][0];
+    assert_eq!(cell.background, THEME.search_match);
+    assert_eq!(cell.foreground, THEME.background);
+}
+
+#[test]
+fn letter_with_a_loose_accent_is_found_with_exact_case() {
+    let mut vt = Vt::new(3, 20, THEME, SCROLLBACK, channel().0, no_clipboard()).unwrap();
+    vt.write("A\u{301}a\u{301}".as_bytes());
+
+    vt.find(Find::Text("a".into()), false, true).unwrap();
+
+    let row = &frame(&vt).rows[0];
+    assert_ne!(row[0].background, THEME.search_match);
+    assert_eq!(row[1].background, THEME.search_match);
+}

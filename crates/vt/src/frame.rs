@@ -231,9 +231,8 @@ fn read_frame(
             selected.push(is_selected);
             matched.push(is_matched);
         }
-        // The text takes the color behind it, as under a block cursor.
         for (cell, _) in frame_cells.iter_mut().zip(matched).filter(|(_, is)| *is) {
-            cell.foreground = cell.background;
+            cell.foreground = color_to_u32(colors.background);
             cell.background = color_to_u32(search_match);
             cell.faint = false;
         }

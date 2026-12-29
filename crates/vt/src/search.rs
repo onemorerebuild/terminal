@@ -96,7 +96,8 @@ fn is_written(terminal: &Terminal, found: &Selection, text: &str) -> Result<bool
         .set_unwrap(true)?
         .set_trim(false)?
         .set_selection(Some(*found))?;
-    Ok(*formatter.format_alloc(None)? == *text.as_bytes())
+    // A loose accent on the last letter also belongs to the match.
+    Ok(formatter.format_alloc(None)?.starts_with(text.as_bytes()))
 }
 
 impl Vt {
