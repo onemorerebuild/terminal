@@ -335,7 +335,7 @@ impl TerminalView {
 }
 
 impl Render for TerminalView {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let frame = self.capture(cx);
         let text = self.text.clone();
         let view = cx.entity();
@@ -366,6 +366,10 @@ impl Render for TerminalView {
                 )
                 .size_full(),
             )
+            // The question does not stop the mouse itself.
+            .when(window.has_active_prompt(), |terminal| {
+                terminal.child(div().absolute().inset_0().occlude())
+            })
     }
 }
 

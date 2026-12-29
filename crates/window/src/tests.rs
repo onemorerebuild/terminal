@@ -1,6 +1,6 @@
 use std::{cell::Cell, rc::Rc, time::Duration};
 
-use gpui::{TestAppContext, WindowHandle};
+use gpui::{Modifiers, TestAppContext, VisualTestContext, WindowHandle, fallback_prompt_renderer};
 
 use super::*;
 
@@ -62,23 +62,12 @@ fn busy_program_is_looked_at_again_after_the_wait() {
             move || {
                 captures.set(captures.get() + 1);
                 Capture {
-                    frame: Frame {
-                        rows: Vec::new(),
-                        cursor: None,
-                    },
                     busy: (captures.get() == 1).then_some(Duration::from_secs(1)),
+                    ..empty_capture()
                 }
             }
         }),
-        resize: Box::new(|_| {}),
-        press_key: Box::new(|_| {}),
-        scroll: Box::new(|_| {}),
-        select: Box::new(|_| false),
-        selected_text: Box::new(|| None),
-        paste_needs_confirmation: Box::new(|_| false),
-        paste: Box::new(|_| {}),
-        redraw: async_channel::bounded(1).1,
-        exit: async_channel::bounded(1).1,
+        ..session()
     };
     window
         .update(&mut cx, |view, _, cx| {
@@ -111,6 +100,79 @@ fn font_does_not_shrink_to_nothing() {
             assert_eq!(view.text.font_size, px(14.));
         })
         .unwrap();
+}
+
+#[test]
+fn mouse_does_not_reach_the_terminal_behind_the_paste_question() {
+    let mut cx = TestAppContext::single();
+    // The test platform has its own prompt, Linux draws it in the window.
+    cx.update(|cx| cx.set_prompt_builder(fallback_prompt_renderer));
+    let window = open_window(&mut cx);
+    let reached = Rc::new(Cell::new(0));
+    let count = || {
+        let reached = reached.clone();
+        move || reached.set(reached.get() + 1)
+    };
+    let (selected, scrolled, typed) = (count(), count(), count());
+    window
+        .update(&mut cx, |view, window, cx| {
+            view.size = Some(GridSize {
+                rows: 24,
+                columns: 80,
+            });
+            view.session = Some(Session {
+                select: Box::new(move |_| {
+                    selected();
+                    false
+                }),
+                scroll: Box::new(move |_| scrolled()),
+                press_key: Box::new(move |_| typed()),
+                paste_needs_confirmation: Box::new(|_| true),
+                ..session()
+            });
+            cx.notify();
+            view.paste(Some(ClipboardItem::new_string("a\nb".into())), window, cx);
+            assert!(window.has_active_prompt());
+        })
+        .unwrap();
+    cx.run_until_parked();
+
+    let mut cx = VisualTestContext::from_window(window.into(), &cx);
+    let position = point(px(5.), px(5.));
+    cx.simulate_click(position, Modifiers::default());
+    cx.simulate_event(ScrollEvent {
+        position,
+        delta: ScrollDelta::Lines(point(0., 3.)),
+        ..Default::default()
+    });
+    cx.simulate_keystrokes("x");
+
+    assert_eq!(reached.get(), 0);
+}
+
+fn empty_capture() -> Capture {
+    Capture {
+        frame: Frame {
+            rows: Vec::new(),
+            cursor: None,
+        },
+        busy: None,
+    }
+}
+
+fn session() -> Session {
+    Session {
+        capture: Box::new(empty_capture),
+        resize: Box::new(|_| {}),
+        press_key: Box::new(|_| {}),
+        scroll: Box::new(|_| {}),
+        select: Box::new(|_| false),
+        selected_text: Box::new(|| None),
+        paste_needs_confirmation: Box::new(|_| false),
+        paste: Box::new(|_| {}),
+        redraw: async_channel::bounded(1).1,
+        exit: async_channel::bounded(1).1,
+    }
 }
 
 fn shortcut(key: &str) -> Shortcut {
