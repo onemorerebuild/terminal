@@ -17,12 +17,13 @@ So list every ticket that is not done, in every column, with its feature.
 > | #850 Scrollbar | Building | #840 | |
 > | #871 Padding | Approved | #840 | |
 > | #901 Search counts matches | Refined | | |
-> | #902 .. | | | |
+> | #902 Search remembers the last word | Refined | | #901 |
+> | #903 Thinner border | Refined | | |
 >
-> 3 new, 2 older, 0 in Ideas and Backlog.
+> 3 new, 2 older, 0 in Ideas and Backlog. #903 is now next to #850, so step 4 can find the collision.
 
 ## Check yourself
 
 - [ ] Did you ask for Ideas and Backlog by status, not only run `ticket_list`?
-- [ ] Is what is Approved, Building and Testing in your list?
+- [ ] Is what is in Next, Refined, Approved, Building and Testing in your list?
 - [ ] Does every ticket have its feature next to it, or "none"?

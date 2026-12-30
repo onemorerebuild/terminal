@@ -17,5 +17,5 @@ Nothing is written. Both are approved and start together. The builder of #922 ma
 ## Check yourself
 
 - [ ] Can you name for every wait the thing that B uses and A makes?
-- [ ] Is every one of them in `waits_for`?
+- [ ] Is every one of them in `waits_for`, or in your list when the ticket is not worked out yet?
 - [ ] Did you keep the waits the ticket had already, unless step 5 takes them away?

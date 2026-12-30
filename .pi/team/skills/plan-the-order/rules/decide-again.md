@@ -6,11 +6,11 @@ An order is true for one moment. Meanwhile tickets are built, merged, added and 
 
 > Yesterday's order stands. The new #991 goes at the end.
 
-#991 is a real bug, and #990, which three tickets waited for, was built as `(built)` with another name for its function.
+#991 is a real bug. And #990 was built since: it moved the drawing of the cursor to a new file, but #993 still waits for #992 because both changed the old one.
 
 ## Right
 
-> Listed again: #990 is built, its three followers can start. It moved the drawing of the cursor to a new file, so #992 and #993 no longer collide: wait removed. #991 is a bug, goes first.
+> Listed again, and looked at the code again: #990 moved the drawing of the cursor to a new file. Only #992 changes that one now, so it no longer collides with #993: wait removed. #991 is a bug, goes first.
 
 ## Check yourself
 

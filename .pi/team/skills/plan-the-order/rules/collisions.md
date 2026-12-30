@@ -20,4 +20,4 @@ Both add a field to the same `Session` setup and change the same mouse and draw 
 
 - [ ] Did you compare the files and functions of every pair, also of different features and subjects?
 - [ ] Did you compare with what is in Building and Testing too?
-- [ ] Is every collision in `waits_for`, on the ticket that has not started?
+- [ ] Is every collision in `waits_for`, on the ticket that has not started, or in your list when that one is not worked out yet?
