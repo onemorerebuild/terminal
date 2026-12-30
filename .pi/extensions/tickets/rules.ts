@@ -89,7 +89,7 @@ export function wrongParts({ words, parts }: Template, filled: Filled[]): string
 	if (unknown) return `"${unknown.part}" is not a part, or is there twice. The parts are: ${asked.map(({ name }) => name).join(", ")}.`;
 	for (const { name, neverNone, isList: list } of asked) {
 		const text = filled.find(({ part }) => part === name)?.text ?? "";
-		if (!text.trim()) return `"${name}" is missing. Write None when there is nothing to say.`;
+		if (!text.trim()) return `"${name}" is missing.${neverNone ? "" : " Write None when there is nothing to say."}`;
 		if (isNone(text) && neverNone) return `"${name}" can not be None.`;
 		if (!isNone(text) && list && !isList(text)) return `"${name}" is a list, start each line with a dash.`;
 	}

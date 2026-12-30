@@ -37,7 +37,7 @@ function resultTool(pi: ExtensionAPI, number: number): void {
 	pi.registerTool({
 		name: "ticket_result",
 		label: "Give the result of the ticket",
-		description: `Give the result of your review, it becomes the text of the pull request. Every part is required, write None when there is nothing to say. ${explain(pullRequestTemplate())}`,
+		description: `Give the result of your review, it becomes the text of the pull request. Every part is required. Write None when there is nothing to say, but not where it says never None. ${explain(pullRequestTemplate())}`,
 		promptSnippet: "Give the result of your review, for the pull request",
 		parameters: Type.Object({ parts: Parts }),
 		async execute(_id, { parts }) {
@@ -121,7 +121,7 @@ function mainTools(pi: ExtensionAPI): void {
 	pi.registerTool({
 		name: "ticket_refine",
 		label: "Refine a ticket",
-		description: `Write the text of a ticket and move it to Refine, where the user reads it. Every part is required, write None when there is nothing to say. The parts of a Feature or a Task: ${explain(ticketTemplate("Task"))} The parts of a Bug: ${explain(ticketTemplate("Bug"))} The text replaces the old one, so keep what was measured. waits_for has the tickets that must be built first, empty when there are none. The label tools is for what builders cannot see: .pi, tools and WORKFLOW.md. You build those yourself.`,
+		description: `Write the text of a ticket and move it to Refine, where the user reads it. Every part is required. Write None when there is nothing to say, but not where it says never None. The parts of a Feature or a Task: ${explain(ticketTemplate("Task"))} The parts of a Bug: ${explain(ticketTemplate("Bug"))} The text replaces the old one, so keep what was measured. waits_for has the tickets that must be built first, empty when there are none. The label tools is for what builders cannot see: .pi, tools and WORKFLOW.md. You build those yourself.`,
 		promptSnippet: "Write a ticket for the user to read",
 		parameters: Type.Object({ number: Type.Integer(), label: StringEnum(LABELS), parts: Parts, waits_for: Type.Array(Type.Integer()) }),
 		async execute(_id, { number, label, parts, waits_for }) {

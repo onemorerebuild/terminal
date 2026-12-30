@@ -58,8 +58,8 @@ test("a good text fits its template", () => {
 
 test("every part of a template is required", () => {
 	const refused = (texts: Record<string, string>) => wrongParts(ticketTemplate("Feature"), parts({ ...ticketParts, ...texts }))!;
-	assert.match(wrongParts(ticketTemplate("Feature"), parts(ticketParts).slice(1))!, /"Why" is missing/);
-	assert.match(refused({ Settings: " " }), /"Settings" is missing/);
+	assert.match(wrongParts(ticketTemplate("Feature"), parts(ticketParts).slice(1))!, /"Why" is missing\.$/);
+	assert.match(refused({ Settings: " " }), /"Settings" is missing\. Write None/);
 	assert.match(refused({ Do: "None" }), /"Do" can not be None/);
 	assert.match(refused({ Expected: "It is fast." }), /"Expected" is a list/);
 	assert.match(refused({ Steps: "None" }), /"Steps" is not a part/);
