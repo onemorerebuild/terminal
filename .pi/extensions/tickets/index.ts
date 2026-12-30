@@ -4,13 +4,13 @@ import * as path from "node:path";
 import { StringEnum } from "@earendil-works/pi-ai";
 import { SessionManager, type ExtensionAPI, type ExtensionCommandContext, type SessionEntry } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
-import { checkAccount, git, isAlive, isTaken, lock, logs, move, newBug, newTicket, openTickets, progressOf, project, putUnder, readTicket, report, root, setDifficulty, signal, tidy, trees, waitingTickets, writeTicket } from "./github.ts";
+import { checkAccount, closeAsSame, git, isAlive, isTaken, lock, logs, move, newBug, newTicket, openTickets, progressOf, project, putUnder, readTicket, refineLock, report, root, setDifficulty, signal, tell, tidy, trees, waitingTickets, writeTicket } from "./github.ts";
 import { addLine, closedQuestions, gitStatus, LINE_KINDS, linesOf, type Message, openQuestions, readLog, showLines } from "./progress.ts";
-import { changeQueue, finish, listQueue, offer, put, putNext, putRefused, readQueue, settle, takeFirst, type Item } from "./queue.ts";
-import { approvedFeatures, commentsText, explain, fill, FOR_LATER, LABELS, line, list, type News, outsiderNote, readNews, refused, STATUSES, toApprove, toBuild, toDeliver, toRefine, wrongDelivery, wrongFound, wrongNew, wrongOrder, wrongParts, wrongTitle, wrongUpdate } from "./rules.ts";
+import { changeQueue, finish, listQueue, offer, put, putRefused, readQueue, settle, startRound, takeFirst, type Item } from "./queue.ts";
+import { approvedFeatures, commentsText, explain, fill, FOR_LATER, hasQuestion, LABELS, line, list, type News, outsiderNote, readNews, refused, STATUSES, toApprove, toBuild, toDeliver, toRefine, wrongClose, wrongDelivery, wrongFound, wrongNew, wrongOrder, wrongParts, wrongTitle, wrongUpdate } from "./rules.ts";
 import { wrongTools } from "./profiles.ts";
 import { handoverTool, researchTool } from "./research.ts";
-import { difficultyNames, featureTemplate, pullRequestTemplate, queueTimes, ticketTemplate } from "./templates.ts";
+import { difficultyNames, featureTemplate, pullRequestTemplate, queueTimes, refineAfterMinutes, ticketTemplate } from "./templates.ts";
 
 const LOOK_AT_BOARD = 60_000;
 const queueFile = path.join(logs, "queue.json");
@@ -27,11 +27,12 @@ function refuse(reason: string | undefined): void {
 	if (reason) throw new Error(reason);
 }
 
-function startChain(): void {
+/** Starts a script that goes on without this window of pi. */
+function start(script: "chain" | "refine", args: number[] = []): void {
 	fs.mkdirSync(logs, { recursive: true });
-	const log = fs.openSync(path.join(logs, "chain.log"), "a");
-	const chain = path.join(import.meta.dirname, "chain.ts");
-	const child = spawn("node", [chain], { detached: true, stdio: ["ignore", log, log] });
+	const log = fs.openSync(path.join(logs, `${script}.log`), "a");
+	const file = path.join(import.meta.dirname, `${script}.ts`);
+	const child = spawn("node", [file, ...args.map(String)], { detached: true, stdio: ["ignore", log, log] });
 	child.unref();
 }
 
@@ -159,7 +160,7 @@ function checkTools(pi: ExtensionAPI, wanted: string[]): void {
 	});
 }
 
-function mainTools(pi: ExtensionAPI): void {
+function refiningTools(pi: ExtensionAPI): void {
 	pi.registerTool({
 		name: "ticket_list",
 		label: "List tickets",
@@ -207,7 +208,11 @@ function mainTools(pi: ExtensionAPI): void {
 			const template = isFeature ? featureTemplate() : ticketTemplate(type);
 			refuse(wrongParts(template, parts) ?? wrongOrder(number, waits_for, part_of, await openTickets()));
 			await checkAccount();
-			await writeTicket(number, fill(template, parts), label, difficulty, waits_for, part_of);
+			const body = fill(template, parts);
+			await writeTicket(number, body, label, difficulty, waits_for, part_of);
+			// The main agent asks in the chat, the refiner has nobody to ask.
+			if (process.env.TICKET_ROLE === "refine" && hasQuestion(body))
+				tell("question", `#${number} has a question for you in its text. Ask it, and put the answer in the ticket with ticket_refine.`, [number]);
 			return answer(`#${number} is in Refined.`);
 		},
 	});
@@ -238,6 +243,22 @@ function mainTools(pi: ExtensionAPI): void {
 			await checkAccount();
 			await putUnder(number, part_of);
 			return answer(part_of === undefined ? `#${number} is in no feature.` : `#${number} is under #${part_of}.`);
+		},
+	});
+}
+
+function closeTool(pi: ExtensionAPI): void {
+	pi.registerTool({
+		name: "ticket_close",
+		label: "Close a double ticket",
+		description: "Close a ticket that is the same as another one. number is the one that is closed, same_as the one that stays. First put everything that was asked in the one that stays.",
+		promptSnippet: "Close a ticket that is the same as another one",
+		parameters: Type.Object({ number: Type.Integer(), same_as: Type.Integer() }),
+		async execute(_id, { number, same_as }) {
+			refuse(wrongClose(number, same_as, await openTickets()));
+			await checkAccount();
+			await closeAsSame(number, same_as);
+			return answer(`#${number} is closed.`);
 		},
 	});
 }
@@ -382,11 +403,12 @@ function messages(pi: ExtensionAPI): void {
 			const waits = readQueue(queueFile).items.some((item) => item.tickets.length);
 			const hasWork = waits || tickets.some((ticket) => ticket.built) || approvedFeatures(tickets).length;
 			const all = hasWork ? await openTickets() : [];
-			changeQueue(queueFile, (queue) => {
+			const round = changeQueue(queueFile, (queue) => {
 				settle(queue, all, (number) => !!progressOf(number).problem, asked);
-				putNext(queue, toRefine(tickets), Date.now());
 				putRefused(queue, refused(tickets, project.agent), Date.now());
+				return startRound(queue, toRefine(tickets), Date.now(), refineAfterMinutes(root), isTaken(refineLock));
 			});
+			if (round) start("refine", round);
 			for (const number of toApprove(all)) await move(number, "Approved");
 			// The feature leaves Approved, so what is refined later is not approved with it.
 			for (const number of approvedFeatures(all)) await move(number, "Building");
@@ -394,7 +416,7 @@ function messages(pi: ExtensionAPI): void {
 			if (!toBuild(tickets, project.agent).length && !toDeliver(all).length) return;
 			await checkAccount();
 			await git("fetch", "-q", "--prune", "origin");
-			startChain();
+			start("chain");
 		};
 		let lastProblem = "";
 		const lookAgain = () =>
@@ -443,6 +465,13 @@ export default function (pi: ExtensionAPI) {
 		checkTools(pi, process.env.TICKET_TOOLS?.split(",") ?? []);
 		return handoverTool(pi, process.env.RESEARCH_HANDOVER!);
 	}
+	if (process.env.TICKET_ROLE === "refine") {
+		checkTools(pi, process.env.TICKET_TOOLS?.split(",") ?? []);
+		refiningTools(pi);
+		closeTool(pi);
+		logTools(pi);
+		return researchTool(pi);
+	}
 	const number = Number(process.env.TICKET);
 	if (number) {
 		checkTools(pi, process.env.TICKET_TOOLS?.split(",") ?? []);
@@ -455,7 +484,7 @@ export default function (pi: ExtensionAPI) {
 	}
 	// The session of a builder opens in its worktree, and what is built there can be broken.
 	if (path.dirname(root) === trees) return;
-	mainTools(pi);
+	refiningTools(pi);
 	logTools(pi);
 	researchTool(pi);
 	deliverTool(pi);

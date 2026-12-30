@@ -4,10 +4,10 @@ import * as fs from "node:fs";
 import * as path from "node:path";
 import {
 	branchOf, checkAccount, command, git, lock, logs, longCommand, makeWorktree, move, openPullRequest, openTickets, progressOf, project,
-	pullRequestOf, readTicket, report, root, sessions, signal, take, tidy, tidyFeature, treeOf, trees, waitingTickets, type FullTicket,
+	pullRequestOf, readTicket, report, root, sessions, take, tell, tidy, tidyFeature, treeOf, trees, waitingTickets, type FullTicket,
 } from "./github.ts";
 import { featureTree, keep, putIn, startOfTicket, takeOut } from "./branches.ts";
-import { deliveryOf, featureText, fill, nextJobs, personal, resultWithoutReview, type Job, type News } from "./rules.ts";
+import { deliveryOf, featureText, fill, nextJobs, personal, resultWithoutReview, type Job } from "./rules.ts";
 import { agentArgs, readProfile, toolProblemIn, type Profile, type Step } from "./profiles.ts";
 import { keepBusy, oneAtATime } from "./schedule.ts";
 import { agentsAtOnce, difficultyModels, featureReviewModel, pullRequestTemplate } from "./templates.ts";
@@ -17,7 +17,6 @@ const TEST_MINUTES = 30;
 const LOOK_AT_BOARD = 60_000;
 const LOOK_FOR_MERGE = 60_000;
 
-const tell = (kind: News["kind"], text: string, tickets: number[] = []) => fs.appendFileSync(signal, `${JSON.stringify({ kind, text, tickets })}\n`);
 const wait = (milliseconds: number) => new Promise((done) => setTimeout(done, milliseconds));
 
 class Problem extends Error {}
