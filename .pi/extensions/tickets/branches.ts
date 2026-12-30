@@ -20,24 +20,34 @@ export async function startOfTicket(repo: string, { feature, featureTitle }: { f
 export async function featureTree(repo: string, trees: string, branch: string): Promise<string> {
 	const tree = path.join(trees, branch.replace("/", "-"));
 	if (!fs.existsSync(tree)) await command("git", ["worktree", "add", "-q", tree, branch], repo);
+	// A full test that was cut off leaves the worktree beside the branch.
+	await command("git", ["checkout", "-q", branch], tree);
 	return tree;
 }
 
-/** When the two collide, the branch of the feature stays as it was, and the files that collide are given. */
-export async function putIn(tree: string, branch: string, message: string): Promise<{ before: string; collided: string[] }> {
+/**
+ * Merges beside the branch of the feature, so that nothing starts from it before the full test. `keep` or `takeOut` ends it.
+ * When the two collide, the files that collide are given, and nothing is left to end.
+ */
+export async function putIn(tree: string, feature: string, branch: string, message: string): Promise<string[]> {
 	const git = (...args: string[]) => command("git", args, tree);
-	const before = await git("rev-parse", "HEAD");
+	await git("checkout", "-q", "--detach", feature);
 	try {
 		await git("merge", "-q", "--no-ff", "-m", message, branch);
 	} catch (error) {
 		const collided = (await git("diff", "--name-only", "--diff-filter=U")).split("\n").filter(Boolean);
 		if (!collided.length) throw error;
 		await git("merge", "--abort");
-		return { before, collided };
+		await git("checkout", "-q", feature);
+		return collided;
 	}
-	return { before, collided: [] };
+	return [];
 }
 
-export async function takeOut(tree: string, before: string): Promise<void> {
-	await command("git", ["reset", "-q", "--hard", before], tree);
+export async function keep(tree: string, feature: string): Promise<void> {
+	await command("git", ["checkout", "-q", "-B", feature], tree);
+}
+
+export async function takeOut(tree: string, feature: string): Promise<void> {
+	await command("git", ["checkout", "-q", "--force", feature], tree);
 }

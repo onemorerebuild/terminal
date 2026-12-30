@@ -24,9 +24,9 @@ Tickets are issues on GitHub. Their status is the column on the [board](https://
 
 - The feature has a branch, made from `main` when its first ticket starts. Every ticket of it has its own branch and worktree, made from that branch.
 - A ticket can be approved by itself, before the rest is worked out. When one stops, only what waits for it waits.
-- After the review and the full test, a script puts the ticket in the branch of the feature, with a merge commit, and runs the full test there. The ticket stays in Building, `ticket_list` shows `(built)`. Its worktree and branch are removed.
+- After the review and the full test, a script merges the ticket with the branch of the feature, and runs the full test on that. Only when it passes, the branch gets the merge commit, so no other ticket starts from something untested. The ticket stays in Building, `ticket_list` shows `(built)`. Its worktree and branch are removed.
 - When it collides with another ticket, it goes back to the same session of the builder, with the files that collide. The comment of the agents says that the order was wrong. Then it is reviewed and tested again.
-- When the full test of the branch of the feature fails, the ticket that was put in last is taken out again and goes back to its builder.
+- When that full test fails, the branch stays as it was, and the ticket goes back to its builder.
 - It can start when what it waits for in the same feature is built, or in Testing. What it waits for outside of the feature has to be merged in `main`.
 - A ticket without a feature starts from `main` and gets its own pull request.
 

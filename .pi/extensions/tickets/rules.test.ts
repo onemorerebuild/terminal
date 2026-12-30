@@ -4,7 +4,7 @@ import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 import { test, type TestContext } from "node:test";
-import { featureTree, putIn, startOfTicket } from "./branches.ts";
+import { featureTree, keep, putIn, startOfTicket, takeOut } from "./branches.ts";
 import { command, commentOf } from "./github.ts";
 import { columnId, deliveryOf, nextJobs, explain, featureText, fill, folderName, isForAgent, line, list, mayStart, orderChanges, readNews, readTemplate, section, toApprove, toBuild, toDeliver, toRefine, type Ticket, wrongBody, wrongDelivery, wrongFound, wrongNew, wrongOrder, wrongParts, wrongTitle, wrongToBuild, wrongUpdate } from "./rules.ts";
 import { keepBusy, oneAtATime } from "./schedule.ts";
@@ -294,8 +294,10 @@ test("two tickets that change different files are both in the branch of the feat
 	await ticketBranch("one", start, "first", "1");
 	await ticketBranch("two", start, "second", "2");
 	const tree = await featureTree(repo, folder, start);
-	assert.deepEqual((await putIn(tree, "one", "Put in one")).collided, []);
-	assert.deepEqual((await putIn(tree, "two", "Put in two")).collided, []);
+	for (const branch of ["one", "two"]) {
+		assert.deepEqual(await putIn(tree, start, branch, `Put in ${branch}`), []);
+		await keep(tree, start);
+	}
 	assert.equal(await git(repo, "ls-tree", "--name-only", start), "first\nsecond\nshared");
 	assert.equal(await git(repo, "rev-list", "--merges", "--count", start), "2");
 });
@@ -306,11 +308,36 @@ test("two tickets that change the same line collide, and the branch of the featu
 	await ticketBranch("one", start, "shared", "one\n");
 	await ticketBranch("two", start, "shared", "two\n");
 	const tree = await featureTree(repo, folder, start);
-	await putIn(tree, "one", "Put in one");
+	await putIn(tree, start, "one", "Put in one");
+	await keep(tree, start);
 	const after = await git(repo, "rev-parse", start);
-	assert.deepEqual((await putIn(tree, "two", "Put in two")).collided, ["shared"]);
+	assert.deepEqual(await putIn(tree, start, "two", "Put in two"), ["shared"]);
 	assert.equal(await git(repo, "rev-parse", start), after);
 	assert.equal(await git(tree, "status", "--porcelain"), "");
+	assert.equal(await git(tree, "branch", "--show-current"), start);
+});
+
+test("a ticket that starts during the full test does not get what is still tested", async (context) => {
+	const { folder, repo, git, ticketBranch } = await repository(context);
+	const start = await startOfTicket(repo, inFeature);
+	await ticketBranch("one", start, "first", "1");
+	const tree = await featureTree(repo, folder, start);
+	await putIn(tree, start, "one", "Put in one");
+	assert.ok(fs.existsSync(path.join(tree, "first")));
+	assert.equal(await git(repo, "ls-tree", "--name-only", start), "shared");
+	await takeOut(tree, start);
+	assert.ok(!fs.existsSync(path.join(tree, "first")));
+	assert.equal(await git(tree, "branch", "--show-current"), start);
+});
+
+test("a full test that was cut off leaves nothing in the feature", async (context) => {
+	const { folder, repo, git, ticketBranch } = await repository(context);
+	const start = await startOfTicket(repo, inFeature);
+	await ticketBranch("one", start, "first", "1");
+	await putIn(await featureTree(repo, folder, start), start, "one", "Put in one");
+	const tree = await featureTree(repo, folder, start);
+	assert.equal(await git(tree, "branch", "--show-current"), start);
+	assert.ok(!fs.existsSync(path.join(tree, "first")));
 });
 
 test("the list only counts what is for later", () => {

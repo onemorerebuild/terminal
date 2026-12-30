@@ -6,7 +6,7 @@ import {
 	branchOf, checkAccount, command, git, lock, logs, longCommand, makeWorktree, move, openPullRequest, openTickets, progressOf, project,
 	pullRequestOf, readTicket, report, root, sessions, signal, take, tidy, tidyFeature, treeOf, trees, waitingTickets, type FullTicket,
 } from "./github.ts";
-import { featureTree, putIn, startOfTicket, takeOut } from "./branches.ts";
+import { featureTree, keep, putIn, startOfTicket, takeOut } from "./branches.ts";
 import { deliveryOf, featureText, fill, nextJobs, personal, type Job, type News } from "./rules.ts";
 import { keepBusy, oneAtATime } from "./schedule.ts";
 import { agentsAtOnce, featureReviewModel, pullRequestTemplate } from "./templates.ts";
@@ -74,7 +74,7 @@ async function finish(ticket: FullTicket, start: string): Promise<string | undef
 	if (!progressOf(number).result) throw new Problem("the reviewer gave no result");
 	await check(tree, start, path.join(logs, `${number}-test.log`));
 	if (ticket.feature) return void (await putInFeature(ticket, start));
-	await attempt(here("push", "-q", "origin", branch), "the push was refused");
+	await attempt(alone("git", () => here("push", "-q", "origin", branch)), "the push was refused");
 	const closes = { part: "Tickets", text: `Closes #${number}. Sessions: ${sessions(progressOf(number))}.` };
 	const body = fill(pullRequestTemplate(), [...progressOf(number).result!, closes]);
 	await attempt(openPullRequest(ticket.title, branch, body), "the pull request was refused");
@@ -127,7 +127,7 @@ async function deliver(number: number): Promise<string | undefined> {
 	const delivery = deliveryOf(number, inIt, tickets);
 	const results = [...inIt.map((ticket) => progressOf(ticket).result!), result];
 	const body = featureText(pullRequestTemplate(), number, feature.body, results, delivery, sessions(progressOf(number)));
-	await attempt(command("git", ["push", "-q", "origin", branch], tree), "the push was refused");
+	await attempt(alone("git", () => command("git", ["push", "-q", "origin", branch], tree)), "the push was refused");
 	await attempt(openPullRequest(feature.title, branch, body), "the pull request was refused");
 	await report(number, { delivery, deliver: undefined });
 	for (const ticket of [...inIt, ...(delivery.closesFeature ? [number] : [])]) await move(ticket, "Testing");
@@ -144,7 +144,7 @@ async function tryToPutIn(ticket: FullTicket, feature: string): Promise<string |
 	const { number } = ticket;
 	const branch = branchOf(ticket);
 	const tree = await alone("git", () => featureTree(root, trees, feature));
-	const { before, collided } = await putIn(tree, branch, `Ticket ${number}: into the branch of its feature`);
+	const collided = await putIn(tree, feature, branch, `Ticket ${number}: into the branch of its feature`);
 	if (collided.length) {
 		const files = collided.join(", ");
 		await report(number, { order: `it collides with another ticket in ${files}.` });
@@ -154,9 +154,10 @@ async function tryToPutIn(ticket: FullTicket, feature: string): Promise<string |
 	try {
 		await longCommand("devenv", ["test"], tree, log, TEST_MINUTES);
 	} catch {
-		await takeOut(tree, before);
+		await takeOut(tree, feature);
 		return `The full test fails when your branch is in ${feature}, see ${log}.`;
 	}
+	await keep(tree, feature);
 	await report(number, { built: true });
 	// A delivery that stopped is tried again with what is built now.
 	if (progressOf(ticket.feature!).problem) await report(ticket.feature!, { problem: undefined });
@@ -206,7 +207,9 @@ async function due(busy: number[]): Promise<Job[]> {
 		if (jobs.length) await alone("git", () => git("fetch", "-q", "--prune", "origin"));
 		return jobs;
 	} catch (error) {
-		await stop(error);
+		// While agents work it looks again later, that is not a stop.
+		if (!busy.length) throw error;
+		console.error(error);
 		return [];
 	}
 }
