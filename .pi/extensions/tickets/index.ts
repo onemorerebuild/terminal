@@ -115,7 +115,7 @@ function mainTools(pi: ExtensionAPI): void {
 	pi.registerTool({
 		name: "ticket_build",
 		label: "Build tickets",
-		description: "Build approved tickets in the background, in this order. You only get a message when it stops, the board tells the rest.",
+		description: "Build approved tickets in the background, in this order. You only get a message when it stops, the rest you hear with the next message of the user.",
 		promptSnippet: "Build approved tickets in the background",
 		parameters: Type.Object({ numbers: Type.Array(Type.Integer(), { minItems: 1 }) }),
 		async execute(_id, { numbers }) {
@@ -195,6 +195,8 @@ function userCommand(pi: ExtensionAPI): void {
 
 function messages(pi: ExtensionAPI): void {
 	let watcher: fs.FSWatcher | undefined;
+	let untold: News[] = [];
+	const textOf = (news: News[]) => news.map(({ text }) => text).join("\n");
 	pi.on("session_start", async (_event, ctx) => {
 		if (!ctx.hasUI) return;
 		fs.mkdirSync(logs, { recursive: true });
@@ -207,17 +209,18 @@ function messages(pi: ExtensionAPI): void {
 			fs.rmSync(taken);
 			return lines.map(readNews);
 		};
-		const tell = (text: string) => {
-			ctx.ui.notify(text, "info");
-			pi.sendMessage({ customType: "tickets", content: `Tickets: ${text}`, display: false }, { deliverAs: "nextTurn" });
+		const tell = (news: News[]) => {
+			if (!news.length) return;
+			untold.push(...news);
+			// A new line replaces the last one on the screen, so it has everything.
+			ctx.ui.notify(textOf(untold), "info");
 		};
 		const wake = (news: News[]) => {
 			if (!news.length) return;
-			const content = `Tickets: ${news.map(({ text }) => text).join("\n")}`;
-			pi.sendMessage({ customType: "tickets", content, display: true }, { triggerTurn: true, deliverAs: "followUp" });
+			pi.sendMessage({ customType: "tickets", content: `Tickets: ${textOf(news)}`, display: true }, { triggerTurn: true, deliverAs: "followUp" });
 		};
 		const passOn = (news: News[]) => {
-			for (const { text } of news.filter((one) => !isForAgent(one))) tell(text);
+			tell(news.filter((one) => !isForAgent(one)));
 			wake(news.filter(isForAgent));
 		};
 		watcher = fs.watch(logs, (_kind, name) => {
@@ -225,12 +228,21 @@ function messages(pi: ExtensionAPI): void {
 		});
 		passOn(takeNews());
 		tidy()
-			.then((merged) => merged.length && tell(`Cleaned up ${merged.map((number) => `#${number}`).join(", ")}`))
+			.then((merged) => merged.length && tell([{ kind: "merged", text: `Cleaned up ${merged.map((number) => `#${number}`).join(", ")}` }]))
 			.catch((error) => ctx.ui.notify(`Tickets: ${error.message}`, "error"));
+	});
+	pi.on("before_agent_start", async () => {
+		if (!untold.length) return;
+		const content = `Tickets: ${textOf(untold)}`;
+		untold = [];
+		return { message: { customType: "tickets", content, display: false } };
 	});
 	pi.on("session_shutdown", async () => {
 		watcher?.close();
 		watcher = undefined;
+		// The agent of the next session still has to hear it.
+		if (untold.length) fs.appendFileSync(signal, untold.map((news) => `${JSON.stringify(news)}\n`).join(""));
+		untold = [];
 	});
 }
 
