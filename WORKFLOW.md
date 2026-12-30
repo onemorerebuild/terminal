@@ -9,9 +9,18 @@ Tickets are issues on GitHub. Their status is the column on the [board](https://
 | Next | user | Start here: the main agent works it out, from top to bottom |
 | Refined | main agent | Writes the ticket in the template of its kind, and which tickets it waits for. The user reads it |
 | Approved | user | Only these are built, by themselves while pi is open. From top to bottom, but what others wait for goes first. Approve with `/ticket` or on the board |
-| Building | by itself | Sonnet builds, a fresh Opus reviews and fixes |
+| Building | by itself | Sonnet builds, a fresh Opus reviews and fixes. A ticket of a feature stays here when it is built |
 | Testing | user | A pull request waits. It says what to try. Merge it with a merge commit |
 | Done | by itself | Worktree and branch are removed |
+
+**A ticket of a feature**
+
+- The feature has a branch, made from `main` when its first ticket starts. Every ticket of it has its own branch and worktree, made from that branch.
+- After the review and the full test, a script puts the ticket in the branch of the feature, with a merge commit, and runs the full test there. The ticket stays in Building, `ticket_list` shows `(built)`. Its worktree and branch are removed.
+- When it collides with another ticket, it goes back to the same session of the builder, with the files that collide. The comment of the agents says that the order was wrong. Then it is reviewed and tested again.
+- When the full test of the branch of the feature fails, the ticket that was put in last is taken out again and goes back to its builder.
+- It can start when what it waits for in the same feature is built. What it waits for outside of the feature has to be merged in `main`.
+- A ticket without a feature starts from `main` and gets its own pull request.
 
 **The main agent**
 

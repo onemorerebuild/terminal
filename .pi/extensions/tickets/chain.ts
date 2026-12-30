@@ -3,9 +3,10 @@
 import * as fs from "node:fs";
 import * as path from "node:path";
 import {
-	branchOf, checkAccount, command, git, lock, logs, longCommand, makeWorktree, move, openPullRequest, progressOf, project,
+	branchOf, checkAccount, command, git, lock, logs, longCommand, makeWorktree, move, openPullRequest, openTickets, progressOf, project,
 	pullRequestOf, readTicket, report, root, signal, take, tidy, treeOf, trees, type FullTicket,
 } from "./github.ts";
+import { featureTree, putIn, startOfTicket, takeOut } from "./branches.ts";
 import { mayStart, personal, type News } from "./rules.ts";
 
 const BUILDER = "anthropic/claude-sonnet-5-6:medium";
@@ -36,25 +37,24 @@ async function agent(tree: string, number: number, role: "build" | "review", mod
 	await longCommand("env", [`TICKET=${number}`, `TICKET_ROLE=${role}`, "pi", ...args], tree, path.join(logs, `${session}.log`), AGENT_MINUTES);
 }
 
-const startOf = (base: string) => (base === "main" ? "origin/main" : base);
+const builder = (ticket: FullTicket, prompt: string) =>
+	attempt(agent(treeOf(ticket), ticket.number, "build", BUILDER, prompt), "the builder stopped");
 
-async function build(ticket: FullTicket, base: string): Promise<string> {
+/** Gives the branch of the pull request, a ticket of a feature has none. */
+async function build(ticket: FullTicket): Promise<string | undefined> {
 	const { number } = ticket;
 	await move(number, "Building");
-	const tree = await makeWorktree(ticket, startOf(base));
-	await report(number, { branch: branchOf(ticket), build: `${number}-build`, problem: undefined });
-	await attempt(
-		agent(tree, number, "build", BUILDER, "Build TICKET.md."),
-		"the builder stopped",
-	);
-	return finish(ticket, base);
+	const start = await startOfTicket(root, ticket);
+	await makeWorktree(ticket, start);
+	await report(number, { branch: branchOf(ticket), build: `${number}-build`, built: undefined, order: undefined, problem: undefined });
+	await builder(ticket, "Build TICKET.md.");
+	return finish(ticket, start);
 }
 
-async function finish(ticket: FullTicket, base: string): Promise<string> {
+async function finish(ticket: FullTicket, start: string): Promise<string | undefined> {
 	const { number } = ticket;
 	const branch = branchOf(ticket);
 	const tree = treeOf(ticket);
-	const start = startOf(base);
 	const here = (...args: string[]) => command("git", args, tree);
 
 	if (!(await here("log", "--oneline", `${start}..HEAD`))) throw new Problem("there is no commit");
@@ -70,13 +70,42 @@ async function finish(ticket: FullTicket, base: string): Promise<string> {
 	const signers = await here("log", "--format=%G? %GS", `${start}..HEAD`);
 	if (signers.split("\n").some((signer) => signer !== `G ${project.email}`)) throw new Problem("a commit has the wrong signature");
 
-	const news = await here("log", "-p", "--format=+%B", `${start}..HEAD`);
+	const news = await here("log", "-p", "--diff-merges=remerge", "--format=+%B", `${start}..HEAD`);
 	if (personal(news.split("\n").filter((line) => line.startsWith("+")).join("\n"))) throw new Problem("a commit has the path of a home folder");
 
+	if (ticket.feature) return void (await putInFeature(ticket, start));
 	await attempt(here("push", "-q", "origin", branch), "the push was refused");
-	await attempt(openPullRequest(ticket, branch, base), "the pull request was refused");
+	await attempt(openPullRequest(ticket, branch), "the pull request was refused");
 	await move(number, "Testing");
 	return branch;
+}
+
+async function putInFeature(ticket: FullTicket, feature: string): Promise<void> {
+	const { number } = ticket;
+	const branch = branchOf(ticket);
+	const tree = await featureTree(root, trees, feature);
+	const { before, collided } = await putIn(tree, branch, `Ticket ${number}: into the branch of its feature`);
+	if (collided.length) {
+		const files = collided.join(", ");
+		await report(number, { order: `it collides with another ticket in ${files}.` });
+		return goBack(ticket, feature, `Your branch collides with ${feature} in ${files}.`);
+	}
+	const log = path.join(logs, `${number}-feature-test.log`);
+	try {
+		await longCommand("devenv", ["test"], tree, log, TEST_MINUTES);
+	} catch {
+		await takeOut(tree, before);
+		return goBack(ticket, feature, `The full test fails when your branch is in ${feature}, see ${log}.`);
+	}
+	await report(number, { built: true });
+	await git("worktree", "remove", treeOf(ticket));
+	await git("branch", "-q", "-D", branch);
+}
+
+async function goBack(ticket: FullTicket, feature: string, why: string): Promise<void> {
+	await builder(ticket, `${why} Merge ${feature} into your branch, solve this, and commit.`);
+	await attempt(command("git", ["merge-base", "--is-ancestor", feature, "HEAD"], treeOf(ticket)), "the branch of the feature is not merged in");
+	await finish(ticket, feature);
 }
 
 async function waitForMerges(branches: string[]): Promise<void> {
@@ -108,13 +137,13 @@ if (!take(lock)) process.exit();
 try {
 	await checkAccount();
 	await git("fetch", "-q", "--prune", "origin");
-	let base = "main";
 	for (const number of numbers) {
 		const ticket = await readTicket(Number(number));
-		if (!mayStart(ticket, ready, project.agent)) continue;
+		if (!mayStart(ticket, await openTickets(), project.agent)) continue;
 		try {
-			base = await build(ticket, base);
-			branches.push(base);
+			const branch = await build(ticket);
+			if (!branch) continue;
+			branches.push(branch);
 			ready.push(ticket.number);
 		} catch (error) {
 			await stop(error, ticket.number);

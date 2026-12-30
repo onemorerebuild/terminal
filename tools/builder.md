@@ -11,7 +11,8 @@
 - Do not try what needs the real board. Tell the user how to try it, in "To try" of the pull request.
 - Correct ARCHITECTURE.md when it is no longer true.
 - Commit as `Ticket <number>: <what>`, at most 72 characters. Everything in English.
-- Do not push or merge, and do not use `gh`.
+- Do not push, and do not use `gh`. Only merge when you are asked to merge the branch of the feature into yours.
+- A ticket of a feature starts from the branch of that feature. The script puts it back there after the review and the full test. When it collides there, or the full test fails there, the builder gets it back in the same session.
 - The builder: before you stop, call `ticket_update` once, for someone who does not read code: what works now, and what is not solved.
 - The reviewer: you do the last check, nobody reads the code after you. Before you stop, call `ticket_result` once, it becomes the text of the pull request.
 - No other report.

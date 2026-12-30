@@ -6,7 +6,7 @@ export const FOR_LATER = ["Ideas", "Backlog"] as const;
 
 export const LABELS = ["pty", "vt", "window", "settings", "core", "tools", "docs"] as const;
 
-export type Ticket = { number: number; title: string; status: string; label: string; type: string; author: string; blockers: number[]; feature?: number; featureBlockers?: number[]; isFeature?: boolean };
+export type Ticket = { number: number; title: string; status: string; label: string; type: string; author: string; blockers: number[]; feature?: number; featureBlockers?: number[]; isFeature?: boolean; built?: boolean };
 
 export type News = { kind: "ready" | "merged" | "stopped" | "next"; text: string };
 
@@ -129,18 +129,28 @@ const isOurs = (ticket: Ticket, us: string) => !wrongToBuild(ticket, us);
 /** A feature is not built itself, so the tickets under it wait for what it waits for. */
 const waitsForFirst = ({ blockers, featureBlockers = [] }: Pick<Ticket, "blockers" | "featureBlockers">) => [...blockers, ...featureBlockers];
 
+/** A ticket that is merged in main is no blocker anymore. Before that, being built is only enough inside the same feature. */
+const sameFeature = (ticket: Pick<Ticket, "feature">, other?: Pick<Ticket, "feature">) => ticket.feature !== undefined && other?.feature === ticket.feature;
+
+const isBuiltBeside = (ticket: Pick<Ticket, "feature">, other?: Ticket) => sameFeature(ticket, other) && !!other!.built;
+
 /** The user can change the board while other tickets are built. */
-export const mayStart = (ticket: Pick<Ticket, "number" | "status" | "author" | "blockers" | "featureBlockers" | "isFeature">, ready: number[], us: string) =>
-	!wrongToBuild(ticket, us) && waitsForFirst(ticket).every((other) => ready.includes(other));
+export const mayStart = (ticket: Pick<Ticket, "number" | "status" | "author" | "blockers" | "feature" | "featureBlockers" | "isFeature">, tickets: Ticket[], us: string) =>
+	!wrongToBuild(ticket, us) && waitsForFirst(ticket).every((number) => isBuiltBeside(ticket, tickets.find((other) => other.number === number)));
 
 /** The tickets come in the order of the board. What another ticket waits for goes first. */
 export function toBuild(tickets: Ticket[], us: string): number[] {
 	const order: number[] = [];
+	const find = (number: number) => tickets.find((ticket) => ticket.number === number);
 	const add = (number: number, waiting: number[]): boolean => {
 		if (order.includes(number)) return true;
-		const ticket = tickets.find((ticket) => ticket.number === number);
+		const ticket = find(number);
 		if (!ticket || !isOurs(ticket, us) || waiting.includes(number)) return false;
-		if (!waitsForFirst(ticket).every((other) => add(other, [...waiting, number]))) return false;
+		// What is outside of the feature still goes first, but this ticket has to wait for the merge.
+		const follows = waitsForFirst(ticket).map(
+			(other) => isBuiltBeside(ticket, find(other)) || (add(other, [...waiting, number]) && sameFeature(ticket, find(other))),
+		);
+		if (follows.includes(false)) return false;
 		order.push(number);
 		return true;
 	};
@@ -205,7 +215,8 @@ export function folderName(number: number, title: string): string {
 export function line(ticket: Ticket, us: string): string {
 	const outsider = ticket.author === us ? "" : ` (by ${ticket.author})`;
 	const order = ticket.blockers.length ? ` (waits for ${ticket.blockers.map((other) => `#${other}`).join(", ")})` : "";
-	return `#${ticket.number} ${ticket.status} ${ticket.type} ${ticket.label} ${ticket.title}${order}${outsider}`;
+	const built = ticket.built ? " (built)" : "";
+	return `#${ticket.number} ${ticket.status} ${ticket.type} ${ticket.label} ${ticket.title}${built}${order}${outsider}`;
 }
 
 /** A feature is also shown when only a ticket under it is. */

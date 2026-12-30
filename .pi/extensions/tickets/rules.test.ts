@@ -1,5 +1,10 @@
 import assert from "node:assert/strict";
-import { test } from "node:test";
+import * as fs from "node:fs";
+import * as os from "node:os";
+import * as path from "node:path";
+import { test, type TestContext } from "node:test";
+import { featureTree, putIn, startOfTicket } from "./branches.ts";
+import { command } from "./github.ts";
 import { columnId, explain, fill, folderName, isForAgent, line, list, mayStart, orderChanges, readNews, readTemplate, toBuild, toRefine, type Ticket, wrongBody, wrongFound, wrongNew, wrongOrder, wrongParts, wrongTitle, wrongToBuild, wrongUpdate } from "./rules.ts";
 import { featureTemplate, pullRequestTemplate, ticketTemplate } from "./templates.ts";
 
@@ -88,7 +93,8 @@ const approved = (number: number, blockers: number[] = [], other: Partial<Ticket
 
 test("approved tickets are built in the order of the board, and what others wait for goes first", () => {
 	assert.deepEqual(toBuild([approved(3), approved(1), approved(2)], "me"), [3, 1, 2]);
-	assert.deepEqual(toBuild([approved(3), approved(1, [2]), approved(4), approved(2)], "me"), [3, 2, 1, 4]);
+	const under = { feature: 10 };
+	assert.deepEqual(toBuild([approved(3), approved(1, [2], under), approved(4), approved(2, [], under)], "me"), [3, 2, 1, 4]);
 });
 
 test("a ticket waits for one that is not approved or merged", () => {
@@ -98,7 +104,7 @@ test("a ticket waits for one that is not approved or merged", () => {
 });
 
 test("a ticket for our own tools is built like every other", () => {
-	const tickets = [approved(1, [], { label: "tools" }), approved(2, [3]), approved(3, [], { label: "tools" })];
+	const tickets = [approved(1, [], { label: "tools" }), approved(2, [3], { feature: 10 }), approved(3, [], { label: "tools", feature: 10 })];
 	assert.deepEqual(toBuild(tickets, "me"), [1, 3, 2]);
 });
 
@@ -109,11 +115,35 @@ test("what is in Next is worked out, what is in Backlog is not", () => {
 	assert.deepEqual(toBuild(tickets, "me"), [4]);
 });
 
-test("a ticket starts when it is still approved and what it waits for is built", () => {
+const built = (number: number, feature?: number) => approved(number, [], { feature, status: "Building", built: true });
+
+test("a ticket starts when it is still approved", () => {
 	assert.equal(mayStart(approved(1), [], "me"), true);
-	assert.equal(mayStart(approved(1, [2]), [2], "me"), true);
-	assert.equal(mayStart(approved(1, [2]), [], "me"), false);
 	assert.equal(mayStart(approved(1, [], { status: "Refined" }), [], "me"), false);
+});
+
+test("inside its feature a ticket only waits until the other one is built", () => {
+	const waiting = approved(1, [2], { feature: 10 });
+	assert.equal(mayStart(waiting, [built(2, 10)], "me"), true);
+	assert.deepEqual(toBuild([waiting, built(2, 10)], "me"), [1]);
+	assert.equal(mayStart(waiting, [approved(2, [], { feature: 10 })], "me"), false);
+	assert.deepEqual(toBuild([waiting, approved(2, [], { feature: 10 })], "me"), [2, 1]);
+});
+
+test("outside of its feature a ticket waits until the other one is merged", () => {
+	for (const [feature, other] of [[10, 20], [10, undefined], [undefined, 10], [undefined, undefined]]) {
+		const waiting = approved(1, [2], { feature });
+		assert.equal(mayStart(waiting, [built(2, other)], "me"), false);
+		assert.deepEqual(toBuild([waiting, built(2, other)], "me"), []);
+		assert.deepEqual(toBuild([waiting, approved(3), approved(2, [], { feature: other })], "me"), [2, 3]);
+	}
+});
+
+test("a ticket that stopped is not built, so what waits for it does not start", () => {
+	const stopped = approved(2, [], { feature: 10, status: "Building" });
+	const waiting = approved(1, [2], { feature: 10 });
+	assert.equal(mayStart(waiting, [stopped], "me"), false);
+	assert.deepEqual(toBuild([waiting, stopped], "me"), []);
 });
 
 test("only a problem and new work are for the agent", () => {
@@ -148,10 +178,9 @@ test("a circle through a feature is refused", () => {
 
 test("a ticket also waits for what its feature waits for", () => {
 	const waiting = approved(1, [], { feature: 10, featureBlockers: [5] });
-	assert.deepEqual(toBuild([waiting, approved(5)], "me"), [5, 1]);
+	assert.deepEqual(toBuild([waiting, approved(5)], "me"), [5]);
 	assert.deepEqual(toBuild([waiting, approved(5, [], { isFeature: true })], "me"), []);
-	assert.equal(mayStart(waiting, [], "me"), false);
-	assert.equal(mayStart(waiting, [5], "me"), true);
+	assert.equal(mayStart(waiting, [built(5)], "me"), false);
 	const tickets = [approved(10, [5], { isFeature: true, status: "Refined" }), waiting, approved(5)];
 	assert.match(list(tickets, "me"), /^ {2}#1 .*\(waits for #5\)$/m);
 	assert.match(wrongOrder(5, [1], undefined, tickets)!, /#5 would wait for itself/);
@@ -218,6 +247,68 @@ test("a ticket is one line, and tells when it is from someone else", () => {
 	assert.equal(line({ ...ticket, type: "Bug" }, "me"), "#74 Refined Bug core Splits");
 	assert.equal(line({ ...ticket, blockers: [72, 73] }, "me"), "#74 Refined Feature core Splits (waits for #72, #73)");
 	assert.equal(line({ ...ticket, author: "guest" }, "me"), "#74 Refined Feature core Splits (by guest)");
+});
+
+test("the line of a ticket that is built has (built)", () => {
+	assert.equal(line(built(1, 10), "me"), "#1 Building Feature core  (built)");
+});
+
+async function repository(context: TestContext) {
+	const folder = fs.mkdtempSync(path.join(os.tmpdir(), "tickets-"));
+	context.after(() => fs.rmSync(folder, { recursive: true }));
+	const repo = path.join(folder, "repo");
+	fs.mkdirSync(repo);
+	const git = (tree: string, ...args: string[]) => command("git", args, tree);
+	await git(repo, "init", "-q", "-b", "main");
+	for (const [name, value] of [["user.name", "Test"], ["user.email", "test@example.com"], ["commit.gpgsign", "false"]]) await git(repo, "config", name, value);
+	const commit = async (tree: string, file: string, text: string) => {
+		fs.writeFileSync(path.join(tree, file), text);
+		await git(tree, "add", file);
+		await git(tree, "commit", "-q", "-m", file);
+	};
+	await commit(repo, "shared", "old\n");
+	await git(repo, "update-ref", "refs/remotes/origin/main", "HEAD");
+	const ticketBranch = async (branch: string, start: string, file: string, text: string) => {
+		const tree = path.join(folder, branch);
+		await git(repo, "worktree", "add", "-q", tree, "-b", branch, start);
+		await commit(tree, file, text);
+	};
+	return { folder, repo, git, ticketBranch };
+}
+
+const inFeature = { feature: 10, featureTitle: "Splits" };
+
+test("a ticket starts from main, and in a feature from the branch of that feature", async (context) => {
+	const { repo, git } = await repository(context);
+	assert.equal(await startOfTicket(repo, {}), "origin/main");
+	assert.equal(await startOfTicket(repo, inFeature), "feature/10-splits");
+	assert.equal(await git(repo, "rev-parse", "feature/10-splits"), await git(repo, "rev-parse", "origin/main"));
+	assert.equal(await startOfTicket(repo, { ...inFeature, featureTitle: "Panes" }), "feature/10-splits");
+});
+
+test("two tickets that change different files are both in the branch of the feature", async (context) => {
+	const { folder, repo, git, ticketBranch } = await repository(context);
+	const start = await startOfTicket(repo, inFeature);
+	await ticketBranch("one", start, "first", "1");
+	await ticketBranch("two", start, "second", "2");
+	const tree = await featureTree(repo, folder, start);
+	assert.deepEqual((await putIn(tree, "one", "Put in one")).collided, []);
+	assert.deepEqual((await putIn(tree, "two", "Put in two")).collided, []);
+	assert.equal(await git(repo, "ls-tree", "--name-only", start), "first\nsecond\nshared");
+	assert.equal(await git(repo, "rev-list", "--merges", "--count", start), "2");
+});
+
+test("two tickets that change the same line collide, and the branch of the feature stays", async (context) => {
+	const { folder, repo, git, ticketBranch } = await repository(context);
+	const start = await startOfTicket(repo, inFeature);
+	await ticketBranch("one", start, "shared", "one\n");
+	await ticketBranch("two", start, "shared", "two\n");
+	const tree = await featureTree(repo, folder, start);
+	await putIn(tree, "one", "Put in one");
+	const after = await git(repo, "rev-parse", start);
+	assert.deepEqual((await putIn(tree, "two", "Put in two")).collided, ["shared"]);
+	assert.equal(await git(repo, "rev-parse", start), after);
+	assert.equal(await git(tree, "status", "--porcelain"), "");
 });
 
 test("the list only counts what is for later", () => {
