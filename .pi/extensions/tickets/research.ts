@@ -11,6 +11,7 @@ import { agentArgs, readNamedProfile } from "./profiles.ts";
 import { difficultyModels, difficultyNames } from "./templates.ts";
 
 const RESEARCH_MINUTES = 60;
+
 export function handoverTool(pi: ExtensionAPI, file: string): void {
 	pi.registerTool({
 		name: "research_handover",
