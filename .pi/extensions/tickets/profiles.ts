@@ -9,6 +9,9 @@ export type Profile = { name: string; tools: string[]; skills: string[]; text: s
 /** The ticket tools come with the role of the agent, so a profile can name one that this agent does not have. */
 const TICKET_TOOLS = ["ticket_update", "ticket_result", "ticket_follow", "ticket_found"];
 
+/** pi puts the text of the skill in front, so a builder has it for every ticket. */
+export const BUILD_PROMPT = "/skill:think-out-the-work Build TICKET.md.";
+
 const inTeam = (root: string, ...parts: string[]) => path.join(root, ".pi/team", ...parts);
 
 function readFile(root: string, name: string): string {
