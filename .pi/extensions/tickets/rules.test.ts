@@ -129,7 +129,7 @@ test("the label tools counts, also next to another label", () => {
 	assert.equal(labelOf([]), "-");
 });
 
-test("only a problem is for the agent", () => {
+test("only a problem and new work are for the agent", () => {
 	assert.equal(isForAgent({ kind: "stopped", text: "" }), true);
 	assert.equal(isForAgent({ kind: "next", text: "" }), true);
 	assert.equal(isForAgent({ kind: "ready", text: "" }), false);
