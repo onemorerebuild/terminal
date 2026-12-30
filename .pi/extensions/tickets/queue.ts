@@ -22,10 +22,9 @@ const empty = (): Queue => ({ items: [], lastId: 0, inNext: [] });
 export const inOrder = (items: Item[]) =>
 	[...items].sort((a, b) => KINDS.indexOf(a.kind) - KINDS.indexOf(b.kind) || a.since - b.since || a.id - b.id);
 
-const everything = ({ items, open }: Queue): Item[] => (open ? [open, ...items] : items);
-
 export function put(queue: Queue, { kind, text, tickets = [] }: News, now: number): void {
-	if (kind === "merged" || everything(queue).some((item) => item.kind === kind && item.text === text)) return;
+	// What is open can happen again after it was talked about, so that one does not count.
+	if (kind === "merged" || queue.items.some((item) => item.kind === kind && item.text === text)) return;
 	queue.items.push({ id: ++queue.lastId, kind, text, tickets, since: now, waitsSince: now });
 }
 
@@ -80,10 +79,9 @@ export function offer(queue: Queue, moment: Moment): Item | undefined {
 	return item && openItem(queue, item, { window, session });
 }
 
-/** Ends what is open, and gives it. */
-export function finish(queue: Queue, back: boolean, now: number): Item | undefined {
-	const { open } = queue;
-	if (!open) return;
+/** Ends what is open in this session, and gives it. */
+export function finish(queue: Queue, session: string, back: boolean, now: number): Item | undefined {
+	if (queue.open?.session !== session) return;
 	const item = close(queue)!;
 	if (back) {
 		item.waitsSince = now;
@@ -92,10 +90,9 @@ export function finish(queue: Queue, back: boolean, now: number): Item | undefin
 	return item;
 }
 
-/** The user wants this one first. */
+/** The user wants this one first, also when it is open in another window. */
 export function takeFirst(queue: Queue, id: number, here: Window): Item | undefined {
-	if (queue.open?.id === id) return queue.open;
-	if (!queue.items.some((item) => item.id === id)) return;
+	if (queue.open?.id !== id && !queue.items.some((item) => item.id === id)) return;
 	close(queue);
 	return openItem(queue, queue.items.find((item) => item.id === id)!, here);
 }
@@ -114,11 +111,9 @@ function isSolved({ kind, tickets }: Item, all: Ticket[], hasProblem: (number: n
 	return !tickets.some(still);
 }
 
-/** `all` are the open tickets as they were at `asked`, what came later is not judged by them. */
+/** `all` are the open tickets as they were at `asked`, what came later is not judged by them. What is open stays until the agent finishes it. */
 export function settle(queue: Queue, all: Ticket[], hasProblem: (number: number) => boolean, asked: number): void {
-	const stays = (item: Item) => item.since >= asked || !isSolved(item, all, hasProblem);
-	queue.items = queue.items.filter(stays);
-	if (queue.open && !stays(queue.open)) queue.open = undefined;
+	queue.items = queue.items.filter((item) => item.since >= asked || !isSolved(item, all, hasProblem));
 }
 
 export function listQueue(queue: Queue): string {

@@ -541,7 +541,7 @@ const moment = (minute: number, other: Partial<Moment> = {}): Moment =>
 	({ window: 1, session: "a", now: minute * MINUTE, opened: 0, idle: true, isAlive: () => true, quietMinutes: 3, interruptAfterMinutes: 15, ...other });
 const tellAll = (queue: Queue) => {
 	const told: string[] = [];
-	for (let item; (item = offer(queue, moment(100))); finish(queue, false, 100 * MINUTE)) told.push(item.text);
+	for (let item; (item = offer(queue, moment(100))); finish(queue, "a", false, 100 * MINUTE)) told.push(item.text);
 	return told;
 };
 
@@ -562,16 +562,16 @@ test("nothing comes within 3 minutes, or while something is open", () => {
 	assert.equal(offer(queue, moment(13, { opened: 12 * MINUTE })), undefined);
 	assert.equal(offer(queue, moment(13))?.text, "one");
 	assert.equal(offer(queue, moment(60)), undefined);
-	finish(queue, false, 60 * MINUTE);
+	finish(queue, "a", false, 60 * MINUTE);
 	assert.equal(offer(queue, moment(60))?.text, "two");
 });
 
 test("what goes back lets the next one come first", () => {
 	const queue = queueWith(["stopped", "one", 0], ["test", "two", 0]);
 	offer(queue, moment(5));
-	finish(queue, true, 6 * MINUTE);
+	finish(queue, "a", true, 6 * MINUTE);
 	assert.equal(offer(queue, moment(30))?.text, "two");
-	finish(queue, false, 30 * MINUTE);
+	finish(queue, "a", false, 30 * MINUTE);
 	assert.equal(offer(queue, moment(40))?.text, "one");
 });
 
@@ -583,7 +583,7 @@ test("only what stopped comes in between, and only after 15 minutes", () => {
 	};
 	assert.equal(talking(15), undefined);
 	assert.equal(talking(16), "stopped");
-	finish(queue, false, 16 * MINUTE);
+	finish(queue, "a", false, 16 * MINUTE);
 	assert.equal(talking(600), undefined);
 });
 
@@ -598,13 +598,50 @@ test("the user can take something else first", () => {
 
 test("what is solved is gone from the queue", () => {
 	const queue = queueWith(["approve", "approved", 0, [1]], ["approve", "half", 0, [1, 2]], ["test", "merged", 0, [3]], ["stopped", "again", 0, [4]], ["stopped", "still", 0, [5]], ["refining", "refined", 0, [1]], ["proposal", "free", 0]);
-	takeFirst(queue, 1, { window: 1, session: "a" });
 	const all = [approved(1), approved(2, [], { status: "Refined" }), approved(4), approved(5)];
 	settle(queue, all, (number) => number === 5, MINUTE);
-	assert.equal(queue.open, undefined);
 	assert.deepEqual(queue.items.map(({ text }) => text), ["half", "still", "free"]);
 	settle(queue, [], () => false, MINUTE);
 	assert.deepEqual(queue.items.map(({ text }) => text), ["free"]);
+});
+
+test("what is open stays until the agent finishes it, also when it is solved", () => {
+	const queue = queueWith(["approve", "approved", 0, [1]]);
+	offer(queue, moment(5));
+	settle(queue, [approved(1)], () => false, 6 * MINUTE);
+	assert.equal(queue.open?.text, "approved");
+	finish(queue, "a", true, 7 * MINUTE);
+	settle(queue, [approved(1)], () => false, 8 * MINUTE);
+	assert.equal(queue.items.length, 0);
+});
+
+test("what stops again while it is open is not lost", () => {
+	const queue = queueWith(["stopped", "Stopped at #1", 0, [1]]);
+	offer(queue, moment(5));
+	put(queue, { kind: "stopped", text: "Stopped at #1", tickets: [1] }, 6 * MINUTE);
+	finish(queue, "a", false, 7 * MINUTE);
+	assert.equal(offer(queue, moment(10))?.text, "Stopped at #1");
+});
+
+test("a window only finishes what is open in it", () => {
+	const queue = queueWith(["test", "one", 0], ["test", "two", 0]);
+	offer(queue, moment(5));
+	takeFirst(queue, 2, { window: 2, session: "b" });
+	assert.equal(finish(queue, "a", false, 6 * MINUTE), undefined);
+	assert.equal(queue.open?.text, "two");
+	takeFirst(queue, 2, { window: 1, session: "a" });
+	assert.equal(finish(queue, "b", false, 7 * MINUTE), undefined);
+	assert.equal(finish(queue, "a", false, 7 * MINUTE)?.text, "two");
+});
+
+test("several programs can change the queue at the same time", async (context) => {
+	const folder = fs.mkdtempSync(path.join(os.tmpdir(), "tickets-"));
+	context.after(() => fs.rmSync(folder, { recursive: true }));
+	const file = path.join(folder, "queue.json");
+	const work = `import { changeQueue } from ${JSON.stringify(path.join(import.meta.dirname, "queue.ts"))};
+		for (let count = 0; count < 300; count++) changeQueue(${JSON.stringify(file)}, (queue) => queue.lastId++);`;
+	await Promise.all([1, 2, 3].map(() => command("node", ["--input-type=module", "-e", work])));
+	assert.equal(readQueue(file).lastId, 900);
 });
 
 test("what came after the tickets were read is not solved by them", () => {
@@ -640,9 +677,9 @@ test("with two windows and after a restart nothing is lost or told twice", (cont
 	alive.clear();
 	alive.add(4);
 	assert.equal(look(4, "c", 7), "one");
-	changeQueue(file, (queue) => finish(queue, false, 7 * MINUTE));
+	changeQueue(file, (queue) => finish(queue, "c", false, 7 * MINUTE));
 	assert.equal(look(4, "c", 8), "two");
-	changeQueue(file, (queue) => finish(queue, false, 8 * MINUTE));
+	changeQueue(file, (queue) => finish(queue, "c", false, 8 * MINUTE));
 	assert.equal(look(4, "c", 9), undefined);
 });
 

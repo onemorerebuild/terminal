@@ -54,13 +54,25 @@ export function isAlive(pid: number): boolean {
 	}
 }
 
-export const isTaken = (file: string) => fs.existsSync(file) && isAlive(Number(fs.readFileSync(file, "utf8")));
+function holderOf(file: string): number | undefined {
+	try {
+		return Number(fs.readFileSync(file, "utf8"));
+	} catch {
+		// It can be given free at any moment.
+		return undefined;
+	}
+}
+
+export function isTaken(file: string): boolean {
+	const holder = holderOf(file);
+	return holder !== undefined && isAlive(holder);
+}
 
 /** Only one process that is alive can have the file. What a dead one left is only removed, the next try can take it. */
 export function take(file: string): boolean {
-	if (isTaken(file)) return false;
-	if (fs.existsSync(file)) {
-		fs.rmSync(file, { force: true });
+	const holder = holderOf(file);
+	if (holder !== undefined) {
+		if (!isAlive(holder)) fs.rmSync(file, { force: true });
 		return false;
 	}
 	try {

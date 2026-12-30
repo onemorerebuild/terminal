@@ -207,9 +207,9 @@ function queueTools(pi: ExtensionAPI): void {
 		description: "End what came from the queue, so that the next one can come. said is what the user said about it, or why it waits, it is written in the log. back is true when it goes back in the queue.",
 		promptSnippet: "Finish what came from the queue, or put it back",
 		parameters: Type.Object({ said: Type.String(), back: Type.Boolean() }),
-		async execute(_id, { said, back }) {
-			const item = changeQueue(queueFile, (queue) => finish(queue, back, Date.now()));
-			if (!item) throw new Error("Nothing is open.");
+		async execute(_id, { said, back }, _signal, _onUpdate, ctx) {
+			const item = changeQueue(queueFile, (queue) => finish(queue, ctx.sessionManager.getSessionId(), back, Date.now()));
+			if (!item) throw new Error("Nothing is open in this session.");
 			const { id, kind, text, tickets } = item;
 			fs.appendFileSync(saidLog, `${JSON.stringify({ at: new Date().toISOString(), id, kind, tickets, text, said, back })}\n`);
 			return answer(back ? `${id} is back in the queue.` : `${id} is finished.`);
@@ -303,8 +303,7 @@ function messages(pi: ExtensionAPI): void {
 			const asked = Date.now();
 			const tickets = await waitingTickets();
 			if (!watcher) return;
-			const { items, open } = readQueue(queueFile);
-			const waits = [...items, ...(open ? [open] : [])].some((item) => item.tickets.length);
+			const waits = readQueue(queueFile).items.some((item) => item.tickets.length);
 			const hasWork = waits || tickets.some((ticket) => ticket.built) || approvedFeatures(tickets).length;
 			const all = hasWork ? await openTickets() : [];
 			changeQueue(queueFile, (queue) => {
@@ -323,12 +322,12 @@ function messages(pi: ExtensionAPI): void {
 		let lastProblem = "";
 		const lookAgain = () =>
 			look()
+				.finally(offerNext)
 				.then(() => (lastProblem = ""))
 				.catch((error) => {
 					if (watcher && error.message !== lastProblem) ctx.ui.notify(`Tickets: ${error.message}`, "error");
 					lastProblem = error.message;
-				})
-				.then(offerNext);
+				});
 		watcher = fs.watch(logs, (_kind, name) => {
 			if (name === path.basename(signal)) passOn(takeNews());
 		});
