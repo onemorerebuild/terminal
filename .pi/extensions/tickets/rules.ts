@@ -232,6 +232,16 @@ export function wrongDelivery(feature: number, tickets: Ticket[]): string | unde
 	if (first) return `The pull request of #${feature} waits for #${first.number}.`;
 }
 
+export function wrongAnswer({ number, status, isFeature }: Pick<Ticket, "number" | "status" | "isFeature">, stopped: boolean, answer: string): string | undefined {
+	if (!answer.trim()) return "The answer is empty.";
+	if (isFeature) return `#${number} is a feature, it goes on with ticket_deliver.`;
+	if (status !== "Building") return `#${number} is in ${status}, only a ticket in Building can go on.`;
+	if (!stopped) return `#${number} did not stop.`;
+	return personal(answer);
+}
+
+export const withAnswer = (body: string, answer: string) => `${body.trim()}\n\n## Answer of the user\n\n${answer.trim()}`;
+
 /** The features whose pull request can open now. */
 export function toDeliver(tickets: Ticket[]): number[] {
 	const features = [...new Set(tickets.flatMap((ticket) => ticket.feature ?? []))];

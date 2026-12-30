@@ -7,7 +7,7 @@ import { test, type TestContext } from "node:test";
 import { featureTree, keep, putIn, startOfTicket, takeOut } from "./branches.ts";
 import { command, commentOf } from "./github.ts";
 import { startHost } from "./host.ts";
-import { handoverText, wrongHandover, columnId, commentsText, ticketFile, deliveryOf, nextJobs, explain, featureText, fill, folderName, line, list, mayStart, orderChanges, readNews, readTemplate, section, toApprove, toBuild, toDeliver, toRefine, type Ticket, wrongBody, wrongDelivery, wrongFound, wrongNew, wrongOrder, wrongParts, wrongTitle, wrongToBuild, wrongUpdate, hasText, refused, resultWithoutReview } from "./rules.ts";
+import { handoverText, wrongHandover, columnId, commentsText, ticketFile, deliveryOf, nextJobs, explain, featureText, fill, folderName, line, list, mayStart, orderChanges, readNews, readTemplate, section, toApprove, toBuild, toDeliver, toRefine, type Ticket, withAnswer, wrongAnswer, wrongBody, wrongDelivery, wrongFound, wrongNew, wrongOrder, wrongParts, wrongTitle, wrongToBuild, wrongUpdate, hasText, refused, resultWithoutReview } from "./rules.ts";
 import { addLine, closedQuestions, gitStatus, linesOf, openQuestions, readLog, showLines, type Draft, type Source } from "./progress.ts";
 import { agentArgs, readNamedProfile, readProfile, toolProblemIn, wrongTools } from "./profiles.ts";
 import { changeQueue, finish, offer, put, putNext, putRefused, readQueue, settle, takeFirst, type Moment, type Queue } from "./queue.ts";
@@ -92,6 +92,22 @@ test("only our own approved tickets are built", () => {
 	assert.equal(wrongToBuild(ticket, "me"), undefined);
 	assert.match(wrongToBuild({ ...ticket, status: "Refined" }, "me")!, /is in Refined/);
 	assert.match(wrongToBuild({ ...ticket, author: "guest" }, "me")!, /written by guest/);
+});
+
+test("an answer goes on only with a ticket that stopped", () => {
+	const ticket = { number: 74, status: "Building", isFeature: false };
+	assert.equal(wrongAnswer(ticket, true, "Use the first one."), undefined);
+	assert.match(wrongAnswer(ticket, false, "Use the first one.")!, /did not stop/);
+	assert.match(wrongAnswer({ ...ticket, status: "Refined" }, true, "Use the first one.")!, /is in Refined/);
+	assert.match(wrongAnswer({ ...ticket, isFeature: true }, true, "Use the first one.")!, /ticket_deliver/);
+	assert.match(wrongAnswer(ticket, true, " ")!, /empty/);
+	assert.match(wrongAnswer(ticket, true, ["It is in ", "home", "someone"].join("/"))!, /home folder/);
+});
+
+test("an answer comes after the text of the ticket, and the next one after that", () => {
+	const once = withAnswer("## Why\n\nIt is slow.\n", " Use the first one. ");
+	assert.equal(once, "## Why\n\nIt is slow.\n\n## Answer of the user\n\nUse the first one.");
+	assert.equal(withAnswer(once, "And the second."), `${once}\n\n## Answer of the user\n\nAnd the second.`);
 });
 
 const approved = (number: number, blockers: number[] = [], other: Partial<Ticket> = {}): Ticket =>
@@ -753,7 +769,7 @@ test("the host does not have bash, edit and write, also not through the codemode
 		assert.ok(!host.active.includes(tool), `the host has ${tool}`);
 		assert.equal((await host.on.get("tool_call")!({ toolName: tool })).block, true);
 	}
-	for (const tool of ["read", "research", "ticket_refine", "ticket_log"]) {
+	for (const tool of ["read", "research", "ticket_refine", "ticket_answer", "ticket_log"]) {
 		assert.ok(host.active.includes(tool), `the host has no ${tool}`);
 		assert.equal(await host.on.get("tool_call")!({ toolName: tool }), undefined);
 	}

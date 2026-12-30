@@ -276,6 +276,10 @@ export async function setDifficulty(number: number, difficulty: string): Promise
 	await gh("issue", "edit", String(number), "-R", REPO, "--add-label", wanted, ...old.flatMap((name) => ["--remove-label", name]));
 }
 
+export async function writeBody(number: number, body: string): Promise<void> {
+	await gh("issue", "edit", String(number), "-R", REPO, "--body", body);
+}
+
 /** The milestone is the first one that is still open. */
 export async function writeTicket(number: number, body: string, label: string, difficulty: string, waitsFor: number[], partOf: number | undefined): Promise<void> {
 	const { added, removed } = orderChanges(await allBlockers(number), waitsFor);

@@ -4,10 +4,10 @@ import * as path from "node:path";
 import { StringEnum } from "@earendil-works/pi-ai";
 import { SessionManager, type ExtensionAPI, type ExtensionCommandContext, type SessionEntry } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
-import { checkAccount, git, isAlive, isTaken, lock, logs, move, newBug, newTicket, openTickets, progressOf, project, putUnder, readTicket, report, root, setDifficulty, signal, tidy, trees, waitingTickets, writeTicket } from "./github.ts";
+import { checkAccount, git, isAlive, isTaken, lock, logs, move, newBug, newTicket, openTickets, progressOf, project, putUnder, readTicket, report, root, setDifficulty, signal, tidy, trees, waitingTickets, writeBody, writeTicket } from "./github.ts";
 import { addLine, closedQuestions, gitStatus, LINE_KINDS, linesOf, type Message, openQuestions, readLog, showLines } from "./progress.ts";
 import { changeQueue, finish, listQueue, offer, put, putNext, putRefused, readQueue, settle, takeFirst, type Item } from "./queue.ts";
-import { approvedFeatures, commentsText, explain, fill, FOR_LATER, LABELS, line, list, type News, outsiderNote, readNews, refused, STATUSES, toApprove, toBuild, toDeliver, toRefine, wrongDelivery, wrongFound, wrongNew, wrongOrder, wrongParts, wrongTitle, wrongUpdate } from "./rules.ts";
+import { approvedFeatures, commentsText, explain, fill, FOR_LATER, LABELS, line, list, type News, outsiderNote, readNews, refused, STATUSES, toApprove, toBuild, toDeliver, toRefine, withAnswer, wrongAnswer, wrongDelivery, wrongFound, wrongNew, wrongOrder, wrongParts, wrongTitle, wrongUpdate } from "./rules.ts";
 import { startHost } from "./host.ts";
 import { readNamedProfile, wrongTools } from "./profiles.ts";
 import { handoverTool, researchTool } from "./research.ts";
@@ -210,6 +210,22 @@ function mainTools(pi: ExtensionAPI): void {
 			await checkAccount();
 			await writeTicket(number, fill(template, parts), label, difficulty, waits_for, part_of);
 			return answer(`#${number} is in Refined.`);
+		},
+	});
+
+	pi.registerTool({
+		name: "ticket_answer",
+		label: "Answer a ticket that stopped",
+		description: "Put the answer of the user under the text of a ticket that stopped, and let the work go on. The user does not have to approve it again. Only with what the user said. A feature that stopped goes on with ticket_deliver.",
+		promptSnippet: "Give the answer of the user to a ticket that stopped, and go on",
+		parameters: Type.Object({ number: Type.Integer(), answer: Type.String() }),
+		async execute(_id, { number, answer: said }) {
+			const ticket = await readTicket(number);
+			refuse(wrongAnswer(ticket, !!progressOf(number).problem, said));
+			await checkAccount();
+			await writeBody(number, withAnswer(ticket.body, said));
+			await move(number, "Approved");
+			return answer(`The answer is in #${number}, the work goes on by itself.`);
 		},
 	});
 
