@@ -3,7 +3,7 @@ import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 import { promisify } from "node:util";
-import { columnId, type Delivery, type Filled, folderName, orderChanges, section, type Status, type Ticket } from "./rules.ts";
+import { AGENT_MARK, type Comment, columnId, type Delivery, type Filled, folderName, orderChanges, section, type Status, type Ticket, ticketFile } from "./rules.ts";
 
 /** The only place that says who the agents are on GitHub. */
 export const project = {
@@ -152,12 +152,13 @@ export async function waitingTickets(): Promise<Ticket[]> {
 	return numbers.flatMap((number) => tickets.filter((ticket) => ticket.number === number));
 }
 
-export type FullTicket = { number: number; title: string; body: string; type: string; author: string; status: string; blockers: number[]; feature?: number; featureTitle?: string; featureBlockers: number[]; isFeature: boolean };
+export type FullTicket = { number: number; title: string; body: string; type: string; author: string; status: string; blockers: number[]; feature?: number; featureTitle?: string; featureBlockers: number[]; isFeature: boolean; comments: Comment[] };
 
 export async function readTicket(number: number): Promise<FullTicket> {
 	const data = await query(
 		`query($number: Int!) { repository(owner: "${project.owner}", name: "${project.repo}") { issue(number: $number) {
-			title body author { login } issueType { name } ${BLOCKERS} ${FEATURE} ${STATUS} } } }`,
+			title body author { login } issueType { name } comments(last: 100) { nodes { author { login } body createdAt } }
+			${BLOCKERS} ${FEATURE} ${STATUS} } } }`,
 		{ number },
 	);
 	const issue = data.repository.issue;
@@ -170,6 +171,7 @@ export async function readTicket(number: number): Promise<FullTicket> {
 		status: card(issue)?.fieldValueByName?.name ?? "-",
 		blockers: openBlockers(issue),
 		...featureOf(issue),
+		comments: issue.comments.nodes.map(({ author, body, createdAt }: any) => ({ author: author?.login ?? "unknown", body, createdAt })),
 	};
 }
 
@@ -180,7 +182,7 @@ export async function makeWorktree(ticket: FullTicket, base: string): Promise<st
 	const tree = treeOf(ticket);
 	// After a problem the work goes on where it stopped.
 	if (!fs.existsSync(tree)) await git("worktree", "add", "-q", tree, "-b", branchOf(ticket), base);
-	fs.writeFileSync(path.join(tree, "TICKET.md"), `# Ticket ${ticket.number}: ${ticket.title}\n\n${ticket.body}\n`);
+	fs.writeFileSync(path.join(tree, "TICKET.md"), ticketFile(ticket));
 	return tree;
 }
 
@@ -278,7 +280,7 @@ export function commentOf(progress: Progress): string {
 		progress.problem && `**Stopped:** ${progress.problem}`,
 		progress.branch ? `Branch \`${progress.branch}\`, sessions ${sessions(progress)}` : "No session yet.",
 	];
-	return lines.filter(Boolean).join("\n\n");
+	return [...lines.filter(Boolean), AGENT_MARK].join("\n\n");
 }
 
 /** A ticket has one comment of the agents, which is edited. */

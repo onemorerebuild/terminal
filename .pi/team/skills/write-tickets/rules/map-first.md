@@ -2,7 +2,7 @@
 
 The first ticket you write becomes the frame for all the others. What you read after it, you read to make it fit: a double looks like something new, and a choice that another ticket already made goes unseen. So read everything in Next, and what is open around it (features, and tickets that are refined, approved or being built), and only then write.
 
-`ticket_list` shows the open tickets, `ticket_read` the text of one. Ideas and Backlog are only counted; ask for them by status when a ticket in Next seems to have a relative there.
+`ticket_list` shows the open tickets, `ticket_read` the text of one and the comments under it. Put what matters in a comment in the text of the ticket, because a builder only gets the text. Ideas and Backlog are only counted; ask for them by status when a ticket in Next seems to have a relative there.
 
 ## Wrong
 
