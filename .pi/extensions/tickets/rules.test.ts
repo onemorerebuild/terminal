@@ -4,7 +4,7 @@ import * as os from "node:os";
 import * as path from "node:path";
 import { test, type TestContext } from "node:test";
 import { featureTree, putIn, startOfTicket } from "./branches.ts";
-import { command } from "./github.ts";
+import { command, commentOf } from "./github.ts";
 import { columnId, deliveryOf, explain, featureText, fill, folderName, isForAgent, line, list, mayStart, orderChanges, readNews, readTemplate, section, toApprove, toBuild, toDeliver, toRefine, type Ticket, wrongBody, wrongDelivery, wrongFound, wrongNew, wrongOrder, wrongParts, wrongTitle, wrongToBuild, wrongUpdate } from "./rules.ts";
 import { featureReviewModel, featureTemplate, pullRequestTemplate, ticketTemplate } from "./templates.ts";
 
@@ -367,6 +367,19 @@ test("only what the reviewer says has to be solved first holds the pull request"
 	assert.match(wrongDelivery(10, [built(1, 10), first])!, /waits for #2/);
 	assert.deepEqual(toDeliver([built(1, 10), later]), [10]);
 	assert.deepEqual(toBuild([{ ...built(1, 10), feel: true }, { ...first, status: "Approved" }], "me"), [2]);
+});
+
+test("what holds the pull request can start after a ticket that the user has to feel", () => {
+	const felt = { ...built(1, 10), feel: true };
+	const read = approved(2, [], { feature: 10 });
+	assert.equal(mayStart(read, [felt, { ...read, holds: true }], "me"), true);
+	assert.equal(mayStart(read, [felt, read], "me"), false);
+});
+
+test("the comment of a feature that is asked for before its first review is not empty", () => {
+	assert.equal(commentOf({ deliver: true }), "No session yet.");
+	assert.equal(commentOf({ problem: "it broke" }), "**Stopped:** it broke\n\nNo session yet.");
+	assert.equal(commentOf({ branch: "feature/10-x", review: "10-review" }), "Branch `feature/10-x`, sessions `10-review`");
 });
 
 test("a delivery that stopped is not tried again by itself", () => {

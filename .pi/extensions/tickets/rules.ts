@@ -139,11 +139,12 @@ const sameFeature = (ticket: Pick<Ticket, "feature">, other?: Pick<Ticket, "feat
 const isBuiltBeside = (ticket: Pick<Ticket, "feature">, other?: Ticket) => sameFeature(ticket, other) && (!!other!.built || other!.status === "Testing");
 
 /** The user has to feel a ticket before the rest of its feature goes on. What the pull request waits for is not the rest. */
-const waitsForFeeling = (ticket: Pick<Ticket, "number" | "feature" | "holds">, tickets: Ticket[]) =>
-	!ticket.holds && tickets.some((other) => other.number !== ticket.number && sameFeature(ticket, other) && other.feel && isBuiltBeside(ticket, other));
+const waitsForFeeling = (ticket: Pick<Ticket, "number" | "feature">, tickets: Ticket[]) =>
+	!tickets.some((other) => other.number === ticket.number && other.holds) &&
+	tickets.some((other) => other.number !== ticket.number && sameFeature(ticket, other) && other.feel && isBuiltBeside(ticket, other));
 
 /** The user can change the board while other tickets are built. */
-export const mayStart = (ticket: Pick<Ticket, "number" | "status" | "author" | "blockers" | "feature" | "featureBlockers" | "isFeature" | "holds">, tickets: Ticket[], us: string) =>
+export const mayStart = (ticket: Pick<Ticket, "number" | "status" | "author" | "blockers" | "feature" | "featureBlockers" | "isFeature">, tickets: Ticket[], us: string) =>
 	!wrongToBuild(ticket, us) && !waitsForFeeling(ticket, tickets) && waitsForFirst(ticket).every((number) => isBuiltBeside(ticket, tickets.find((other) => other.number === number)));
 
 /** The tickets come in the order of the board. What another ticket waits for goes first. */

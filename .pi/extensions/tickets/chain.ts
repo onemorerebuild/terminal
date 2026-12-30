@@ -101,7 +101,7 @@ async function deliver(number: number): Promise<string | undefined> {
 	fs.writeFileSync(path.join(tree, "TICKET.md"), [`# Feature ${number}: ${feature.title}`, feature.body, ...texts].join("\n\n"));
 
 	const session = `${number}-review-${Date.now()}`;
-	await report(number, { branch, review: session, deliver: undefined, problem: undefined, result: undefined });
+	await report(number, { branch, review: session, problem: undefined, result: undefined });
 	const before = await command("git", ["rev-parse", "HEAD"], tree);
 	const start = await command("git", ["merge-base", "origin/main", "HEAD"], tree);
 	const prompt = `Review the feature in TICKET.md as a whole, all commits in ${start}..HEAD together. Repair what is small.`;
@@ -119,7 +119,7 @@ async function deliver(number: number): Promise<string | undefined> {
 	const body = featureText(pullRequestTemplate(), number, feature.body, results, delivery, sessions(progressOf(number)));
 	await attempt(command("git", ["push", "-q", "origin", branch], tree), "the push was refused");
 	await attempt(openPullRequest(feature.title, branch, body), "the pull request was refused");
-	await report(number, { delivery });
+	await report(number, { delivery, deliver: undefined });
 	for (const ticket of [...inIt, ...(delivery.closesFeature ? [number] : [])]) await move(ticket, "Testing");
 	return branch;
 }

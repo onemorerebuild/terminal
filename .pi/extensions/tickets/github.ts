@@ -258,16 +258,20 @@ export const progressOf = (number: number): Progress => {
 
 export const sessions = ({ build, review }: Progress) => [build, review].filter(Boolean).map((name) => `\`${name}\``).join(" and ");
 
-/** A ticket has one comment of the agents, which is edited. */
-export async function report(number: number, news: Progress): Promise<void> {
-	const progress = { ...progressOf(number), ...news };
+export function commentOf(progress: Progress): string {
 	const lines = [
 		progress.last,
 		progress.order && `**The order was wrong:** ${progress.order}`,
 		progress.problem && `**Stopped:** ${progress.problem}`,
-		progress.branch && `Branch \`${progress.branch}\`, sessions ${sessions(progress)}`,
+		progress.branch ? `Branch \`${progress.branch}\`, sessions ${sessions(progress)}` : "No session yet.",
 	];
-	const body = lines.filter(Boolean).join("\n\n");
+	return lines.filter(Boolean).join("\n\n");
+}
+
+/** A ticket has one comment of the agents, which is edited. */
+export async function report(number: number, news: Progress): Promise<void> {
+	const progress = { ...progressOf(number), ...news };
+	const body = commentOf(progress);
 	if (progress.comment) {
 		await gh("api", "-X", "PATCH", `repos/${REPO}/issues/comments/${progress.comment}`, "-f", `body=${body}`);
 	} else {
