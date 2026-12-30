@@ -54,6 +54,8 @@ export function wrongBody(body: string): string | undefined {
 	return personal(body);
 }
 
+export const wrongNew = (title: string, text: string) => wrongTitle(title) ?? wrongBody(text);
+
 export function personal(text: string): string | undefined {
 	return HOME_FOLDER.test(text) ? "Leave out the path in a home folder, everything is public." : undefined;
 }

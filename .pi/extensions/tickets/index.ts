@@ -5,7 +5,7 @@ import { StringEnum } from "@earendil-works/pi-ai";
 import { SessionManager, type ExtensionAPI, type ExtensionCommandContext } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
 import { approvedTickets, checkAccount, git, isTaken, lock, logs, makeWorktree, move, newBug, newTicket, openTickets, project, readTicket, report, signal, take, tidy, writeTicket, type FullTicket } from "./github.ts";
-import { forMainAgent, isForAgent, LABELS, line, type News, readNews, STATUSES, toBuild, wrongBody, wrongFound, wrongOrder, wrongTitle, wrongToBuild, wrongToFinish, wrongUpdate } from "./rules.ts";
+import { forMainAgent, isForAgent, LABELS, line, type News, readNews, STATUSES, toBuild, wrongBody, wrongFound, wrongNew, wrongOrder, wrongToBuild, wrongToFinish, wrongUpdate } from "./rules.ts";
 
 const LOOK_AT_BOARD = 60_000;
 
@@ -88,20 +88,20 @@ function mainTools(pi: ExtensionAPI): void {
 	pi.registerTool({
 		name: "ticket_new",
 		label: "New ticket",
-		description: "Make a ticket. It lands in Ideas, without a text. The title is at most 72 characters.",
+		description: "Make a ticket. It lands in Ideas. The title is at most 72 characters. The text is at most 300 words: what was found, how it was measured and what came out, or what the user said about it.",
 		promptSnippet: "Make a ticket in Ideas",
-		parameters: Type.Object({ title: Type.String(), type: StringEnum(["Feature", "Bug", "Task"] as const) }),
-		async execute(_id, { title, type }) {
-			refuse(wrongTitle(title));
+		parameters: Type.Object({ title: Type.String(), type: StringEnum(["Feature", "Bug", "Task"] as const), text: Type.String() }),
+		async execute(_id, { title, type, text }) {
+			refuse(wrongNew(title, text));
 			await checkAccount();
-			return answer(`#${await newTicket(title.trim(), type)} is in Ideas.`);
+			return answer(`#${await newTicket(title.trim(), type, text.trim())} is in Ideas.`);
 		},
 	});
 
 	pi.registerTool({
 		name: "ticket_refine",
 		label: "Refine a ticket",
-		description: "Write the text of a ticket and move it to Refine, where the user reads it. At most 300 words: what to do, the settings, what is expected. waits_for has the tickets that must be built first, empty when there are none. The label tools is for what builders cannot see: .pi, tools and WORKFLOW.md. You build those yourself.",
+		description: "Write the text of a ticket and move it to Refine, where the user reads it. At most 300 words: what to do, the settings, what is expected. It replaces the old text, so keep what was measured. waits_for has the tickets that must be built first, empty when there are none. The label tools is for what builders cannot see: .pi, tools and WORKFLOW.md. You build those yourself.",
 		promptSnippet: "Write a ticket for the user to read",
 		parameters: Type.Object({ number: Type.Integer(), label: StringEnum(LABELS), body: Type.String(), waits_for: Type.Array(Type.Integer()) }),
 		async execute(_id, { number, label, body, waits_for }) {

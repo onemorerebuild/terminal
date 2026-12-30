@@ -18,7 +18,7 @@ Tickets are issues on GitHub. Their status is the column on the [board](https://
 - Only acts by itself on a message that something stopped, or that a `tools` ticket is approved. It hears the rest with the next message of the user.
 - Does not check pull requests, that is for the review agent.
 - Uses the `ticket_` tools, never `gh`.
-- Makes a ticket in Ideas for what it notices along the way.
+- Makes a ticket in Ideas for what it notices along the way. What it finds or measures goes in the ticket right away, not only in the chat.
 - Only builds `tools` tickets: what builders cannot see. With `ticket_start` and `ticket_finish`.
 - Writes the handoff in the chat: only what the user has to try, and a gotcha if there is one.
 

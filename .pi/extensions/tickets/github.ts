@@ -173,8 +173,8 @@ export async function move(number: number, status: Status): Promise<void> {
 	);
 }
 
-export async function newTicket(title: string, type: string): Promise<number> {
-	const url = await gh("issue", "create", "-R", REPO, "--title", title, "--body", "", "--type", type);
+export async function newTicket(title: string, type: string, text: string): Promise<number> {
+	const url = await gh("issue", "create", "-R", REPO, "--title", title, "--body", text, "--type", type);
 	const number = Number(url.split("/").pop());
 	await move(number, "Ideas");
 	return number;

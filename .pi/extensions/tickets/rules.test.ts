@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { folderName, forMainAgent, isForAgent, labelOf, line, mayStart, orderChanges, readNews, toBuild, type Ticket, wrongBody, wrongFound, wrongOrder, wrongTitle, wrongToBuild, wrongToFinish, wrongUpdate } from "./rules.ts";
+import { folderName, forMainAgent, isForAgent, labelOf, line, mayStart, orderChanges, readNews, toBuild, type Ticket, wrongBody, wrongFound, wrongNew, wrongOrder, wrongTitle, wrongToBuild, wrongToFinish, wrongUpdate } from "./rules.ts";
 
 test("a good text is not refused", () => {
 	assert.equal(wrongUpdate("Tabs open and close."), undefined);
@@ -27,6 +27,12 @@ test("an agent reports at most three short bugs in a session", () => {
 	assert.equal(wrongFound("Title", "It stops.", 2), undefined);
 	assert.match(wrongFound("Title", "It stops.", 3)!, /already reported 3/);
 	assert.match(wrongFound("Title", "a".repeat(281), 0)!, /281 characters/);
+});
+
+test("a new ticket has a title and a text", () => {
+	assert.equal(wrongNew("Title", "It sends the wrong code."), undefined);
+	assert.match(wrongNew("", "It sends the wrong code.")!, /title is empty/);
+	assert.match(wrongNew("Title", " ")!, /ticket is empty/);
 });
 
 test("only our own approved tickets are built", () => {
