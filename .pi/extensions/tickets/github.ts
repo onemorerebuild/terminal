@@ -302,7 +302,7 @@ const isOnMain = (commit: string) =>
 /** Removes what the user has merged into main, and only that. Gives the numbers of the tickets. */
 export async function tidy(): Promise<number[]> {
 	const merged: number[] = [];
-	// What is being built can stand on a branch that is merged.
+	// The main folder stays as it is while tickets are built.
 	if (isTaken(lock)) return merged;
 	const folders = fs.existsSync(trees) ? fs.readdirSync(trees).filter((name) => /^\d+-/.test(name)) : [];
 	if (folders.length) await git("fetch", "-q", "--prune", "origin");

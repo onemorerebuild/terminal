@@ -114,7 +114,7 @@ async function waitForMerges(branches: string[]): Promise<void> {
 		await wait(LOOK_FOR_MERGE);
 		const states = await Promise.all(open.map(async (branch) => (await pullRequestOf(branch))?.state)).catch(() => undefined);
 		if (!states || states.every((state) => state === "OPEN")) continue;
-		// GitHub needs a moment to move the next pull request to main, so what is not done now is done later.
+		// Nothing is cleaned up while other tickets are built, so what is not done now is done later.
 		const done = await tidy().catch(console.error);
 		if (done?.length) tell("merged", `Cleaned up ${done.map((number) => `#${number}`).join(", ")}`);
 		const isWaiting = (branch: string) => fs.existsSync(path.join(trees, branch.replace("ticket/", "")));
