@@ -119,7 +119,7 @@ function updateTool(pi: ExtensionAPI, number: number): void {
 	pi.registerTool({
 		name: "ticket_update",
 		label: "Update the ticket",
-		description: "Tell in simple words how it goes with your ticket. One paragraph, at most 280 characters. It replaces your last update.",
+		description: "Tell in simple words how it goes with your ticket. One paragraph, at most 280 characters. It replaces your last update. Call it before you stop, for someone who does not read code: what works now, and what is not solved.",
 		promptSnippet: "Tell how it goes with your ticket",
 		parameters: Type.Object({ text: Type.String() }),
 		async execute(_id, { text }) {
