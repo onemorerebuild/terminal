@@ -3,8 +3,9 @@ import * as fs from "node:fs";
 import * as path from "node:path";
 import { stepProfile } from "./templates.ts";
 
-export type Step = "build" | "review";
-export type Profile = { name: string; tools: string[]; skills: string[]; text: string };
+export type Step = "build" | "review" | "refine";
+/** A step without a model in its profile gets the one of the difficulty of its ticket. */
+export type Profile = { name: string; model?: string; tools: string[]; skills: string[]; text: string };
 
 /** The ticket tools come with the role of the agent, so a profile can name one that this agent does not have. */
 const TICKET_TOOLS = ["ticket_update", "ticket_result", "ticket_follow", "ticket_found"];
@@ -42,7 +43,8 @@ export function readNamedProfile(root: string, chosen: string): Profile {
 	const unknown = skills.find((skill) => !fs.existsSync(inTeam(root, "skills", skill, "SKILL.md")));
 	if (unknown) throw new Error(`The profile ${chosen} has the skill ${unknown}, there is no such skill.`);
 	const text = `${readFile(root, "everyone")}\n\n${own.trim()}`;
-	return { name: fields.get("name")!, tools: listOf(fields.get("tools")!), skills, text };
+	const model = fields.get("model");
+	return { name: fields.get("name")!, ...(model && { model }), tools: listOf(fields.get("tools")!), skills, text };
 }
 
 /** How pi is started, so that the agent has what its profile says and nothing else. */
