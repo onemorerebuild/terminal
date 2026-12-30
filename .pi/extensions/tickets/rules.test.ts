@@ -1,18 +1,19 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import * as fs from "node:fs";
+import { registerHooks } from "node:module";
 import * as os from "node:os";
 import * as path from "node:path";
 import { test, type TestContext } from "node:test";
 import { changedBy, featureTree, keep, putIn, startOfTicket, takeOut } from "./branches.ts";
 import { command, commentOf } from "./github.ts";
-import { handoverText, wrongHandover, columnId, commentsText, ticketFile, deliveryOf, nextJobs, explain, featureText, fill, folderName, line, list, mayStart, orderChanges, readNews, readTemplate, section, toApprove, toBuild, toDeliver, toRefine, type Ticket, wrongBody, wrongDelivery, wrongFound, wrongNew, wrongOrder, wrongParts, wrongTitle, wrongToBuild, wrongUpdate, hasText, refused, resultWithoutReview, ticketOfFinding, wrongResult, isSerious, type Finding } from "./rules.ts";
+import { handoverText, wrongHandover, columnId, commentsText, ticketFile, deliveryOf, nextJobs, explain, featureText, fill, folderName, line, list, mayStart, orderChanges, readNews, readTemplate, section, toApprove, toBuild, toDeliver, toRefine, wrongClose, hasQuestion, type Ticket, wrongBody, wrongDelivery, wrongFound, wrongNew, wrongOrder, wrongParts, wrongTitle, wrongToBuild, wrongUpdate, hasText, refused, resultWithoutReview, ticketOfFinding, wrongResult, isSerious, type Finding } from "./rules.ts";
 import { buildAndReview, builderPrompt, newLoop, reviewPrompt, type Loop } from "./loop.ts";
 import { addLine, closedQuestions, gitStatus, linesOf, openQuestions, readLog, showLines, type Draft, type Source } from "./progress.ts";
 import { agentArgs, BUILD_PROMPT, readNamedProfile, readProfile, toolProblemIn, wrongTools } from "./profiles.ts";
-import { changeQueue, finish, offer, put, putNext, putRefused, readQueue, settle, takeFirst, type Moment, type Queue } from "./queue.ts";
+import { changeQueue, finish, offer, put, putRefused, readQueue, settle, startRound, takeFirst, type Moment, type Queue } from "./queue.ts";
 import { keepBusy, oneAtATime } from "./schedule.ts";
-import { agentsAtOnce, difficultyModels, difficultyNames, featureReviewModel, featureTemplate, oneHigher, pullRequestTemplate, queueTimes, ticketTemplate } from "./templates.ts";
+import { agentsAtOnce, difficultyModels, difficultyNames, featureReviewModel, featureTemplate, oneHigher, pullRequestTemplate, queueTimes, refineAfterMinutes, ticketTemplate } from "./templates.ts";
 
 test("a good text is not refused", () => {
 	assert.equal(wrongUpdate("Tabs open and close."), undefined);
@@ -747,6 +748,80 @@ test("the researcher is a profile with the text of its ticket, after the part fo
 	assert.equal(difficultyModels(root, "Simple").build, "anthropic/claude-haiku-5-5:medium");
 });
 
+const REFINER = `# Your work
+
+You make a ticket out of an idea. It is good when a builder who knows nothing
+about it can start, and never has to guess.
+
+You get a whole pile and look at it as one. Two ideas can be the same thing, and
+one idea can be three tickets. A ticket has one result that someone can see or
+test. You describe that result, not the steps to get there.
+
+When some belong together and there is no feature for them, you make it, and say
+why.
+
+You keep what the user meant. When something is open that the user would notice,
+you write down the question with the choice you would make. You do not hide a
+choice in the text as if it was already made.
+
+You do not guess how something works now. You read the code, or send a
+researcher, and put what came out in the ticket. When nobody knows it yet,
+it is found out first, and the ticket is not ready before that.
+
+You give each ticket a difficulty. You look at how much can go wrong and how
+many parts it touches, not at how long the text is.
+
+# What happens around you
+
+You start by yourself when nothing was added to Next for 15 minutes. The tool
+checks the form of a ticket and refuses what is missing. After you the planner
+looks at the order, and then the user reads everything in one go. So you do not
+set the order, and you do not ask the questions one by one: they are in the
+tickets.`;
+
+test("the refiner is a profile with the text of its ticket, after the part for everyone", () => {
+	const root = path.resolve(import.meta.dirname, "../../..");
+	const everyone = fs.readFileSync(path.join(root, ".pi/team/profiles/everyone.md"), "utf8").trim();
+	const profile = readProfile(root, "refine");
+	assert.equal(profile.text, `${everyone}\n\n${REFINER}`);
+	assert.equal(profile.model, "anthropic/claude-opus-5-6:medium");
+	assert.deepEqual(profile.skills, ["write-tickets"]);
+});
+
+/** pi gives these packages to an extension, a test does not have them. */
+const PI_PACKAGES = `data:text/javascript,const any = new Proxy(() => any, { get: () => any }); export { any as StringEnum, any as Type, any as SessionManager };`;
+
+async function toolsOfRole(context: TestContext, env: Record<string, string>): Promise<string[]> {
+	const hooks = registerHooks({
+		resolve: (name, from, next) => (name === "typebox" || name.startsWith("@earendil-works/") ? { url: PI_PACKAGES, shortCircuit: true } : next(name, from)),
+	});
+	const before = { ...process.env };
+	context.after(() => {
+		hooks.deregister();
+		process.env = before;
+	});
+	process.env = { ...before, TICKET: "", TICKET_ROLE: "", ...env };
+	const { default: extension } = await import("./index.ts");
+	const names: string[] = [];
+	extension({ registerTool: ({ name }: { name: string }) => names.push(name), on: () => {}, getAllTools: () => [] } as never);
+	return names;
+}
+
+test("the builder does not get the tools for refining, and the refiner cannot approve", async (context) => {
+	const root = path.resolve(import.meta.dirname, "../../..");
+	const refining = ["ticket_list", "ticket_read", "ticket_new", "ticket_refine", "ticket_difficulty", "ticket_feature", "ticket_close"];
+	const builder = await toolsOfRole(context, { TICKET: "1", TICKET_ROLE: "build" });
+	for (const tool of refining) assert.ok(!builder.includes(tool) && !readProfile(root, "build").tools.includes(tool), `the builder has ${tool}`);
+
+	const refiner = await toolsOfRole(context, { TICKET_ROLE: "refine" });
+	const { tools } = readProfile(root, "refine");
+	for (const tool of refining) assert.ok(refiner.includes(tool) && tools.includes(tool), `the refiner has no ${tool}`);
+	assert.equal(wrongTools(tools, ["read", "grep", "find", "ls", ...refiner]), undefined);
+	// Without a shell or files to write it can only change the board with the ticket tools, and none of those approves.
+	for (const tool of ["bash", "edit", "write", "codemode"]) assert.ok(!tools.includes(tool), `the refiner has ${tool}`);
+	assert.deepEqual(refiner.filter((tool) => !tools.includes(tool)), []);
+});
+
 test("a handover without one of its four parts is refused", () => {
 	const whole = { question: "Is it?", answer: "Yes.", proof: "ran it: 1", not_looked_at: "the rest" };
 	assert.equal(wrongHandover(whole), undefined);
@@ -758,7 +833,7 @@ test("a handover without one of its four parts is refused", () => {
 
 const MINUTE = 60_000;
 const queueWith = (...news: [Parameters<typeof put>[1]["kind"], string, number, number[]?][]) => {
-	const queue: Queue = { items: [], lastId: 0, inNext: [], refused: [] };
+	const queue: Queue = { items: [], lastId: 0, inNext: [], addedAt: 0, given: [], refused: [] };
 	for (const [kind, text, minute, tickets] of news) put(queue, { kind, text, tickets }, minute * MINUTE);
 	return queue;
 };
@@ -775,8 +850,8 @@ test("when the queue lets something come is a setting", () => {
 });
 
 test("the most important comes first, the oldest when it is equal", () => {
-	const queue = queueWith(["proposal", "f", 0], ["test", "e", 0], ["approve", "d", 0], ["refining", "c", 0], ["question", "b", 0], ["stopped", "a2", 2], ["stopped", "a1", 1]);
-	assert.deepEqual(tellAll(queue), ["a1", "a2", "b", "c", "d", "e", "f"]);
+	const queue = queueWith(["proposal", "f", 0], ["test", "e", 0], ["approve", "d", 0], ["question", "b", 0], ["stopped", "a2", 2], ["stopped", "a1", 1]);
+	assert.deepEqual(tellAll(queue), ["a1", "a2", "b", "d", "e", "f"]);
 });
 
 test("nothing comes within 3 minutes, or while something is open", () => {
@@ -822,7 +897,7 @@ test("the user can take something else first", () => {
 });
 
 test("what is solved is gone from the queue", () => {
-	const queue = queueWith(["approve", "approved", 0, [1]], ["approve", "half", 0, [1, 2]], ["test", "merged", 0, [3]], ["stopped", "again", 0, [4]], ["stopped", "still", 0, [5]], ["refining", "refined", 0, [1]], ["proposal", "free", 0]);
+	const queue = queueWith(["approve", "approved", 0, [1]], ["approve", "half", 0, [1, 2]], ["test", "merged", 0, [3]], ["stopped", "again", 0, [4]], ["stopped", "still", 0, [5]], ["question", "answered", 0, [1]], ["proposal", "free", 0]);
 	const all = [approved(1), approved(2, [], { status: "Refined" }), approved(4), approved(5)];
 	settle(queue, all, (number) => number === 5, MINUTE);
 	assert.deepEqual(queue.items.map(({ text }) => text), ["half", "still", "free"]);
@@ -875,12 +950,40 @@ test("what came after the tickets were read is not solved by them", () => {
 	assert.equal(queue.items.length, 1);
 });
 
-test("a ticket in Next is told once", () => {
+test("a round starts after 15 minutes without something new, not before, and only once", () => {
 	const queue = queueWith();
-	putNext(queue, [7], 0);
-	assert.deepEqual(tellAll(queue), ["#7 is in Next, work it out with ticket_refine. Ask the user first when something is not clear."]);
-	putNext(queue, [7], MINUTE);
-	assert.equal(queue.items.length, 0);
+	const look = (minute: number, inNext: number[], isRunning = false) => startRound(queue, inNext, minute * MINUTE, 15, isRunning);
+	assert.equal(look(100, []), undefined);
+	assert.equal(look(101, [7]), undefined);
+	assert.equal(look(110, [7, 8]), undefined);
+	assert.equal(look(124, [7, 8]), undefined);
+	assert.deepEqual(look(125, [7, 8]), [7, 8]);
+	assert.equal(look(200, [7, 8]), undefined);
+	// Added while the refiner works, and what it did not finish goes along.
+	assert.equal(look(201, [8, 9], true), undefined);
+	assert.equal(look(220, [8, 9], true), undefined);
+	assert.deepEqual(look(221, [8, 9]), [8, 9]);
+	// Put back in Next is added again.
+	look(230, [9]);
+	assert.equal(look(231, [8, 9]), undefined);
+	assert.deepEqual(look(246, [8, 9]), [8, 9]);
+});
+
+test("how long Next is quiet before a round is a setting", () => {
+	assert.equal(refineAfterMinutes(path.resolve(import.meta.dirname, "../../..")), 15);
+});
+
+test("a question for the user is found in a ticket", () => {
+	assert.equal(hasQuestion("## Do\n\nShow it.\n\n**Question for you:** Where?"), true);
+	assert.equal(hasQuestion("## Do\n\nShow it."), false);
+});
+
+test("only a ticket that is not approved is closed as a double, and the other one is open", () => {
+	const tickets = [{ number: 1, status: "Next" }, { number: 2, status: "Refined" }, { number: 3, status: "Building" }];
+	assert.equal(wrongClose(1, 2, tickets), undefined);
+	assert.match(wrongClose(1, 1, tickets)!, /itself/);
+	assert.match(wrongClose(3, 1, tickets)!, /Building/);
+	assert.match(wrongClose(1, 9, tickets)!, /#9 is not open/);
 });
 
 test("with two windows and after a restart nothing is lost or told twice", (context) => {
@@ -1192,4 +1295,13 @@ test("something breaking in the review of a whole feature holds its pull request
 	};
 	assert.deepEqual(after([finding("breaking")]), []);
 	assert.deepEqual(after([finding("low")]), [10]);
+});
+
+test("what a builder asks stays in the queue until its ticket goes on", () => {
+	const queue = queueWith(["question", "asks", 0, [1]]);
+	const building = [approved(1, [], { status: "Building" })];
+	settle(queue, building, () => true, 10);
+	assert.equal(queue.items.length, 1);
+	settle(queue, building, () => false, 10);
+	assert.equal(queue.items.length, 0);
 });

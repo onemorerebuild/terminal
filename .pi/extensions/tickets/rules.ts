@@ -12,7 +12,7 @@ export type Ticket = { number: number; title: string; status: string; label: str
 type FeatureState = { feel?: boolean; holds?: boolean; asked?: boolean; featureStopped?: boolean };
 
 /** What needs the user, the most important first. */
-export const KINDS = ["stopped", "refused", "question", "refining", "approve", "test", "proposal"] as const;
+export const KINDS = ["stopped", "refused", "question", "approve", "test", "proposal"] as const;
 export type WaitingKind = (typeof KINDS)[number];
 
 /** What is merged needs nothing from the user, the rest waits in the queue. */
@@ -250,6 +250,21 @@ export function toBuild(tickets: Ticket[], us: string): number[] {
 
 /** The tickets come in the order of the board. */
 export const toRefine = (tickets: Ticket[]) => tickets.filter(({ status }) => status === "Next").map(({ number }) => number);
+
+const QUESTION = "**Question for you:**";
+
+export const hasQuestion = (body: string) => body.includes(QUESTION);
+
+const CAN_CLOSE: string[] = ["Ideas", "Backlog", "Next", "Refined"];
+
+/** Of two tickets that are the same, one is closed. */
+export function wrongClose(number: number, sameAs: number, tickets: Pick<Ticket, "number" | "status">[]): string | undefined {
+	if (number === sameAs) return `#${number} can not be closed for itself.`;
+	const closed = tickets.find((ticket) => ticket.number === number);
+	if (!closed) return `#${number} is not open.`;
+	if (!CAN_CLOSE.includes(closed.status)) return `#${number} is in ${closed.status}, it can not be closed anymore.`;
+	if (!tickets.some((ticket) => ticket.number === sameAs)) return `#${sameAs} is not open.`;
+}
 
 /** Dragging a feature to Approved approves what is worked out under it. */
 export const toApprove = (tickets: Ticket[]) =>

@@ -34,6 +34,9 @@ export const agentsAtOnce = (root: string): number => settings(root).agents_at_o
 
 export const stepProfile = (root: string, step: string): string | undefined => settings(root).steps?.[step];
 
+/** How long nothing is added to Next before a round of refining starts. */
+export const refineAfterMinutes = (root: string): number => settings(root).refine_after_minutes;
+
 /** When what waits for the user may come. */
 export const queueTimes = (root: string): { quietMinutes: number; interruptAfterMinutes: number } => {
 	const { quiet_minutes, interrupt_after_minutes } = settings(root);

@@ -4,10 +4,10 @@ import * as fs from "node:fs";
 import * as path from "node:path";
 import {
 	branchOf, checkAccount, command, git, lock, logs, longCommand, makeWorktree, move, newBug, newTicket, openPullRequest, openTickets, progressOf, project,
-	pullRequestOf, readTicket, report, root, sessions, signal, take, tidy, tidyFeature, treeOf, trees, waitingTickets, writeTicket, type FullTicket,
+	pullRequestOf, readTicket, report, root, sessions, take, tell, tidy, tidyFeature, treeOf, trees, waitingTickets, writeTicket, type FullTicket,
 } from "./github.ts";
 import { changedBy, featureTree, keep, putIn, startOfTicket, takeOut } from "./branches.ts";
-import { deliveryOf, featureText, fill, isSerious, nextJobs, personal, resultWithoutReview, ticketOfFinding, type Finding, type Job, type News, type Ticket } from "./rules.ts";
+import { deliveryOf, featureText, fill, isSerious, nextJobs, personal, resultWithoutReview, ticketOfFinding, type Finding, type Job, type Ticket } from "./rules.ts";
 import { buildAndReview, builderPrompt, newLoop, reviewPrompt, type Loop } from "./loop.ts";
 import { agentArgs, readProfile, toolProblemIn, type Profile, type Step } from "./profiles.ts";
 import { keepBusy, oneAtATime } from "./schedule.ts";
@@ -18,7 +18,6 @@ const TEST_MINUTES = 30;
 const LOOK_AT_BOARD = 60_000;
 const LOOK_FOR_MERGE = 60_000;
 
-const tell = (kind: News["kind"], text: string, tickets: number[] = []) => fs.appendFileSync(signal, `${JSON.stringify({ kind, text, tickets })}\n`);
 const wait = (milliseconds: number) => new Promise((done) => setTimeout(done, milliseconds));
 
 class Problem extends Error {}

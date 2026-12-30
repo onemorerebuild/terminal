@@ -3,7 +3,7 @@ import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 import { promisify } from "node:util";
-import { AGENT_MARK, type Comment, columnId, type Delivery, type Filled, type Finding, folderName, hasText, orderChanges, section, type Status, type Ticket, ticketFile } from "./rules.ts";
+import { AGENT_MARK, type Comment, columnId, type Delivery, type Filled, type Finding, folderName, hasText, type News, orderChanges, section, type Status, type Ticket, ticketFile } from "./rules.ts";
 import { ticketTemplate } from "./templates.ts";
 import type { Loop } from "./loop.ts";
 
@@ -22,8 +22,12 @@ export const root = path.resolve(import.meta.dirname, "../../..");
 export const trees = path.join(os.homedir(), ".worktrees", project.repo);
 export const logs = path.join(trees, "logs");
 export const signal = path.join(logs, "signal");
+/** Holds the process that is refining. */
+export const refineLock = path.join(logs, "refining");
 /** Holds the process that is building. */
 export const lock = path.join(logs, "building");
+
+export const tell = (kind: News["kind"], text: string, tickets: number[] = []) => fs.appendFileSync(signal, `${JSON.stringify({ kind, text, tickets })}\n`);
 
 const run = promisify(execFile);
 
@@ -232,6 +236,11 @@ export async function newBug(title: string, text: string, label: string, foundIn
 	const number = Number(url.split("/").pop());
 	await move(number, "Ideas");
 	return number;
+}
+
+export async function closeAsSame(number: number, sameAs: number): Promise<void> {
+	const comment = `The same as #${sameAs}, everything that was asked is there.`;
+	await gh("issue", "close", String(number), "-R", REPO, "--reason", "not planned", "--comment", comment);
 }
 
 /** Also the closed ones, GitHub refuses to add those again. */
