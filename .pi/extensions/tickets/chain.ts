@@ -8,11 +8,10 @@ import {
 } from "./github.ts";
 import { featureTree, keep, putIn, startOfTicket, takeOut } from "./branches.ts";
 import { deliveryOf, featureText, fill, nextJobs, personal, type Job, type News } from "./rules.ts";
+import { agentArgs, readProfile, type Profile, type Step } from "./profiles.ts";
 import { keepBusy, oneAtATime } from "./schedule.ts";
 import { agentsAtOnce, featureReviewModel, pullRequestTemplate } from "./templates.ts";
 
-const BUILDER = "anthropic/claude-sonnet-5-6:medium";
-const REVIEWER = "anthropic/claude-opus-5-6:medium";
 const AGENT_MINUTES = 60;
 const TEST_MINUTES = 30;
 const LOOK_AT_BOARD = 60_000;
@@ -32,18 +31,30 @@ async function attempt<T>(work: Promise<T>, problem: string): Promise<T> {
 	});
 }
 
-async function agent(tree: string, number: number, role: "build" | "review" | "feature", model: string, prompt: string, session = `${number}-${role}`): Promise<void> {
-	const args = [
-		// The worktree has its own AGENTS.md and ticket tools. An agent gets those of the main folder, what it builds can be broken.
-		...["-p", "-na", "-nc", "--model", model, "--session-id", session],
-		...["-e", path.join(import.meta.dirname, "index.ts")],
-		...["--append-system-prompt", path.join(root, "tools/builder.md"), prompt],
-	];
-	await longCommand("env", [`TICKET=${number}`, `TICKET_ROLE=${role}`, "pi", ...args], tree, path.join(logs, `${session}.log`), AGENT_MINUTES);
+/** Read before the agent starts, so that what is wrong in a profile is told. */
+function profileOf(step: Step): Profile {
+	try {
+		return readProfile(root, step);
+	} catch (error) {
+		throw new Problem((error as Error).message);
+	}
 }
 
-const builder = (ticket: FullTicket, prompt: string) =>
-	attempt(agent(treeOf(ticket), ticket.number, "build", BUILDER, prompt), "the builder stopped");
+async function agent(tree: string, number: number, role: "build" | "review" | "feature", profile: Profile, prompt: string, session = `${number}-${role}`): Promise<void> {
+	const args = [
+		// The worktree has its own AGENTS.md and ticket tools. An agent gets those of the main folder, what it builds can be broken.
+		...["-p", "-na", "-nc", "--session-id", session],
+		...["-e", path.join(import.meta.dirname, "index.ts")],
+		...agentArgs(root, profile),
+		prompt,
+	];
+	await longCommand("env", [`TICKET=${number}`, `TICKET_ROLE=${role}`, `TICKET_TOOLS=${profile.tools.join(",")}`, "pi", ...args], tree, path.join(logs, `${session}.log`), AGENT_MINUTES);
+}
+
+async function builder(ticket: FullTicket, prompt: string): Promise<void> {
+	const profile = profileOf("build");
+	await attempt(agent(treeOf(ticket), ticket.number, "build", profile, prompt), "the builder stopped");
+}
 
 /** Gives the branch of the pull request, a ticket of a feature has none. */
 async function build(ticket: FullTicket): Promise<string | undefined> {
@@ -67,8 +78,9 @@ async function finish(ticket: FullTicket, start: string): Promise<string | undef
 
 	if (!(await here("log", "--oneline", `${start}..HEAD`))) throw new Problem("there is no commit");
 	await report(number, { branch, review: `${number}-review`, problem: undefined, result: undefined });
+	const reviewer = profileOf("review");
 	await attempt(
-		agent(tree, number, "review", REVIEWER, `Review TICKET.md, the commits in ${start}..HEAD. Fix what is wrong.`),
+		agent(tree, number, "review", reviewer, `Review TICKET.md, the commits in ${start}..HEAD. Fix what is wrong.`),
 		"the reviewer stopped",
 	);
 	if (!progressOf(number).result) throw new Problem("the reviewer gave no result");
@@ -115,7 +127,8 @@ async function deliver(number: number): Promise<string | undefined> {
 	const before = await command("git", ["rev-parse", "HEAD"], tree);
 	const start = await command("git", ["merge-base", "origin/main", "HEAD"], tree);
 	const prompt = `Review the feature in TICKET.md as a whole, all commits in ${start}..HEAD together. Repair what is small.`;
-	await attempt(agent(tree, number, "feature", featureReviewModel(root), prompt, session), "the reviewer stopped");
+	const reviewer = { ...profileOf("review"), model: featureReviewModel(root) };
+	await attempt(agent(tree, number, "feature", reviewer, prompt, session), "the reviewer stopped");
 	const { result } = progressOf(number);
 	if (!result) throw new Problem("the reviewer gave no result");
 	await check(tree, before, path.join(logs, `${number}-test.log`));

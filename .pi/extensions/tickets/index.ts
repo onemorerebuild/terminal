@@ -6,6 +6,7 @@ import { SessionManager, type ExtensionAPI, type ExtensionCommandContext } from 
 import { Type } from "typebox";
 import { checkAccount, git, isTaken, lock, logs, move, newBug, newTicket, openTickets, progressOf, project, putUnder, readTicket, report, root, signal, take, tidy, trees, waitingTickets, writeTicket } from "./github.ts";
 import { approvedFeatures, explain, fill, FOR_LATER, isForAgent, LABELS, line, list, type News, readNews, STATUSES, toApprove, toBuild, toDeliver, toRefine, wrongDelivery, wrongFound, wrongNew, wrongOrder, wrongParts, wrongTitle, wrongUpdate } from "./rules.ts";
+import { wrongTools } from "./profiles.ts";
 import { featureTemplate, pullRequestTemplate, ticketTemplate } from "./templates.ts";
 
 const LOOK_AT_BOARD = 60_000;
@@ -92,6 +93,19 @@ function foundTool(pi: ExtensionAPI, number: number): void {
 	});
 }
 
+/** pi starts without a tool that it does not know, so the agent stops before its first turn. */
+function checkTools(pi: ExtensionAPI, wanted: string[]): void {
+	const wrong = () => wrongTools(wanted, pi.getAllTools().map(({ name }) => name));
+	pi.on("before_agent_start", async () => {
+		// An MCP server can still be connecting.
+		if (wrong()) await Promise.allSettled(pi.getPendingNamespaces().map(({ ready }) => ready));
+		const reason = wrong();
+		if (!reason) return;
+		console.error(reason);
+		process.exit(1);
+	});
+}
+
 function mainTools(pi: ExtensionAPI): void {
 	pi.registerTool({
 		name: "ticket_list",
@@ -133,7 +147,7 @@ function mainTools(pi: ExtensionAPI): void {
 	pi.registerTool({
 		name: "ticket_refine",
 		label: "Refine a ticket",
-		description: `Write the text of a ticket and move it to Refined, where the user reads it. Every part is required. Write None when there is nothing to say, but not where it says never None. The parts of a Feature or a Task: ${explain(ticketTemplate("Task"))} The parts of a Bug: ${explain(ticketTemplate("Bug"))} The parts of a ticket that has tickets under it, of any type: ${explain(featureTemplate())} Put the tickets under it before you write it. The text replaces the old one, so keep what was measured. waits_for has the tickets that must be built first, empty when there are none. part_of is the number of the feature that the ticket belongs to, leaving it out takes the ticket out of its feature. The label tools is for .pi, tools and WORKFLOW.md.`,
+		description: `Write the text of a ticket and move it to Refined, where the user reads it. Every part is required. Write None when there is nothing to say, but not where it says never None. The parts of a Feature or a Task: ${explain(ticketTemplate("Task"))} The parts of a Bug: ${explain(ticketTemplate("Bug"))} The parts of a ticket that has tickets under it, of any type: ${explain(featureTemplate())} Put the tickets under it before you write it. The text replaces the old one, so keep what was measured. waits_for has the tickets that must be built first, empty when there are none. part_of is the number of the feature that the ticket belongs to, leaving it out takes the ticket out of its feature. The label tools is for .pi and WORKFLOW.md.`,
 		promptSnippet: "Write a ticket for the user to read",
 		parameters: Type.Object({ number: Type.Integer(), label: StringEnum(LABELS), parts: Parts, waits_for: Type.Array(Type.Integer()), part_of: Type.Optional(Type.Integer()) }),
 		async execute(_id, { number, label, parts, waits_for, part_of }) {
@@ -312,6 +326,7 @@ function messages(pi: ExtensionAPI): void {
 export default function (pi: ExtensionAPI) {
 	const number = Number(process.env.TICKET);
 	if (number) {
+		checkTools(pi, process.env.TICKET_TOOLS?.split(",") ?? []);
 		foundTool(pi, number);
 		if (process.env.TICKET_ROLE === "build") return updateTool(pi, number);
 		if (process.env.TICKET_ROLE === "feature") followTool(pi, number);

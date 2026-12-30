@@ -1,4 +1,8 @@
 {
 	"feature_review": "anthropic/claude-opus-5-6:high",
-	"agents_at_once": 3
+	"agents_at_once": 3,
+	"steps": {
+		"build": "builder",
+		"review": "reviewer"
+	}
 }

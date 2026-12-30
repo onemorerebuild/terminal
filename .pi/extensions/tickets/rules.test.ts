@@ -7,6 +7,7 @@ import { test, type TestContext } from "node:test";
 import { featureTree, keep, putIn, startOfTicket, takeOut } from "./branches.ts";
 import { command, commentOf } from "./github.ts";
 import { columnId, deliveryOf, nextJobs, explain, featureText, fill, folderName, isForAgent, line, list, mayStart, orderChanges, readNews, readTemplate, section, toApprove, toBuild, toDeliver, toRefine, type Ticket, wrongBody, wrongDelivery, wrongFound, wrongNew, wrongOrder, wrongParts, wrongTitle, wrongToBuild, wrongUpdate } from "./rules.ts";
+import { agentArgs, readProfile, wrongTools } from "./profiles.ts";
 import { keepBusy, oneAtATime } from "./schedule.ts";
 import { agentsAtOnce, featureReviewModel, featureTemplate, pullRequestTemplate, ticketTemplate } from "./templates.ts";
 
@@ -534,4 +535,62 @@ test("work with the same name runs one after another, also after one that fails"
 	const all = await Promise.allSettled([alone("feature", work("a", 20)), alone("feature", work("b", 1)), alone("other", work("c", 1))]);
 	assert.deepEqual(all.map(({ status }) => status), ["rejected", "fulfilled", "fulfilled"]);
 	assert.deepEqual(order, ["start a", "start c", "end c", "end a", "start b", "end b"]);
+});
+
+const profileText = (name: string) => `---\nname: ${name}\nmodel: some/model:low\ntools: read, bash\nskills:\n---\nI am the ${name}.\n`;
+
+function team(context: TestContext, files: Record<string, string> = {}) {
+	const root = fs.mkdtempSync(path.join(os.tmpdir(), "tickets-"));
+	context.after(() => fs.rmSync(root, { recursive: true }));
+	const all = {
+		"settings.json": JSON.stringify({ steps: { build: "builder" } }),
+		"profiles/everyone.md": "For everyone.\n",
+		"profiles/builder.md": profileText("builder"),
+		...files,
+	};
+	for (const [name, text] of Object.entries(all)) {
+		const file = path.join(root, ".pi/team", name);
+		fs.mkdirSync(path.dirname(file), { recursive: true });
+		fs.writeFileSync(file, text);
+	}
+	return root;
+}
+
+test("a profile is read, and the text for everyone comes first", (context) => {
+	assert.deepEqual(readProfile(team(context), "build"), {
+		name: "builder", model: "some/model:low", tools: ["read", "bash"], skills: [], text: "For everyone.\n\nI am the builder.",
+	});
+});
+
+test("another profile in the settings does the step", (context) => {
+	const root = team(context, { "settings.json": JSON.stringify({ steps: { build: "planner" } }), "profiles/planner.md": profileText("planner") });
+	assert.equal(readProfile(root, "build").name, "planner");
+});
+
+test("a missing part, and an unknown skill, are an error that names it", (context) => {
+	const refused = (file: string, reason: RegExp) => assert.throws(() => readProfile(team(context, { "profiles/builder.md": file }), "build"), reason);
+	for (const part of ["name", "model", "tools", "skills"]) refused(profileText("builder").replace(new RegExp(`^${part}:.*\n`, "m"), ""), new RegExp(`has no ${part}`));
+	refused(profileText("builder").replace("I am the builder.", ""), /has no text/);
+	refused(profileText("builder").replace("skills:", "skills: tmux"), /the skill tmux/);
+	assert.throws(() => readProfile(team(context), "review"), /step review/);
+	assert.throws(() => readProfile(team(context, { "settings.json": '{"steps":{"build":"ghost"}}' }), "build"), /ghost\.md/);
+});
+
+test("an unknown tool is an error that names it", () => {
+	assert.equal(wrongTools(["read", "mcp__*", "ticket_follow"], ["read"]), undefined);
+	assert.match(wrongTools(["read", "fly"], ["read"])!, /fly/);
+});
+
+test("an agent is started with only the tools and skills of its profile", (context) => {
+	const root = team(context, {
+		"profiles/builder.md": profileText("builder").replace("skills:", "skills: tmux"),
+		"skills/tmux/SKILL.md": "---\nname: tmux\n---\n",
+	});
+	const args = agentArgs(root, readProfile(root, "build")).join(" ");
+	assert.match(args, /--tools read,bash --no-mcp --no-skills --skill \S+\/\.pi\/team\/skills\/tmux /);
+});
+
+test("the builder and the reviewer of this project are profiles", () => {
+	const root = path.resolve(import.meta.dirname, "../../..");
+	for (const [step, name] of [["build", "builder"], ["review", "reviewer"]] as const) assert.equal(readProfile(root, step).name, name);
 });

@@ -14,3 +14,5 @@ const settings = (root: string) => JSON.parse(fs.readFileSync(path.join(root, ".
 export const featureReviewModel = (root: string): string => settings(root).feature_review;
 
 export const agentsAtOnce = (root: string): number => settings(root).agents_at_once;
+
+export const stepProfile = (root: string, step: string): string | undefined => settings(root).steps?.[step];
