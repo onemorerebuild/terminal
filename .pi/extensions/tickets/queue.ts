@@ -126,7 +126,9 @@ function isSolved({ kind, tickets }: Item, all: Ticket[], hasProblem: (number: n
 		const status = all.find((ticket) => ticket.number === number)?.status;
 		if (!status) return false;
 		if (kind === "stopped") return hasProblem(number);
-		if (kind === "approve" || kind === "question") return status === "Refined";
+		// A refiner asks about a refined ticket, a builder or a review stops to ask.
+		if (kind === "question") return status === "Refined" || hasProblem(number);
+		if (kind === "approve") return status === "Refined";
 		if (kind === "test") return status === "Testing";
 		return true;
 	};
