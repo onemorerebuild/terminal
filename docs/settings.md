@@ -32,7 +32,7 @@ shape = "bar"
 | `size` | The size of the text, in pixels | A number larger than 0 | `18` |
 | `underline_thickness` | How thick underlines and strike-through lines are, in pixels | A number larger than 0 | `1` |
 | `faint` | How strong faint text is | From `0` (invisible) to `1` (as normal text) | `0.5` |
-| `step` | How much one press of a key for larger or smaller text changes the size | A number | `1` |
+| `step` | How much one press of a key for larger or smaller text changes the size, in pixels | A number | `1` |
 | `draw_boxes` | The terminal draws lines, blocks and the arrow shapes of status lines itself, so they connect | `true`, `false` (the font draws them) | `true` |
 | `ligatures` | Draw characters such as `->` as one shape, if the font can | `true`, `false` | `true` |
 | `ligature_under_cursor` | Keep such a shape whole when the cursor is on it | `true`, `false` (show the separate characters) | `false` |
@@ -84,10 +84,10 @@ The history is the output that has left the screen.
 | Setting | What it does | You can fill in | Default |
 |---|---|---|---|
 | `lines` | About how many lines of history are kept. It can be some hundred lines more or less, and `0` still keeps some | A whole number, 0 or more | `10000` |
-| `wheel_lines` | How many lines one notch of the wheel scrolls. A touchpad follows your fingers instead | A whole number from 0 to 65535 (0: the wheel does not scroll) | `3` |
+| `wheel_lines` | How many lines one notch of the wheel scrolls. A touchpad follows your fingers instead, and a program that uses the mouse decides for itself | A whole number from 0 to 65535 (0: the wheel does not scroll) | `3` |
 | `bottom_on_typing` | Typing or pasting goes back to the newest line | `true`, `false` | `true` |
 | `bottom_on_output` | New output goes back to the newest line | `true`, `false` | `false` |
-| `wheel_as_arrows` | In a full-screen program that does not use the mouse, the wheel presses Up and Down | `true`, `false` | `true` |
+| `wheel_as_arrows` | In a full-screen program that does not use the mouse, the wheel presses Up and Down, once for each line of `wheel_lines` | `true`, `false` | `true` |
 
 ## `[paste]`
 
@@ -159,7 +159,7 @@ A shortcut is a list of keys, and each of them works. `[]` turns it off. A key i
 
 | Setting | What it does | You can fill in | Default |
 |---|---|---|---|
-| `ignore_case` | Capital and small letters count as the same | `true`, `false` | `true` |
+| `ignore_case` | Capital and small letters count as the same. Only from a to z: `É` and `é` stay different | `true`, `false` | `true` |
 | `bottom_on_close` | Closing the search goes to the newest line | `true`, `false` (stay where you are) | `true` |
 
 ## `[notifications]`
