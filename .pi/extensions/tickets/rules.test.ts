@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { folderName, isForAgent, line, wrongBody, wrongTitle, wrongToBuild, wrongUpdate } from "./rules.ts";
+import { folderName, isForAgent, line, readNews, wrongBody, wrongTitle, wrongToBuild, wrongUpdate } from "./rules.ts";
 
 test("a good text is not refused", () => {
 	assert.equal(wrongUpdate("Tabs open and close."), undefined);
@@ -34,6 +34,11 @@ test("only a problem is for the agent", () => {
 	assert.equal(isForAgent({ kind: "stopped", text: "" }), true);
 	assert.equal(isForAgent({ kind: "ready", text: "" }), false);
 	assert.equal(isForAgent({ kind: "merged", text: "" }), false);
+});
+
+test("news that is not understood is not lost", () => {
+	assert.deepEqual(readNews('{"kind":"ready","text":"#75"}'), { kind: "ready", text: "#75" });
+	assert.deepEqual(readNews("half a li"), { kind: "stopped", text: "half a li" });
 });
 
 test("a folder has the number and a short name", () => {

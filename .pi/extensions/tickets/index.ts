@@ -5,7 +5,7 @@ import { StringEnum } from "@earendil-works/pi-ai";
 import { SessionManager, type ExtensionAPI, type ExtensionCommandContext } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
 import { checkAccount, isBuilding, lock, logs, move, newTicket, openTickets, project, readTicket, report, signal, tidy, writeTicket } from "./github.ts";
-import { isForAgent, LABELS, line, type News, STATUSES, wrongBody, wrongTitle, wrongToBuild, wrongUpdate } from "./rules.ts";
+import { isForAgent, LABELS, line, type News, readNews, STATUSES, wrongBody, wrongTitle, wrongToBuild, wrongUpdate } from "./rules.ts";
 
 const answer = (text: string) => ({ content: [{ type: "text" as const, text }], details: {} });
 
@@ -147,10 +147,13 @@ function messages(pi: ExtensionAPI): void {
 		if (!ctx.hasUI) return;
 		fs.mkdirSync(logs, { recursive: true });
 		const takeNews = (): News[] => {
-			if (!fs.existsSync(signal)) return [];
-			const lines = fs.readFileSync(signal, "utf8").split("\n").filter(Boolean);
-			fs.rmSync(signal);
-			return lines.map((line) => JSON.parse(line));
+			// An empty file is still being written.
+			if (!fs.existsSync(signal) || !fs.statSync(signal).size) return [];
+			const taken = `${signal}.taken`;
+			fs.renameSync(signal, taken);
+			const lines = fs.readFileSync(taken, "utf8").split("\n").filter(Boolean);
+			fs.rmSync(taken);
+			return lines.map(readNews);
 		};
 		const wake = (news: News[]) => {
 			if (!news.length) return;

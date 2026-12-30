@@ -97,6 +97,7 @@ async function waitForMerges(branches: string[]): Promise<void> {
 }
 
 const branches: string[] = [];
+const ready: number[] = [];
 let busy = 0;
 try {
 	await checkAccount();
@@ -110,14 +111,15 @@ try {
 		busy = ticket.number;
 		base = await build(ticket, base);
 		branches.push(base);
+		ready.push(ticket.number);
 	}
-	tell("ready", `Ready to review: ${process.argv.slice(2).map((number) => `#${number}`).join(", ")}`);
 } catch (error) {
 	const problem = error instanceof Problem ? error.message : "an unexpected problem, see the log";
 	console.error(error);
 	if (busy) await report(busy, { problem }).catch(console.error);
 	tell("stopped", busy ? `Stopped at #${busy}: ${problem}` : `Stopped: ${problem}`);
 } finally {
+	if (ready.length) tell("ready", `Ready to review: ${ready.map((number) => `#${number}`).join(", ")}`);
 	fs.rmSync(lock, { force: true });
 }
 await waitForMerges(branches);
