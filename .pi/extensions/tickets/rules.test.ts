@@ -9,7 +9,7 @@ import { changedBy, featureTree, keep, putIn, startOfTicket, takeOut } from "./b
 import { command, commentOf } from "./github.ts";
 import { startHost } from "./host.ts";
 import { handoverText, wrongHandover, columnId, commentsText, ticketFile, deliveryOf, nextJobs, explain, featureText, fill, folderName, line, list, mayStart, orderChanges, readNews, readTemplate, section, toApprove, toBuild, toDeliver, toRefine, wrongClose, hasQuestion, type Ticket, withAnswer, wrongAnswer, wrongBody, wrongDelivery, wrongFound, wrongNew, wrongOrder, wrongParts, wrongTitle, wrongToBuild, wrongUpdate, hasText, refused, resultWithoutReview, ticketOfFinding, wrongResult, isSerious, type Finding } from "./rules.ts";
-import { buildAndReview, builderPrompt, newLoop, reviewPrompt, type Loop } from "./loop.ts";
+import { buildAndReview, builderPrompt, featureReviewPrompt, newLoop, reviewPrompt, type Loop } from "./loop.ts";
 import { addLine, closedQuestions, gitStatus, linesOf, openQuestions, readLog, showLines, type Draft, type Source } from "./progress.ts";
 import { agentArgs, BUILD_PROMPT, readNamedProfile, readProfile, toolProblemIn, wrongTools } from "./profiles.ts";
 import { changeQueue, finish, offer, put, putRefused, readQueue, settle, startRound, takeFirst, type Moment, type Queue } from "./queue.ts";
@@ -723,6 +723,58 @@ test("the builder is a profile with the text of its ticket, and starts with thin
 	assert.equal(BUILD_PROMPT, "/skill:think-out-the-work Build TICKET.md.");
 });
 
+const REVIEWER = `# Your work
+
+You look at what someone else made, with fresh eyes. You judge it, you do not
+change it. Even a small repair goes back, because the one who wrote it still
+knows why it is the way it is.
+
+You compare it with the ticket, not with how you would have done it. Another way
+that also works is not a mistake.
+
+What is built has been decided. When you think the ticket itself is wrong, you
+say so apart from your judgement of the code.
+
+# What you find
+
+You only report what you can show: a test that fails, input that goes wrong, a
+line of the ticket that is missing. When you cannot show it, you leave it out or
+say that you are not sure.
+
+Everything you find gets a weight:
+
+- **Breaking:** something that worked is broken, or work of the user gets lost.
+- **High:** the ticket is not done, or it goes wrong in normal use.
+- **Medium:** it goes wrong in a rare case, or the next change will be harder.
+- **Low:** it can be nicer.
+
+Breaking and high go back to the builder. Medium and low become tickets, and the
+work goes on. You do not make something heavier to get it solved now.
+
+# What happens around you
+
+You get the ticket, the commits and what the builder chose. CI already
+ran the full test, and it was green.
+
+When you send something back, the same builder solves it, and you look again.
+After the second time someone else builds it. After the third time the user
+decides. So say it completely the first time: what is wrong, where, how you saw
+it, and what should happen.
+
+When it is good, a script puts it in the branch of its feature. Your last words
+become a part of the text of the pull request, for a user who does not read code: what works now, what to try, and what
+is not solved.`;
+
+test("the reviewer is a profile with the text of its ticket, after the part for everyone", () => {
+	const root = path.resolve(import.meta.dirname, "../../..");
+	const everyone = fs.readFileSync(path.join(root, ".pi/team/profiles/everyone.md"), "utf8").trim();
+	const profile = readProfile(root, "review");
+	assert.equal(profile.text, `${everyone}\n\n${REVIEWER}`);
+	assert.equal(profile.model, undefined);
+	assert.deepEqual(profile.tools, ["read", "bash", "grep", "find", "ls", "ticket_result", "ticket_found", "ticket_log", "ticket_log_read"]);
+	assert.deepEqual(profile.skills, ["review"]);
+});
+
 const RESEARCHER = `# Your work
 
 You get one question, and come back with an answer that someone can build on.
@@ -1366,6 +1418,11 @@ test("a new builder gets the ticket and what was found, the same one only what w
 test("the next reviewer gets what was found before", () => {
 	assert.match(reviewPrompt("main", [finding("high")]), /It stops/);
 	assert.doesNotMatch(reviewPrompt("main", []), /Earlier/);
+});
+
+test("the reviewer of a feature hears what its result adds to those of the tickets", () => {
+	assert.match(featureReviewPrompt("main", [finding("high")]), /as a whole, all commits together.*main\.\.HEAD.*ticket_result.*the tickets do not say.*It stops/s);
+	assert.doesNotMatch(reviewPrompt("main", []), /the tickets do not say/);
 });
 
 test("a result with something breaking needs no text for the pull request, one without needs it", () => {
