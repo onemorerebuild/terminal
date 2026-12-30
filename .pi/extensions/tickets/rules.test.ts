@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { folderName, isForAgent, line, readNews, wrongBody, wrongTitle, wrongToBuild, wrongUpdate } from "./rules.ts";
+import { folderName, isForAgent, line, readNews, wrongBody, wrongFound, wrongTitle, wrongToBuild, wrongUpdate } from "./rules.ts";
 
 test("a good text is not refused", () => {
 	assert.equal(wrongUpdate("Tabs open and close."), undefined);
@@ -21,6 +21,12 @@ test("every reason to refuse is told", () => {
 	assert.match(wrongBody("\n")!, /empty/);
 	assert.match(wrongBody("word ".repeat(301))!, /301 words/);
 	assert.match(wrongBody("open /Users/someone/x")!, /home folder/);
+});
+
+test("an agent reports at most three short bugs in a session", () => {
+	assert.equal(wrongFound("Title", "It stops.", 2), undefined);
+	assert.match(wrongFound("Title", "It stops.", 3)!, /already reported 3/);
+	assert.match(wrongFound("Title", "a".repeat(281), 0)!, /281 characters/);
 });
 
 test("only our own approved tickets are built", () => {
@@ -47,7 +53,8 @@ test("a folder has the number and a short name", () => {
 });
 
 test("a ticket is one line, and tells when it is from someone else", () => {
-	const ticket = { number: 74, title: "Splits", status: "Refine", label: "core", author: "me" };
-	assert.equal(line(ticket, "me"), "#74 Refine core Splits");
-	assert.equal(line({ ...ticket, author: "guest" }, "me"), "#74 Refine core Splits (by guest)");
+	const ticket = { number: 74, title: "Splits", status: "Refine", label: "core", type: "Feature", author: "me" };
+	assert.equal(line(ticket, "me"), "#74 Refine Feature core Splits");
+	assert.equal(line({ ...ticket, type: "Bug" }, "me"), "#74 Refine Bug core Splits");
+	assert.equal(line({ ...ticket, author: "guest" }, "me"), "#74 Refine Feature core Splits (by guest)");
 });

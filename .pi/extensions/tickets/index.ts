@@ -4,8 +4,8 @@ import * as path from "node:path";
 import { StringEnum } from "@earendil-works/pi-ai";
 import { SessionManager, type ExtensionAPI, type ExtensionCommandContext } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
-import { checkAccount, isBuilding, lock, logs, move, newTicket, openTickets, project, readTicket, report, signal, tidy, writeTicket } from "./github.ts";
-import { isForAgent, LABELS, line, type News, readNews, STATUSES, wrongBody, wrongTitle, wrongToBuild, wrongUpdate } from "./rules.ts";
+import { checkAccount, isBuilding, lock, logs, move, newBug, newTicket, openTickets, project, readTicket, report, signal, tidy, writeTicket } from "./github.ts";
+import { isForAgent, LABELS, line, type News, readNews, STATUSES, wrongBody, wrongFound, wrongTitle, wrongToBuild, wrongUpdate } from "./rules.ts";
 
 const answer = (text: string) => ({ content: [{ type: "text" as const, text }], details: {} });
 
@@ -24,6 +24,20 @@ function builderTools(pi: ExtensionAPI, number: number): void {
 			refuse(wrongUpdate(text));
 			await report(number, { last: text.trim() });
 			return answer(`Posted on #${number}.`);
+		},
+	});
+
+	pi.registerTool({
+		name: "ticket_found",
+		label: "Report a bug outside the ticket",
+		description: "Report a bug that does not belong to your ticket, instead of solving it. The text tells what goes wrong, and when: one paragraph, at most 280 characters. The title is at most 72 characters. At most 3 in a session.",
+		promptSnippet: "Report a bug that is outside your ticket",
+		parameters: Type.Object({ title: Type.String(), text: Type.String(), label: StringEnum(LABELS) }),
+		async execute(_id, { title, text, label }, _signal, _onUpdate, ctx) {
+			const found = ctx.sessionManager.getEntries().filter((entry) => entry.type === "custom" && entry.customType === "ticket_found");
+			refuse(wrongFound(title, text, found.length));
+			pi.appendEntry("ticket_found");
+			return answer(`#${await newBug(title.trim(), text.trim(), label, number)} is in Ideas.`);
 		},
 	});
 }

@@ -2,6 +2,7 @@
 
 - Read TICKET.md and ARCHITECTURE.md. You need no other documents.
 - Build exactly the ticket. No extras, no failsafes that nobody asked for.
+- Solve what belongs to your ticket. Report a bug outside it with `ticket_found`, and leave it as it is.
 - What a user sees or feels is a setting, never fixed in the code.
 - Clear code that explains itself, almost no comments.
 - Unit tests are in `src/tests.rs` of each crate. A bug gets a failing test first.
