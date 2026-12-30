@@ -5,11 +5,14 @@ import { StringEnum } from "@earendil-works/pi-ai";
 import { SessionManager, type ExtensionAPI, type ExtensionCommandContext } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
 import { approvedTickets, checkAccount, git, isTaken, lock, logs, makeWorktree, move, newBug, newTicket, openTickets, project, readTicket, report, signal, take, tidy, writeTicket, type FullTicket } from "./github.ts";
-import { forMainAgent, isForAgent, LABELS, line, type News, readNews, STATUSES, toBuild, wrongBody, wrongFound, wrongNew, wrongOrder, wrongToBuild, wrongToFinish, wrongUpdate } from "./rules.ts";
+import { explain, fill, forMainAgent, isForAgent, LABELS, line, type News, readNews, STATUSES, toBuild, wrongFound, wrongNew, wrongOrder, wrongParts, wrongToBuild, wrongToFinish, wrongUpdate } from "./rules.ts";
+import { pullRequestTemplate, ticketTemplate } from "./templates.ts";
 
 const LOOK_AT_BOARD = 60_000;
 
 const answer = (text: string) => ({ content: [{ type: "text" as const, text }], details: {} });
+
+const Parts = Type.Array(Type.Object({ part: Type.String(), text: Type.String() }));
 
 function refuse(reason: string | undefined): void {
 	if (reason) throw new Error(reason);
@@ -30,7 +33,22 @@ function startChain(task: "build" | "finish", numbers: number[]): void {
 	child.unref();
 }
 
-function builderTools(pi: ExtensionAPI, number: number): void {
+function resultTool(pi: ExtensionAPI, number: number): void {
+	pi.registerTool({
+		name: "ticket_result",
+		label: "Give the result of the ticket",
+		description: `Give the result of your review, it becomes the text of the pull request. Every part is required, write None when there is nothing to say. ${explain(pullRequestTemplate())}`,
+		promptSnippet: "Give the result of your review, for the pull request",
+		parameters: Type.Object({ parts: Parts }),
+		async execute(_id, { parts }) {
+			refuse(wrongParts(pullRequestTemplate(), parts));
+			await report(number, { last: fill(pullRequestTemplate(), [...parts, { part: "Tickets", text: `#${number}` }]), result: parts });
+			return answer(`The result of #${number} is saved.`);
+		},
+	});
+}
+
+function updateTool(pi: ExtensionAPI, number: number): void {
 	pi.registerTool({
 		name: "ticket_update",
 		label: "Update the ticket",
@@ -43,7 +61,9 @@ function builderTools(pi: ExtensionAPI, number: number): void {
 			return answer(`Posted on #${number}.`);
 		},
 	});
+}
 
+function foundTool(pi: ExtensionAPI, number: number): void {
 	pi.registerTool({
 		name: "ticket_found",
 		label: "Report a bug outside the ticket",
@@ -101,13 +121,14 @@ function mainTools(pi: ExtensionAPI): void {
 	pi.registerTool({
 		name: "ticket_refine",
 		label: "Refine a ticket",
-		description: "Write the text of a ticket and move it to Refine, where the user reads it. At most 300 words: what to do, the settings, what is expected. It replaces the old text, so keep what was measured. waits_for has the tickets that must be built first, empty when there are none. The label tools is for what builders cannot see: .pi, tools and WORKFLOW.md. You build those yourself.",
+		description: `Write the text of a ticket and move it to Refine, where the user reads it. Every part is required, write None when there is nothing to say. The parts of a Feature or a Task: ${explain(ticketTemplate("Task"))} The parts of a Bug: ${explain(ticketTemplate("Bug"))} The text replaces the old one, so keep what was measured. waits_for has the tickets that must be built first, empty when there are none. The label tools is for what builders cannot see: .pi, tools and WORKFLOW.md. You build those yourself.`,
 		promptSnippet: "Write a ticket for the user to read",
-		parameters: Type.Object({ number: Type.Integer(), label: StringEnum(LABELS), body: Type.String(), waits_for: Type.Array(Type.Integer()) }),
-		async execute(_id, { number, label, body, waits_for }) {
-			refuse(wrongBody(body) ?? wrongOrder(number, waits_for, await openTickets()));
+		parameters: Type.Object({ number: Type.Integer(), label: StringEnum(LABELS), parts: Parts, waits_for: Type.Array(Type.Integer()) }),
+		async execute(_id, { number, label, parts, waits_for }) {
+			const template = ticketTemplate((await readTicket(number)).type);
+			refuse(wrongParts(template, parts) ?? wrongOrder(number, waits_for, await openTickets()));
 			await checkAccount();
-			await writeTicket(number, body.trim(), label, waits_for);
+			await writeTicket(number, fill(template, parts), label, waits_for);
 			return answer(`#${number} is in Refine.`);
 		},
 	});
@@ -271,7 +292,10 @@ function messages(pi: ExtensionAPI): void {
 
 export default function (pi: ExtensionAPI) {
 	const number = Number(process.env.TICKET);
-	if (number) return builderTools(pi, number);
+	if (number) {
+		foundTool(pi, number);
+		return process.env.TICKET_ROLE === "review" ? resultTool(pi, number) : updateTool(pi, number);
+	}
 	mainTools(pi);
 	userCommand(pi);
 	messages(pi);

@@ -3,7 +3,8 @@ import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 import { promisify } from "node:util";
-import { folderName, labelOf, orderChanges, type Status, type Ticket } from "./rules.ts";
+import { fill, type Filled, folderName, labelOf, orderChanges, type Status, type Ticket } from "./rules.ts";
+import { pullRequestTemplate } from "./templates.ts";
 
 /** The only place that says who the agents are on GitHub. */
 export const project = {
@@ -123,12 +124,12 @@ export async function approvedTickets(): Promise<Ticket[]> {
 	return numbers.flatMap((number) => tickets.filter((ticket) => ticket.number === number));
 }
 
-export type FullTicket = { number: number; title: string; body: string; author: string; status: string; blockers: number[] };
+export type FullTicket = { number: number; title: string; body: string; type: string; author: string; status: string; blockers: number[] };
 
 export async function readTicket(number: number): Promise<FullTicket> {
 	const data = await query(
 		`query($number: Int!) { repository(owner: "${project.owner}", name: "${project.repo}") { issue(number: $number) {
-			title body author { login } ${BLOCKERS} ${STATUS} } } }`,
+			title body author { login } issueType { name } ${BLOCKERS} ${STATUS} } } }`,
 		{ number },
 	);
 	const issue = data.repository.issue;
@@ -136,6 +137,7 @@ export async function readTicket(number: number): Promise<FullTicket> {
 		number,
 		title: issue.title,
 		body: issue.body,
+		type: issue.issueType?.name ?? "-",
 		author: issue.author?.login ?? "unknown",
 		status: card(issue)?.fieldValueByName?.name ?? "-",
 		blockers: openBlockers(issue),
@@ -209,7 +211,7 @@ export async function writeTicket(number: number, body: string, label: string, w
 	await move(number, "Refine");
 }
 
-export type Progress = { comment?: number; branch?: string; build?: string; review?: string; problem?: string; last?: string };
+export type Progress = { comment?: number; branch?: string; build?: string; review?: string; problem?: string; last?: string; result?: Filled[] };
 
 export const progressOf = (number: number): Progress => {
 	const file = path.join(logs, `${number}.json`);
@@ -239,12 +241,13 @@ export async function report(number: number, news: Progress): Promise<void> {
 
 export async function openPullRequest(ticket: FullTicket, branch: string, base: string): Promise<string> {
 	const progress = progressOf(ticket.number);
-	const body = [progress.last ?? ticket.title, `Sessions: ${sessions(progress)}. Closes #${ticket.number}.`];
+	const tickets = { part: "Tickets", text: `Closes #${ticket.number}. Sessions: ${sessions(progress)}.` };
+	const body = fill(pullRequestTemplate(), [...progress.result!, tickets]);
 	// GitHub does not let someone review their own pull request.
 	const ask = project.agent === project.reviewer ? "--assignee" : "--reviewer";
 	return gh(
 		...["pr", "create", "-R", REPO, "--head", branch, "--base", base],
-		...["--title", ticket.title, "--body", body.join("\n\n"), ask, project.reviewer],
+		...["--title", ticket.title, "--body", body, ask, project.reviewer],
 	);
 }
 

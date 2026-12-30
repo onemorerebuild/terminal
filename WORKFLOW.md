@@ -5,7 +5,7 @@ Tickets are issues on GitHub. Their status is the column on the [board](https://
 | Column | Who | What |
 |---|---|---|
 | Ideas | anyone | Maybe, some day |
-| Refine | main agent | Writes the ticket: do, settings, expected, and which tickets it waits for. The user reads it |
+| Refine | main agent | Writes the ticket in the template of its kind, and which tickets it waits for. The user reads it |
 | Approved | user | Only these are built, by themselves while pi is open. From top to bottom, but what others wait for goes first. Approve with `/ticket` or on the board |
 | Building | by itself | Sonnet builds, a fresh Opus reviews and fixes |
 | Testing | user | A pull request waits. It says what to try. Merge it with a merge commit |
@@ -17,7 +17,7 @@ Tickets are issues on GitHub. Their status is the column on the [board](https://
 - Does not read the tickets before every answer, or propose which one is next. The user decides that on the board.
 - Only acts by itself on a message that something stopped, or that a `tools` ticket is approved. It hears the rest with the next message of the user.
 - Does not check pull requests, that is for the review agent.
-- Uses the `ticket_` tools, never `gh`.
+- Uses the `ticket_` tools, never `gh`. The templates are in `.pi/extensions/tickets/templates`, with their limits. The user can change them.
 - Makes a ticket in Ideas for what it notices along the way. What it finds or measures goes in the ticket right away, not only in the chat.
 - Only builds `tools` tickets: what builders cannot see. With `ticket_start` and `ticket_finish`.
 - Writes the handoff in the chat: only what the user has to try, and a gotcha if there is one.
@@ -27,7 +27,7 @@ Tickets are issues on GitHub. Their status is the column on the [board](https://
 - Follow `tools/builder.md`, and only see the code, README.md, ARCHITECTURE.md and TICKET.md. AGENTS.md and this file are not for them.
 - Test what the ticket touches. The full test is for CI. Until CI is there, the chain runs it.
 - Solve what belongs to their ticket. The rest they report with `ticket_found`, as a bug in Ideas.
-- The reviewer does the last check, and says what works now and what the user has to try.
+- The reviewer does the last check, and gives the text of the pull request with `ticket_result`.
 - Only one agent works in a worktree. The worktrees and logs are in `~/.worktrees/terminal`.
 
 **Everyone**

@@ -47,14 +47,66 @@ export function wrongTitle(title: string): string | undefined {
 	return personal(title);
 }
 
+/** Markup, such as a dash or the line of a table, is not a word. */
+const countWords = (text: string) => text.split(/\s+/).filter((word) => /[\p{L}\p{N}]/u.test(word)).length;
+
 export function wrongBody(body: string): string | undefined {
-	const words = body.split(/\s+/).filter(Boolean).length;
+	const words = countWords(body);
 	if (!words) return "The ticket is empty.";
 	if (words > TICKET_WORDS) return `The ticket has ${words} words, at most ${TICKET_WORDS} are allowed.`;
 	return personal(body);
 }
 
 export const wrongNew = (title: string, text: string) => wrongTitle(title) ?? wrongBody(text);
+
+export type Part = { name: string; hint: string; neverNone: boolean; isList: boolean; byItself: boolean };
+export type Template = { words: number; parts: Part[] };
+export type Filled = { part: string; text: string };
+
+/** A template is a limit, and a heading for each part with its rules between brackets. */
+export function readTemplate(text: string): Template {
+	const [top, ...sections] = text.split(/^## /m);
+	const parts = sections.map((section) => {
+		const [heading, ...hint] = section.split("\n");
+		const [, name, rules = ""] = heading.match(/^(.+?)(?: \((.+)\))?$/)!;
+		return {
+			name,
+			hint: hint.join(" ").trim(),
+			neverNone: rules.includes("never None"),
+			isList: rules.includes("a list"),
+			byItself: rules.includes("by itself"),
+		};
+	});
+	return { words: Number(top.match(/\d+/)![0]), parts };
+}
+
+const isNone = (text: string) => /^none\.?$/i.test(text.trim());
+const isList = (text: string) => text.trim().split("\n").every((line) => !line.trim() || /^\s*([-*]|\d+\.) |^\s{2,}/.test(line));
+
+export function wrongParts({ words, parts }: Template, filled: Filled[]): string | undefined {
+	const asked = parts.filter((part) => !part.byItself);
+	const unknown = filled.find(({ part }, index) => !asked.some(({ name }) => name === part) || filled.findIndex((other) => other.part === part) !== index);
+	if (unknown) return `"${unknown.part}" is not a part, or is there twice. The parts are: ${asked.map(({ name }) => name).join(", ")}.`;
+	for (const { name, neverNone, isList: list } of asked) {
+		const text = filled.find(({ part }) => part === name)?.text ?? "";
+		if (!text.trim()) return `"${name}" is missing. Write None when there is nothing to say.`;
+		if (isNone(text) && neverNone) return `"${name}" can not be None.`;
+		if (!isNone(text) && list && !isList(text)) return `"${name}" is a list, start each line with a dash.`;
+	}
+	const text = filled.map(({ text }) => text).join("\n");
+	if (countWords(text) > words) return `The text has ${countWords(text)} words, at most ${words} are allowed.`;
+	return personal(text);
+}
+
+export const fill = ({ parts }: Template, filled: Filled[]) =>
+	parts.map(({ name }) => `## ${name}\n\n${filled.find(({ part }) => part === name)!.text.trim()}`).join("\n\n");
+
+/** Tells an agent what to write. */
+export const explain = ({ words, parts }: Template) =>
+	`At most ${words} words. ${parts
+		.filter((part) => !part.byItself)
+		.map(({ name, hint, neverNone, isList }) => `"${name}"${isList ? " (a list)" : ""}${neverNone ? " (never None)" : ""}: ${hint}`)
+		.join(" ")}`;
 
 export function personal(text: string): string | undefined {
 	return HOME_FOLDER.test(text) ? "Leave out the path in a home folder, everything is public." : undefined;

@@ -3,7 +3,7 @@
 import * as fs from "node:fs";
 import * as path from "node:path";
 import {
-	branchOf, checkAccount, command, git, lock, logs, longCommand, makeWorktree, move, openPullRequest, project,
+	branchOf, checkAccount, command, git, lock, logs, longCommand, makeWorktree, move, openPullRequest, progressOf, project,
 	pullRequestOf, readTicket, report, root, signal, take, tidy, treeOf, trees, type FullTicket,
 } from "./github.ts";
 import { mayStart, personal, wrongToFinish, type News } from "./rules.ts";
@@ -27,14 +27,15 @@ async function attempt<T>(work: Promise<T>, problem: string): Promise<T> {
 	});
 }
 
-async function agent(tree: string, number: number, session: string, model: string, prompt: string): Promise<void> {
+async function agent(tree: string, number: number, role: "build" | "review", model: string, prompt: string): Promise<void> {
+	const session = `${number}-${role}`;
 	const args = [
 		// The worktree of the main agent also has AGENTS.md and the ticket tools, those are not for a reviewer.
 		...["-p", "-na", "-nc", "--model", model, "--session-id", session],
 		...["-e", path.join(import.meta.dirname, "index.ts")],
 		...["--append-system-prompt", path.join(root, "tools/builder.md"), prompt],
 	];
-	await longCommand("env", [`TICKET=${number}`, "pi", ...args], tree, path.join(logs, `${session}.log`), AGENT_MINUTES);
+	await longCommand("env", [`TICKET=${number}`, `TICKET_ROLE=${role}`, "pi", ...args], tree, path.join(logs, `${session}.log`), AGENT_MINUTES);
 }
 
 const startOf = (base: string) => (base === "main" ? "origin/main" : base);
@@ -45,7 +46,7 @@ async function build(ticket: FullTicket, base: string): Promise<string> {
 	const tree = await makeWorktree(ticket, startOf(base), HIDDEN);
 	await report(number, { branch: branchOf(ticket), build: `${number}-build`, problem: undefined });
 	await attempt(
-		agent(tree, number, `${number}-build`, BUILDER, "Build TICKET.md."),
+		agent(tree, number, "build", BUILDER, "Build TICKET.md."),
 		"the builder stopped",
 	);
 	return finish(ticket, base);
@@ -59,11 +60,12 @@ async function finish(ticket: FullTicket, base: string): Promise<string> {
 	const here = (...args: string[]) => command("git", args, tree);
 
 	if (!(await here("log", "--oneline", `${start}..HEAD`))) throw new Problem("there is no commit");
-	await report(number, { branch, review: `${number}-review`, problem: undefined });
+	await report(number, { branch, review: `${number}-review`, problem: undefined, result: undefined });
 	await attempt(
-		agent(tree, number, `${number}-review`, REVIEWER, `Review TICKET.md, the commits in ${start}..HEAD. Fix what is wrong.`),
+		agent(tree, number, "review", REVIEWER, `Review TICKET.md, the commits in ${start}..HEAD. Fix what is wrong.`),
 		"the reviewer stopped",
 	);
+	if (!progressOf(number).result) throw new Problem("the reviewer gave no result");
 	if (await here("status", "--porcelain")) throw new Problem("there are changes without a commit");
 	await attempt(longCommand("devenv", ["test"], tree, path.join(logs, `${number}-test.log`), TEST_MINUTES), "the tests fail");
 
