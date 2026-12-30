@@ -27,23 +27,17 @@ function builderTools(pi: ExtensionAPI, number: number): void {
 		},
 	});
 
-	let found = 0;
-	pi.on("session_start", (_event, ctx) => {
-		const results = ctx.sessionManager.getEntries().flatMap((entry) => (entry.type === "message" ? [entry.message] : []));
-		found = results.filter((message) => message.role === "toolResult" && message.toolName === "ticket_found" && !message.isError).length;
-	});
 	pi.registerTool({
 		name: "ticket_found",
 		label: "Report a bug outside the ticket",
 		description: "Report a bug that does not belong to your ticket, instead of solving it. The text tells what goes wrong, and when: one paragraph, at most 280 characters. The title is at most 72 characters. At most 3 in a session.",
 		promptSnippet: "Report a bug that is outside your ticket",
-		executionMode: "sequential",
 		parameters: Type.Object({ title: Type.String(), text: Type.String(), label: StringEnum(LABELS) }),
-		async execute(_id, { title, text, label }) {
-			refuse(wrongFound(title, text, found));
-			const bug = await newBug(title.trim(), text.trim(), label, number);
-			found += 1;
-			return answer(`#${bug} is in Ideas.`);
+		async execute(_id, { title, text, label }, _signal, _onUpdate, ctx) {
+			const found = ctx.sessionManager.getEntries().filter((entry) => entry.type === "custom" && entry.customType === "ticket_found");
+			refuse(wrongFound(title, text, found.length));
+			pi.appendEntry("ticket_found");
+			return answer(`#${await newBug(title.trim(), text.trim(), label, number)} is in Ideas.`);
 		},
 	});
 }
