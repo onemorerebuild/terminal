@@ -4,9 +4,9 @@ import * as os from "node:os";
 import * as path from "node:path";
 import { test, type TestContext } from "node:test";
 import { featureTree, putIn, startOfTicket } from "./branches.ts";
-import { command } from "./github.ts";
-import { columnId, explain, fill, folderName, isForAgent, line, list, mayStart, orderChanges, readNews, readTemplate, toBuild, toRefine, type Ticket, wrongBody, wrongFound, wrongNew, wrongOrder, wrongParts, wrongTitle, wrongToBuild, wrongUpdate } from "./rules.ts";
-import { featureTemplate, pullRequestTemplate, ticketTemplate } from "./templates.ts";
+import { command, commentOf } from "./github.ts";
+import { columnId, deliveryOf, explain, featureText, fill, folderName, isForAgent, line, list, mayStart, orderChanges, readNews, readTemplate, section, toApprove, toBuild, toDeliver, toRefine, type Ticket, wrongBody, wrongDelivery, wrongFound, wrongNew, wrongOrder, wrongParts, wrongTitle, wrongToBuild, wrongUpdate } from "./rules.ts";
+import { featureReviewModel, featureTemplate, pullRequestTemplate, ticketTemplate } from "./templates.ts";
 
 test("a good text is not refused", () => {
 	assert.equal(wrongUpdate("Tabs open and close."), undefined);
@@ -42,12 +42,12 @@ test("a new ticket has a title and a text", () => {
 });
 
 const parts = (texts: Record<string, string>) => Object.entries(texts).map(([part, text]) => ({ part, text }));
-const ticketParts = { Why: "It is slow.", Do: "Make it fast.", "Not included": "None", Settings: "None", Expected: "- It is fast." };
-const bugParts = { "What goes wrong": "It stops.", Steps: "None", "Should happen": "It goes on.", Measured: "None", Do: "Solve it.", Expected: "- It goes on." };
+const ticketParts = { Why: "It is slow.", Do: "Make it fast.", "Not included": "None", Settings: "None", "Feel first": "None", Expected: "- It is fast." };
+const bugParts = { "What goes wrong": "It stops.", Steps: "None", "Should happen": "It goes on.", Measured: "None", Do: "Solve it.", "Feel first": "None", Expected: "- It goes on." };
 const resultParts = { "What works now": "It is fast.", "To try": "1. Start it.\n2. See that it is fast.", "Not solved": "None" };
 
 test("each kind of text is made from its template", () => {
-	assert.equal(fill(ticketTemplate("Feature"), parts(ticketParts)), "## Why\n\nIt is slow.\n\n## Do\n\nMake it fast.\n\n## Not included\n\nNone\n\n## Settings\n\nNone\n\n## Expected\n\n- It is fast.");
+	assert.equal(fill(ticketTemplate("Feature"), parts(ticketParts)), "## Why\n\nIt is slow.\n\n## Do\n\nMake it fast.\n\n## Not included\n\nNone\n\n## Settings\n\nNone\n\n## Feel first\n\nNone\n\n## Expected\n\n- It is fast.");
 	assert.deepEqual(ticketTemplate("Task"), ticketTemplate("Feature"));
 	assert.match(fill(ticketTemplate("Bug"), parts(bugParts)), /^## What goes wrong\n\nIt stops\.\n\n## Steps\n\nNone\n\n## Should happen\n/);
 	const pullRequest = fill(pullRequestTemplate(), parts({ ...resultParts, Tickets: "Closes #1." }));
@@ -316,4 +316,95 @@ test("the list only counts what is for later", () => {
 	assert.equal(list(tickets, "me"), "#4 Approved Feature core \nIdeas: 2, Backlog: 1");
 	assert.equal(list(tickets, "me", "Backlog"), "#2 Backlog Feature core ");
 	assert.equal(list(tickets, "me", "Next"), "No tickets.");
+});
+
+test("dragging a feature approves what is in Refined, and nothing else", () => {
+	const under = (number: number, status: string, feature = 10) => approved(number, [], { feature, status });
+	const tickets = [
+		approved(10, [], { isFeature: true }), approved(20, [], { isFeature: true, status: "Refined" }),
+		under(1, "Refined"), under(2, "Ideas"), under(3, "Backlog"), under(4, "Next"), under(5, "Building"), under(6, "Refined", 20),
+		approved(7, [], { status: "Refined" }),
+	];
+	assert.deepEqual(toApprove(tickets), [1]);
+});
+
+test("the pull request of a feature opens after its last ticket, not after the first", () => {
+	assert.deepEqual(toDeliver([built(1, 10), approved(2, [], { feature: 10 })]), []);
+	assert.deepEqual(toDeliver([built(1, 10), approved(2, [], { feature: 10, status: "Refined" })]), []);
+	assert.deepEqual(toDeliver([built(1, 10), built(2, 10)]), [10]);
+	assert.deepEqual(toDeliver([built(1), approved(2)]), []);
+});
+
+test("the pull request opens earlier when the user says so", () => {
+	const rest = approved(2, [], { feature: 10, asked: true });
+	assert.deepEqual(toDeliver([{ ...built(1, 10), asked: true }, rest]), [10]);
+	assert.deepEqual(toDeliver([rest]), []);
+	assert.match(wrongDelivery(10, [rest])!, /Nothing is built/);
+});
+
+test("the pull request opens earlier when the user has to feel a ticket, and the rest waits", () => {
+	const felt = { ...built(1, 10), feel: true };
+	const rest = approved(2, [], { feature: 10 });
+	assert.deepEqual(toDeliver([felt, rest]), [10]);
+	assert.deepEqual(toBuild([felt, rest], "me"), []);
+	const testing = { ...felt, status: "Testing", built: false };
+	assert.equal(mayStart(rest, [testing], "me"), false);
+	assert.deepEqual(toBuild([rest], "me"), [2]);
+});
+
+test("the next pull request waits for the merge, the rest is built meanwhile", () => {
+	const testing = approved(1, [], { feature: 10, status: "Testing" });
+	assert.equal(mayStart(approved(2, [1], { feature: 10 }), [testing], "me"), true);
+	assert.deepEqual(toDeliver([testing, built(2, 10)]), []);
+	assert.match(wrongDelivery(10, [testing, built(2, 10)])!, /merged first/);
+});
+
+test("only what the reviewer says has to be solved first holds the pull request", () => {
+	const first = approved(2, [], { feature: 10, status: "Refined", holds: true });
+	const later = approved(3, [], { feature: 10, status: "Refined", canWait: true });
+	assert.deepEqual(toDeliver([built(1, 10), first]), []);
+	assert.deepEqual(toDeliver([{ ...built(1, 10), feel: true }, first]), []);
+	assert.match(wrongDelivery(10, [built(1, 10), first])!, /waits for #2/);
+	assert.deepEqual(toDeliver([built(1, 10), later]), [10]);
+	assert.deepEqual(toBuild([{ ...built(1, 10), feel: true }, { ...first, status: "Approved" }], "me"), [2]);
+});
+
+test("what holds the pull request can start after a ticket that the user has to feel", () => {
+	const felt = { ...built(1, 10), feel: true };
+	const read = approved(2, [], { feature: 10 });
+	assert.equal(mayStart(read, [felt, { ...read, holds: true }], "me"), true);
+	assert.equal(mayStart(read, [felt, read], "me"), false);
+});
+
+test("the comment of a feature that is asked for before its first review is not empty", () => {
+	assert.equal(commentOf({ deliver: true }), "No session yet.");
+	assert.equal(commentOf({ problem: "it broke" }), "**Stopped:** it broke\n\nNo session yet.");
+	assert.equal(commentOf({ branch: "feature/10-x", review: "10-review" }), "Branch `feature/10-x`, sessions `10-review`");
+});
+
+test("a delivery that stopped is not tried again by itself", () => {
+	assert.deepEqual(toDeliver([{ ...built(1, 10), featureStopped: true }]), []);
+});
+
+test("the pull request of a feature closes it and all its tickets, an early one only what is in it", () => {
+	const results = [parts(resultParts), parts({ "What works now": "All fits.", "To try": "2. Resize.", "Not solved": "None" })];
+	const body = "## Why\n\nSplits.\n\n## To try\n\n1. Split it.";
+	const whole = featureText(pullRequestTemplate(), 10, body, results, deliveryOf(10, [1, 2], [built(1, 10), built(2, 10)]), "`10-review`");
+	assert.match(whole, /## To try\n\n1\. Split it\.\n1\. Start it\.\n2\. See that it is fast\.\n2\. Resize\./);
+	assert.match(whole, /It is fast\.\n\nAll fits\./);
+	assert.match(whole, /## Not solved\n\nNone/);
+	assert.match(whole, /Closes #10, closes #1, closes #2\. Sessions: `10-review`\.$/);
+	const early = featureText(pullRequestTemplate(), 10, body, results, deliveryOf(10, [1], [built(1, 10), approved(2, [], { feature: 10 })]), "x");
+	assert.match(early, /Closes #1\. Sessions/);
+	assert.doesNotMatch(early, /#10|#2|Split it/);
+});
+
+test("a ticket says in its text that the user has to feel it", () => {
+	assert.equal(section("## Feel first\n\nThe scrolling.\n\n## Expected\n\n- x", "Feel first"), "The scrolling.");
+	assert.equal(section("## Feel first\n\nNone", "Feel first"), undefined);
+	assert.equal(section("## Do\n\nIt.", "Feel first"), undefined);
+});
+
+test("the model of the review of a feature is a setting", () => {
+	assert.equal(featureReviewModel(path.resolve(import.meta.dirname, "../../..")), "anthropic/claude-opus-5-6:high");
 });

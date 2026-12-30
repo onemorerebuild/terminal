@@ -6,7 +6,10 @@ export const FOR_LATER = ["Ideas", "Backlog"] as const;
 
 export const LABELS = ["pty", "vt", "window", "settings", "core", "tools", "docs"] as const;
 
-export type Ticket = { number: number; title: string; status: string; label: string; type: string; author: string; blockers: number[]; feature?: number; featureBlockers?: number[]; isFeature?: boolean; built?: boolean };
+export type Ticket = { number: number; title: string; status: string; label: string; type: string; author: string; blockers: number[]; feature?: number; featureBlockers?: number[]; isFeature?: boolean; built?: boolean } & FeatureState;
+
+/** What the delivery of a feature knows about a ticket under it. */
+type FeatureState = { feel?: boolean; holds?: boolean; canWait?: boolean; asked?: boolean; featureStopped?: boolean };
 
 export type News = { kind: "ready" | "merged" | "stopped" | "next"; text: string };
 
@@ -132,11 +135,17 @@ const waitsForFirst = ({ blockers, featureBlockers = [] }: Pick<Ticket, "blocker
 /** A ticket that is merged in main is no blocker anymore. Before that, being built is only enough inside the same feature. */
 const sameFeature = (ticket: Pick<Ticket, "feature">, other?: Pick<Ticket, "feature">) => ticket.feature !== undefined && other?.feature === ticket.feature;
 
-const isBuiltBeside = (ticket: Pick<Ticket, "feature">, other?: Ticket) => sameFeature(ticket, other) && !!other!.built;
+/** A ticket in Testing is in the branch of the feature too. */
+const isBuiltBeside = (ticket: Pick<Ticket, "feature">, other?: Ticket) => sameFeature(ticket, other) && (!!other!.built || other!.status === "Testing");
+
+/** The user has to feel a ticket before the rest of its feature goes on. What the pull request waits for is not the rest. */
+const waitsForFeeling = (ticket: Pick<Ticket, "number" | "feature">, tickets: Ticket[]) =>
+	!tickets.some((other) => other.number === ticket.number && other.holds) &&
+	tickets.some((other) => other.number !== ticket.number && sameFeature(ticket, other) && other.feel && isBuiltBeside(ticket, other));
 
 /** The user can change the board while other tickets are built. */
 export const mayStart = (ticket: Pick<Ticket, "number" | "status" | "author" | "blockers" | "feature" | "featureBlockers" | "isFeature">, tickets: Ticket[], us: string) =>
-	!wrongToBuild(ticket, us) && waitsForFirst(ticket).every((number) => isBuiltBeside(ticket, tickets.find((other) => other.number === number)));
+	!wrongToBuild(ticket, us) && !waitsForFeeling(ticket, tickets) && waitsForFirst(ticket).every((number) => isBuiltBeside(ticket, tickets.find((other) => other.number === number)));
 
 /** The tickets come in the order of the board. What another ticket waits for goes first. */
 export function toBuild(tickets: Ticket[], us: string): number[] {
@@ -145,7 +154,7 @@ export function toBuild(tickets: Ticket[], us: string): number[] {
 	const add = (number: number, waiting: number[]): boolean => {
 		if (order.includes(number)) return true;
 		const ticket = find(number);
-		if (!ticket || !isOurs(ticket, us) || waiting.includes(number)) return false;
+		if (!ticket || !isOurs(ticket, us) || waitsForFeeling(ticket, tickets) || waiting.includes(number)) return false;
 		// What is outside of the feature still goes first, but this ticket has to wait for the merge.
 		const follows = waitsForFirst(ticket).map(
 			(other) => isBuiltBeside(ticket, find(other)) || (add(other, [...waiting, number]) && sameFeature(ticket, find(other))),
@@ -160,6 +169,61 @@ export function toBuild(tickets: Ticket[], us: string): number[] {
 
 /** The tickets come in the order of the board. */
 export const toRefine = (tickets: Ticket[]) => tickets.filter(({ status }) => status === "Next").map(({ number }) => number);
+
+/** Dragging a feature to Approved approves what is worked out under it. */
+export const toApprove = (tickets: Ticket[]) =>
+	tickets
+		.filter((ticket) => ticket.status === "Refined" && tickets.some((other) => other.number === ticket.feature && other.status === "Approved"))
+		.map(({ number }) => number);
+
+export const approvedFeatures = (tickets: Ticket[]) => tickets.filter((ticket) => ticket.isFeature && ticket.status === "Approved").map(({ number }) => number);
+
+const under = (feature: number, tickets: Ticket[]) => tickets.filter((ticket) => ticket.feature === feature);
+
+export function wrongDelivery(feature: number, tickets: Ticket[]): string | undefined {
+	const all = under(feature, tickets);
+	if (!all.some((ticket) => ticket.built)) return `Nothing is built under #${feature}.`;
+	if (all.some((ticket) => ticket.status === "Testing")) return `A pull request of #${feature} is waiting, it has to be merged first.`;
+	const first = all.find((ticket) => ticket.holds && !ticket.built);
+	if (first) return `The pull request of #${feature} waits for #${first.number}.`;
+}
+
+/** The features whose pull request can open now. */
+export function toDeliver(tickets: Ticket[]): number[] {
+	const features = [...new Set(tickets.flatMap((ticket) => ticket.feature ?? []))];
+	return features.filter((feature) => {
+		const all = under(feature, tickets);
+		if (wrongDelivery(feature, tickets) || all.some((ticket) => ticket.featureStopped)) return false;
+		return all.some((ticket) => ticket.asked || (ticket.built && ticket.feel)) || all.every((ticket) => ticket.built || ticket.canWait);
+	});
+}
+
+export type Delivery = { tickets: number[]; closesFeature: boolean };
+
+/** The feature is only closed when nothing under it is left for a next pull request. */
+export function deliveryOf(feature: number, inIt: number[], tickets: Ticket[]): Delivery {
+	return { tickets: inIt, closesFeature: under(feature, tickets).every((ticket) => inIt.includes(ticket.number)) };
+}
+
+/** The text under a heading, unless there is nothing to say. */
+export function section(body: string, name: string): string | undefined {
+	const found = body.split(/^## /m).find((part) => part.split("\n")[0].trim() === name);
+	const text = found?.slice(found.indexOf("\n") + 1).trim();
+	return text && !isNone(text) ? text : undefined;
+}
+
+/** What the feature says, with what the reviews of the tickets and of the whole add. */
+export function featureText(template: Template, feature: number, body: string, results: Filled[][], delivery: Delivery, sessions: string): string {
+	const parts = template.parts.filter((part) => !part.byItself).map(({ name, isList }) => {
+		const fromFeature = delivery.closesFeature ? section(body, name) : undefined;
+		const added = results.map((result) => result.find(({ part }) => part === name)?.text.trim());
+		const texts = [fromFeature, ...added].filter((text) => text && !isNone(text));
+		return { part: name, text: texts.join(isList ? "\n" : "\n\n") || "None" };
+	});
+	const closed = [...(delivery.closesFeature ? [feature] : []), ...delivery.tickets];
+	const closes = closed.map((number, index) => `${index ? "closes" : "Closes"} #${number}`).join(", ");
+	return fill(template, [...parts, { part: "Tickets", text: `${closes}. Sessions: ${sessions}.` }]);
+}
 
 type Placed = Pick<Ticket, "number" | "blockers" | "feature" | "isFeature">;
 

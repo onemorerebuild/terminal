@@ -4,8 +4,8 @@ import * as path from "node:path";
 import { StringEnum } from "@earendil-works/pi-ai";
 import { SessionManager, type ExtensionAPI, type ExtensionCommandContext } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
-import { checkAccount, git, isTaken, lock, logs, move, newBug, newTicket, openTickets, project, putUnder, readTicket, report, root, signal, take, tidy, trees, waitingTickets, writeTicket } from "./github.ts";
-import { explain, fill, FOR_LATER, isForAgent, LABELS, line, list, type News, readNews, STATUSES, toBuild, toRefine, wrongFound, wrongNew, wrongOrder, wrongParts, wrongUpdate } from "./rules.ts";
+import { checkAccount, git, isTaken, lock, logs, move, newBug, newTicket, openTickets, progressOf, project, putUnder, readTicket, report, root, signal, take, tidy, trees, waitingTickets, writeTicket } from "./github.ts";
+import { approvedFeatures, explain, fill, FOR_LATER, isForAgent, LABELS, line, list, type News, readNews, STATUSES, toApprove, toBuild, toDeliver, toRefine, wrongDelivery, wrongFound, wrongNew, wrongOrder, wrongParts, wrongTitle, wrongUpdate } from "./rules.ts";
 import { featureTemplate, pullRequestTemplate, ticketTemplate } from "./templates.ts";
 
 const LOOK_AT_BOARD = 60_000;
@@ -37,6 +37,26 @@ function resultTool(pi: ExtensionAPI, number: number): void {
 			refuse(wrongParts(pullRequestTemplate(), parts));
 			await report(number, { last: fill(pullRequestTemplate(), [...parts, { part: "Tickets", text: `#${number}` }]), result: parts });
 			return answer(`The result of #${number} is saved.`);
+		},
+	});
+}
+
+function followTool(pi: ExtensionAPI, feature: number): void {
+	pi.registerTool({
+		name: "ticket_follow",
+		label: "Make a ticket in the feature",
+		description: `Make a ticket in this feature for what is too much to repair in your review. It lands in Refined, where the user approves it. holds_pull_request is true when the pull request has to wait for it. The title is at most 72 characters. The parts of a Task: ${explain(ticketTemplate("Task"))} The parts of a Bug: ${explain(ticketTemplate("Bug"))}`,
+		promptSnippet: "Make a ticket for what is too much to repair",
+		parameters: Type.Object({ title: Type.String(), type: StringEnum(["Task", "Bug"] as const), label: StringEnum(LABELS), parts: Parts, holds_pull_request: Type.Boolean() }),
+		async execute(_id, { title, type, label, parts, holds_pull_request }) {
+			const template = ticketTemplate(type);
+			refuse(wrongTitle(title) ?? wrongParts(template, parts));
+			const body = fill(template, parts);
+			const number = await newTicket(title.trim(), type, body, "Ideas");
+			await writeTicket(number, body, label, [], feature);
+			const list = holds_pull_request ? "holds" : "later";
+			await report(feature, { [list]: [...(progressOf(feature)[list] ?? []), number] });
+			return answer(`#${number} is in Refined.`);
 		},
 	});
 }
@@ -143,6 +163,22 @@ function mainTools(pi: ExtensionAPI): void {
 	});
 }
 
+function deliverTool(pi: ExtensionAPI): void {
+	pi.registerTool({
+		name: "ticket_deliver",
+		label: "Open the pull request of a feature",
+		description: "Only when the user says so: review what is built of a feature, and open its pull request now. The rest comes in a next one. number is the number of the feature.",
+		promptSnippet: "Open the pull request of a feature before all of it is built",
+		parameters: Type.Object({ number: Type.Integer() }),
+		async execute(_id, { number }) {
+			refuse(wrongDelivery(number, await openTickets()));
+			await checkAccount();
+			await report(number, { deliver: true, problem: undefined });
+			return answer(`The review of #${number} starts by itself, then its pull request opens.`);
+		},
+	});
+}
+
 async function openSession(name: string, ctx: ExtensionCommandContext): Promise<void> {
 	const session = (await SessionManager.listAll()).find((session) => session.id === name);
 	if (session) await ctx.switchSession(session.path);
@@ -171,7 +207,7 @@ function userCommand(pi: ExtensionAPI): void {
 					await openSession(`${number}-build`, ctx);
 					break;
 				case "Open the session of the reviewer":
-					await openSession(`${number}-review`, ctx);
+					await openSession(progressOf(number).review ?? `${number}-review`, ctx);
 			}
 		},
 	});
@@ -227,9 +263,14 @@ function messages(pi: ExtensionAPI): void {
 			const news = work.filter(({ file }) => take(file));
 			news.forEach(({ file }) => told.add(file));
 			wake(news);
+			const hasWork = tickets.some((ticket) => ticket.built) || approvedFeatures(tickets).length;
+			const all = hasWork ? await openTickets() : [];
+			for (const number of toApprove(all)) await move(number, "Approved");
+			// The feature leaves Approved, so what is refined later is not approved with it.
+			for (const number of approvedFeatures(all)) await move(number, "Building");
 			if (isTaken(lock)) return;
 			const numbers = toBuild(tickets, project.agent);
-			if (!numbers.length) return;
+			if (!numbers.length && !toDeliver(all).length) return;
 			await checkAccount();
 			await git("fetch", "-q", "--prune", "origin");
 			startChain(numbers);
@@ -273,11 +314,14 @@ export default function (pi: ExtensionAPI) {
 	const number = Number(process.env.TICKET);
 	if (number) {
 		foundTool(pi, number);
-		return process.env.TICKET_ROLE === "review" ? resultTool(pi, number) : updateTool(pi, number);
+		if (process.env.TICKET_ROLE === "build") return updateTool(pi, number);
+		if (process.env.TICKET_ROLE === "feature") followTool(pi, number);
+		return resultTool(pi, number);
 	}
 	// The session of a builder opens in its worktree, and what is built there can be broken.
 	if (path.dirname(root) === trees) return;
 	mainTools(pi);
+	deliverTool(pi);
 	userCommand(pi);
 	messages(pi);
 }

@@ -4,10 +4,11 @@ import * as fs from "node:fs";
 import * as path from "node:path";
 import {
 	branchOf, checkAccount, command, git, lock, logs, longCommand, makeWorktree, move, openPullRequest, openTickets, progressOf, project,
-	pullRequestOf, readTicket, report, root, signal, take, tidy, treeOf, trees, type FullTicket,
+	pullRequestOf, readTicket, report, root, sessions, signal, take, tidy, tidyFeature, treeOf, trees, type FullTicket,
 } from "./github.ts";
 import { featureTree, putIn, startOfTicket, takeOut } from "./branches.ts";
-import { mayStart, personal, type News } from "./rules.ts";
+import { deliveryOf, featureText, fill, mayStart, personal, toDeliver, type News } from "./rules.ts";
+import { featureReviewModel, pullRequestTemplate } from "./templates.ts";
 
 const BUILDER = "anthropic/claude-sonnet-5-6:medium";
 const REVIEWER = "anthropic/claude-opus-5-6:medium";
@@ -26,8 +27,7 @@ async function attempt<T>(work: Promise<T>, problem: string): Promise<T> {
 	});
 }
 
-async function agent(tree: string, number: number, role: "build" | "review", model: string, prompt: string): Promise<void> {
-	const session = `${number}-${role}`;
+async function agent(tree: string, number: number, role: "build" | "review" | "feature", model: string, prompt: string, session = `${number}-${role}`): Promise<void> {
 	const args = [
 		// The worktree has its own AGENTS.md and ticket tools. An agent gets those of the main folder, what it builds can be broken.
 		...["-p", "-na", "-nc", "--model", model, "--session-id", session],
@@ -64,19 +64,63 @@ async function finish(ticket: FullTicket, start: string): Promise<string | undef
 		"the reviewer stopped",
 	);
 	if (!progressOf(number).result) throw new Problem("the reviewer gave no result");
+	await check(tree, start, path.join(logs, `${number}-test.log`));
+	if (ticket.feature) return void (await putInFeature(ticket, start));
+	await attempt(here("push", "-q", "origin", branch), "the push was refused");
+	const closes = { part: "Tickets", text: `Closes #${number}. Sessions: ${sessions(progressOf(number))}.` };
+	const body = fill(pullRequestTemplate(), [...progressOf(number).result!, closes]);
+	await attempt(openPullRequest(ticket.title, branch, body), "the pull request was refused");
+	await move(number, "Testing");
+	return branch;
+}
+
+/** What has to be true of every branch before it goes further. */
+async function check(tree: string, start: string, log: string): Promise<void> {
+	const here = (...args: string[]) => command("git", args, tree);
 	if (await here("status", "--porcelain")) throw new Problem("there are changes without a commit");
-	await attempt(longCommand("devenv", ["test"], tree, path.join(logs, `${number}-test.log`), TEST_MINUTES), "the tests fail");
+	await attempt(longCommand("devenv", ["test"], tree, log, TEST_MINUTES), "the tests fail");
 
 	const signers = await here("log", "--format=%G? %GS", `${start}..HEAD`);
-	if (signers.split("\n").some((signer) => signer !== `G ${project.email}`)) throw new Problem("a commit has the wrong signature");
+	if (signers.split("\n").filter(Boolean).some((signer) => signer !== `G ${project.email}`)) throw new Problem("a commit has the wrong signature");
 
 	const news = await here("log", "-p", "--diff-merges=remerge", "--format=+%B", `${start}..HEAD`);
 	if (personal(news.split("\n").filter((line) => line.startsWith("+")).join("\n"))) throw new Problem("a commit has the path of a home folder");
+}
 
-	if (ticket.feature) return void (await putInFeature(ticket, start));
-	await attempt(here("push", "-q", "origin", branch), "the push was refused");
-	await attempt(openPullRequest(ticket, branch), "the pull request was refused");
-	await move(number, "Testing");
+/** Reviews what is built of a feature as a whole, and gives the branch of the pull request when nothing holds it. */
+async function deliver(number: number): Promise<string | undefined> {
+	const feature = await readTicket(number);
+	const of = { feature: number, featureTitle: feature.title };
+	// The last pull request can be merged without being cleaned up yet.
+	await git("fetch", "-q", "--prune", "origin");
+	await tidyFeature((await startOfTicket(root, of)).replace("/", "-"));
+	const branch = await startOfTicket(root, of);
+	const tree = await featureTree(root, trees, branch);
+	const inIt = (await openTickets()).filter((ticket) => ticket.feature === number && ticket.built).map((ticket) => ticket.number);
+	const texts = await Promise.all(inIt.map(async (ticket) => `# Ticket ${ticket}\n\n${(await readTicket(ticket)).body}`));
+	fs.writeFileSync(path.join(tree, "TICKET.md"), [`# Feature ${number}: ${feature.title}`, feature.body, ...texts].join("\n\n"));
+
+	const session = `${number}-review-${Date.now()}`;
+	await report(number, { branch, review: session, problem: undefined, result: undefined });
+	const before = await command("git", ["rev-parse", "HEAD"], tree);
+	const start = await command("git", ["merge-base", "origin/main", "HEAD"], tree);
+	const prompt = `Review the feature in TICKET.md as a whole, all commits in ${start}..HEAD together. Repair what is small.`;
+	await attempt(agent(tree, number, "feature", featureReviewModel(root), prompt, session), "the reviewer stopped");
+	const { result } = progressOf(number);
+	if (!result) throw new Problem("the reviewer gave no result");
+	await check(tree, before, path.join(logs, `${number}-test.log`));
+
+	const tickets = await openTickets();
+	const first = tickets.filter((ticket) => ticket.feature === number && ticket.holds && !ticket.built);
+	if (first.length) return void tell("ready", `The pull request of #${number} waits for ${first.map((ticket) => `#${ticket.number}`).join(", ")}`);
+
+	const delivery = deliveryOf(number, inIt, tickets);
+	const results = [...inIt.map((ticket) => progressOf(ticket).result!), result];
+	const body = featureText(pullRequestTemplate(), number, feature.body, results, delivery, sessions(progressOf(number)));
+	await attempt(command("git", ["push", "-q", "origin", branch], tree), "the push was refused");
+	await attempt(openPullRequest(feature.title, branch, body), "the pull request was refused");
+	await report(number, { delivery, deliver: undefined });
+	for (const ticket of [...inIt, ...(delivery.closesFeature ? [number] : [])]) await move(ticket, "Testing");
 	return branch;
 }
 
@@ -98,6 +142,8 @@ async function putInFeature(ticket: FullTicket, feature: string): Promise<void> 
 		return goBack(ticket, feature, `The full test fails when your branch is in ${feature}, see ${log}.`);
 	}
 	await report(number, { built: true });
+	// A delivery that stopped is tried again with what is built now.
+	if (progressOf(ticket.feature!).problem) await report(ticket.feature!, { problem: undefined });
 	await git("worktree", "remove", treeOf(ticket));
 	await git("branch", "-q", "-D", branch);
 }
@@ -117,7 +163,10 @@ async function waitForMerges(branches: string[]): Promise<void> {
 		// Nothing is cleaned up while other tickets are built, so what is not done now is done later.
 		const done = await tidy().catch(console.error);
 		if (done?.length) tell("merged", `Cleaned up ${done.map((number) => `#${number}`).join(", ")}`);
-		const isWaiting = (branch: string) => fs.existsSync(path.join(trees, branch.replace("ticket/", "")));
+		const isWaiting = (branch: string) =>
+			branch.startsWith("feature/")
+				? !!progressOf(Number.parseInt(branch.slice("feature/".length))).delivery
+				: fs.existsSync(path.join(trees, branch.replace("ticket/", "")));
 		open = open.filter((branch, index) => states[index] !== "CLOSED" && isWaiting(branch));
 	}
 }
@@ -132,22 +181,38 @@ async function stop(error: unknown, number?: number): Promise<void> {
 const numbers = process.argv.slice(2);
 const branches: string[] = [];
 const ready: number[] = [];
+async function deliverDue(): Promise<void> {
+	for (const number of toDeliver(await openTickets())) {
+		try {
+			const branch = await deliver(number);
+			if (!branch) continue;
+			branches.push(branch);
+			ready.push(number);
+		} catch (error) {
+			await stop(error, number);
+		}
+	}
+}
+
 // Another window of pi was first.
 if (!take(lock)) process.exit();
 try {
 	await checkAccount();
 	await git("fetch", "-q", "--prune", "origin");
+	await deliverDue();
 	for (const number of numbers) {
 		const ticket = await readTicket(Number(number));
 		if (!mayStart(ticket, await openTickets(), project.agent)) continue;
 		try {
 			const branch = await build(ticket);
-			if (!branch) continue;
-			branches.push(branch);
-			ready.push(ticket.number);
+			if (branch) {
+				branches.push(branch);
+				ready.push(ticket.number);
+			}
 		} catch (error) {
 			await stop(error, ticket.number);
 		}
+		await deliverDue();
 	}
 } catch (error) {
 	await stop(error);
