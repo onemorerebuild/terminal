@@ -6,7 +6,7 @@ import * as path from "node:path";
 import { test, type TestContext } from "node:test";
 import { changedBy, featureTree, keep, putIn, startOfTicket, takeOut } from "./branches.ts";
 import { command, commentOf } from "./github.ts";
-import { handoverText, wrongHandover, columnId, commentsText, ticketFile, deliveryOf, nextJobs, explain, featureText, fill, folderName, line, list, mayStart, orderChanges, readNews, readTemplate, section, toApprove, toBuild, toDeliver, toRefine, type Ticket, wrongBody, wrongDelivery, wrongFound, wrongNew, wrongOrder, wrongParts, wrongTitle, wrongToBuild, wrongUpdate, hasText, refused, resultWithoutReview, ticketOfFinding, wrongResult, type Finding } from "./rules.ts";
+import { handoverText, wrongHandover, columnId, commentsText, ticketFile, deliveryOf, nextJobs, explain, featureText, fill, folderName, line, list, mayStart, orderChanges, readNews, readTemplate, section, toApprove, toBuild, toDeliver, toRefine, type Ticket, wrongBody, wrongDelivery, wrongFound, wrongNew, wrongOrder, wrongParts, wrongTitle, wrongToBuild, wrongUpdate, hasText, refused, resultWithoutReview, ticketOfFinding, wrongResult, isSerious, type Finding } from "./rules.ts";
 import { buildAndReview, builderPrompt, newLoop, reviewPrompt, type Loop } from "./loop.ts";
 import { addLine, closedQuestions, gitStatus, linesOf, openQuestions, readLog, showLines, type Draft, type Source } from "./progress.ts";
 import { agentArgs, BUILD_PROMPT, readNamedProfile, readProfile, toolProblemIn, wrongTools } from "./profiles.ts";
@@ -1183,4 +1183,13 @@ test("a review in which a file or a commit was changed is refused, and put back"
 		assert.equal(await git(repo, "status", "--porcelain"), "");
 		assert.equal(await git(repo, "branch", "--show-current"), "main");
 	}
+});
+
+test("something breaking in the review of a whole feature holds its pull request, something low does not", () => {
+	const after = (found: Finding[]) => {
+		const made = found.filter(isSerious).map((_, index) => approved(2 + index, [], { feature: 10, status: "Refined", holds: true }));
+		return toDeliver([built(1, 10), ...made]);
+	};
+	assert.deepEqual(after([finding("breaking")]), []);
+	assert.deepEqual(after([finding("low")]), [10]);
 });
