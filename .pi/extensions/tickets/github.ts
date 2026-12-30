@@ -286,6 +286,10 @@ export async function setDifficulty(number: number, difficulty: string): Promise
 	await gh("issue", "edit", String(number), "-R", REPO, "--add-label", wanted, ...old.flatMap((name) => ["--remove-label", name]));
 }
 
+export async function writeBody(number: number, body: string): Promise<void> {
+	await gh("issue", "edit", String(number), "-R", REPO, "--body", body);
+}
+
 export async function setWaits(number: number, waitsFor: number[]): Promise<void> {
 	const changes = blockerArgs(await allBlockers(number), waitsFor);
 	if (changes.length) await gh("issue", "edit", String(number), "-R", REPO, ...changes);

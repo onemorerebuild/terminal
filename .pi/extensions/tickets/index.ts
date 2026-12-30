@@ -4,11 +4,12 @@ import * as path from "node:path";
 import { StringEnum } from "@earendil-works/pi-ai";
 import { SessionManager, type ExtensionAPI, type ExtensionCommandContext, type SessionEntry } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
-import { checkAccount, closeAsSame, git, isAlive, isTaken, lock, logs, move, newBug, newTicket, nextMilestone, openTickets, placeInColumn, progressOf, project, putUnder, readTicket, refineLock, report, root, sendBack, setDifficulty, setWaits, signal, tell, tidy, trees, waitingTickets, writeTicket } from "./github.ts";
+import { checkAccount, closeAsSame, git, isAlive, isTaken, lock, logs, move, newBug, newTicket, nextMilestone, openTickets, placeInColumn, progressOf, project, putUnder, readTicket, refineLock, report, root, sendBack, setDifficulty, setWaits, signal, tell, tidy, trees, waitingTickets, writeTicket, writeBody } from "./github.ts";
 import { addLine, closedQuestions, gitStatus, LINE_KINDS, linesOf, type Message, openQuestions, readLog, showLines } from "./progress.ts";
 import { addAgain, changeQueue, finish, listQueue, offer, put, putRefused, readQueue, settle, startRound, takeFirst, type Item } from "./queue.ts";
-import { approvedFeatures, commentsText, explain, fill, FOR_LATER, hasQuestion, LABELS, line, list, type News, outsiderNote, readNews, refused, STATUSES, toApprove, toBuild, toDeliver, toRefine, wrongBack, wrongClose, wrongDelivery, wrongFound, wrongNew, wrongOrder, wrongParts, wrongPlace, wrongToPlan, wrongUpdate, wrongWaits, WEIGHTS, findingsText, isSerious, wrongResult } from "./rules.ts";
-import { wrongTools } from "./profiles.ts";
+import { approvedFeatures, commentsText, explain, fill, FOR_LATER, hasQuestion, LABELS, line, list, type News, outsiderNote, readNews, refused, STATUSES, toApprove, toBuild, toDeliver, toRefine, wrongBack, wrongClose, wrongDelivery, wrongFound, wrongNew, wrongOrder, wrongParts, wrongPlace, wrongToPlan, wrongUpdate, wrongWaits, WEIGHTS, findingsText, isSerious, wrongResult, withAnswer, wrongAnswer } from "./rules.ts";
+import { wrongTools, readNamedProfile } from "./profiles.ts";
+import { startHost } from "./host.ts";
 import { handoverTool, researchTool } from "./research.ts";
 import { difficultyNames, featureTemplate, pullRequestTemplate, queueTimes, refineAfterMinutes, ticketTemplate } from "./templates.ts";
 
@@ -308,6 +309,24 @@ function planningTools(pi: ExtensionAPI): void {
 	});
 }
 
+function answerTool(pi: ExtensionAPI): void {
+	pi.registerTool({
+		name: "ticket_answer",
+		label: "Answer a ticket that stopped",
+		description: "Put the answer of the user under the text of a ticket that stopped, and let the work go on. The user does not have to approve it again. Only with what the user said. A feature that stopped goes on with ticket_deliver.",
+		promptSnippet: "Give the answer of the user to a ticket that stopped, and go on",
+		parameters: Type.Object({ number: Type.Integer(), answer: Type.String() }),
+		async execute(_id, { number, answer: said }) {
+			const ticket = await readTicket(number);
+			refuse(wrongAnswer(ticket, !!progressOf(number).problem, said));
+			await checkAccount();
+			await writeBody(number, withAnswer(ticket.body, said));
+			await move(number, "Approved");
+			return answer(`The answer is in #${number}, the work goes on by itself.`);
+		},
+	});
+}
+
 function closeTool(pi: ExtensionAPI): void {
 	pi.registerTool({
 		name: "ticket_close",
@@ -551,11 +570,14 @@ export default function (pi: ExtensionAPI) {
 	}
 	// The session of a builder opens in its worktree, and what is built there can be broken.
 	if (path.dirname(root) === trees) return;
-	refiningTools(pi);
-	logTools(pi);
-	researchTool(pi);
-	deliverTool(pi);
-	userCommand(pi);
-	queueTools(pi);
-	messages(pi);
+	startHost(pi, readNamedProfile(root, "host"), process.argv, () => {
+		refiningTools(pi);
+		answerTool(pi);
+		logTools(pi);
+		researchTool(pi);
+		deliverTool(pi);
+		userCommand(pi);
+		queueTools(pi);
+		messages(pi);
+	});
 }
