@@ -47,8 +47,10 @@ export function wrongTitle(title: string): string | undefined {
 	return personal(title);
 }
 
-/** Markup, such as a dash or the line of a table, is not a word. */
-const countWords = (text: string) => text.split(/\s+/).filter((word) => /[\p{L}\p{N}]/u.test(word)).length;
+const LIST_NUMBER_OR_FENCE = /^\s*(\d+\. |```.*$)/gm;
+
+/** Markup, such as a dash, the number of a step or the line of a table, is not a word. */
+const countWords = (text: string) => text.replace(LIST_NUMBER_OR_FENCE, "\n").split(/\s+/).filter((word) => /[\p{L}\p{N}]/u.test(word)).length;
 
 export function wrongBody(body: string): string | undefined {
 	const words = countWords(body);
@@ -80,7 +82,7 @@ export function readTemplate(text: string): Template {
 	return { words: Number(top.match(/\d+/)![0]), parts };
 }
 
-const isNone = (text: string) => /^none\.?$/i.test(text.trim());
+const isNone = (text: string) => /^(([-*]|\d+\.) )?none\.?$/i.test(text.trim());
 const isList = (text: string) => text.trim().split("\n").every((line) => !line.trim() || /^\s*([-*]|\d+\.) |^\s{2,}/.test(line));
 
 export function wrongParts({ words, parts }: Template, filled: Filled[]): string | undefined {

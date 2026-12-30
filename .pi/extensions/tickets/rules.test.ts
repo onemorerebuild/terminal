@@ -61,6 +61,7 @@ test("every part of a template is required", () => {
 	assert.match(wrongParts(ticketTemplate("Feature"), parts(ticketParts).slice(1))!, /"Why" is missing\.$/);
 	assert.match(refused({ Settings: " " }), /"Settings" is missing\. Write None/);
 	assert.match(refused({ Do: "None" }), /"Do" can not be None/);
+	assert.match(refused({ Expected: "- None" }), /"Expected" can not be None/);
 	assert.match(refused({ Expected: "It is fast." }), /"Expected" is a list/);
 	assert.match(refused({ Steps: "None" }), /"Steps" is not a part/);
 	assert.match(refused({ Why: ["see ", "home", "someone"].join("/") }), /home folder/);
@@ -70,6 +71,7 @@ test("every part of a template is required", () => {
 test("only words count for the limit of a template", () => {
 	const template = readTemplate("At most 3 words.\n\n## Do (never None, a list)\n\nThe result.\n");
 	assert.equal(wrongParts(template, [{ part: "Do", text: "- one\n- two | --- |\n- three" }]), undefined);
+	assert.equal(wrongParts(template, [{ part: "Do", text: "1. one\n2. two\n   ```sh\n   three\n   ```" }]), undefined);
 	assert.match(wrongParts(template, [{ part: "Do", text: "- one two three four" }])!, /4 words, at most 3/);
 	assert.equal(explain(template), 'At most 3 words. "Do" (a list) (never None): The result.');
 });
