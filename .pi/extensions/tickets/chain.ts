@@ -5,7 +5,7 @@ import {
 	checkAccount, command, git, lock, logs, longCommand, move, openPullRequest, project, pullRequestOf,
 	readTicket, report, root, signal, tidy, trees, type FullTicket,
 } from "./github.ts";
-import { folderName, personal, wrongToBuild } from "./rules.ts";
+import { folderName, personal, wrongToBuild, type News } from "./rules.ts";
 
 const BUILDER = "anthropic/claude-sonnet-5-6:medium";
 const REVIEWER = "anthropic/claude-opus-5-6:medium";
@@ -14,7 +14,7 @@ const AGENT_MINUTES = 60;
 const TEST_MINUTES = 30;
 const LOOK_FOR_MERGE = 60_000;
 
-const tell = (text: string) => fs.appendFileSync(signal, `${text}\n`);
+const tell = (kind: News["kind"], text: string) => fs.appendFileSync(signal, `${JSON.stringify({ kind, text })}\n`);
 const wait = (milliseconds: number) => new Promise((done) => setTimeout(done, milliseconds));
 
 class Problem extends Error {}
@@ -57,14 +57,14 @@ async function build(ticket: FullTicket, base: string): Promise<string> {
 	await move(number, "Building");
 	await report(number, { branch, build: `${number}-build`, problem: undefined });
 	await attempt(
-		agent(tree, number, `${number}-build`, BUILDER, "Build TICKET.md. Skip the full test."),
+		agent(tree, number, `${number}-build`, BUILDER, "Build TICKET.md."),
 		"the builder stopped",
 	);
 	if (!(await here("log", "--oneline", `${start}..HEAD`))) throw new Problem("the builder has no commit");
 
 	await report(number, { review: `${number}-review` });
 	await attempt(
-		agent(tree, number, `${number}-review`, REVIEWER, `Review TICKET.md, the commits in ${start}..HEAD. Fix what is wrong. Run the full test.`),
+		agent(tree, number, `${number}-review`, REVIEWER, `Review TICKET.md, the commits in ${start}..HEAD. Fix what is wrong.`),
 		"the reviewer stopped",
 	);
 	if (await here("status", "--porcelain")) throw new Problem("there are changes without a commit");
@@ -90,13 +90,14 @@ async function waitForMerges(branches: string[]): Promise<void> {
 		if (!states || states.every((state) => state === "OPEN")) continue;
 		// GitHub needs a moment to move the next pull request to main, so what is not done now is done later.
 		const done = await tidy().catch(console.error);
-		if (done?.length) tell(`Merged by the user and cleaned up: ${done.map((number) => `#${number}`).join(", ")}`);
+		if (done?.length) tell("merged", `Cleaned up ${done.map((number) => `#${number}`).join(", ")}`);
 		const isWaiting = (branch: string) => fs.existsSync(path.join(trees, branch.replace("ticket/", "")));
 		open = open.filter((branch, index) => states[index] !== "CLOSED" && isWaiting(branch));
 	}
 }
 
 const branches: string[] = [];
+const ready: number[] = [];
 let busy = 0;
 try {
 	await checkAccount();
@@ -110,14 +111,15 @@ try {
 		busy = ticket.number;
 		base = await build(ticket, base);
 		branches.push(base);
+		ready.push(ticket.number);
 	}
-	tell(`Ready to review: ${process.argv.slice(2).map((number) => `#${number}`).join(", ")}`);
 } catch (error) {
 	const problem = error instanceof Problem ? error.message : "an unexpected problem, see the log";
 	console.error(error);
 	if (busy) await report(busy, { problem }).catch(console.error);
-	tell(busy ? `Stopped at #${busy}: ${problem}` : `Stopped: ${problem}`);
+	tell("stopped", busy ? `Stopped at #${busy}: ${problem}` : `Stopped: ${problem}`);
 } finally {
+	if (ready.length) tell("ready", `Ready to review: ${ready.map((number) => `#${number}`).join(", ")}`);
 	fs.rmSync(lock, { force: true });
 }
 await waitForMerges(branches);

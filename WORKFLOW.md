@@ -7,25 +7,29 @@ Tickets are issues on GitHub. Their status is the column on the [board](https://
 | Ideas | anyone | Maybe, some day |
 | Refine | main agent | Writes the ticket: do, settings, expected. The user reads it |
 | Approved | user | Only these are built. Approve with `/ticket` or on the board |
-| Building | by itself | Sonnet builds, a fresh Opus reviews and fixes, `devenv test` must pass |
-| Testing | user | A pull request waits. Merge it with a merge commit |
+| Building | by itself | Sonnet builds, a fresh Opus reviews and fixes |
+| Testing | user | A pull request waits. It says what to try. Merge it with a merge commit |
 | Done | by itself | Worktree and branch are removed |
 
 **The main agent**
 
-- Uses the `ticket_` tools, never `gh`. What they accept is short on purpose.
-- Gets a message when tickets are ready to review, merged, or stopped. When they are ready it reads every commit, runs all tests and measures the speed.
-- Gives the user one short list to test, with one script when typing is a lot of work.
-- Ends a round where the user has to feel how something works.
+- Refines tickets with the user, and solves problems. It gets a message when something stopped, and reads the rest from the board.
+- Does not check pull requests. That is for the review agent.
+- Uses the `ticket_` tools. What they accept is short on purpose.
 - Makes a ticket in Ideas for what it notices along the way.
+- Ends a round where the user has to feel how something works.
+- Does not build, except what builders cannot see, such as the ticket tools. A fresh Opus reviews that. Then it opens the pull request itself, the only time it uses `gh`.
+- Writes the handoff in the chat, for the user.
 
 **Builders and reviewers**
 
-- Only see the code, ARCHITECTURE.md and TICKET.md, and follow `tools/builder.md`.
+- Follow `tools/builder.md`, and only see the code, README.md, ARCHITECTURE.md and TICKET.md. AGENTS.md and this file are not for them.
+- Test what the ticket touches. The full test is for CI. Until CI is there, the chain runs it.
+- The reviewer does the last check, and says what works now and what the user has to try.
 - Only one agent works in a worktree. The worktrees and logs are in `~/.worktrees/terminal`.
 
 **Everyone**
 
-- Never opens a window on the screen of the user. `hidden <command>` in devenv runs it on an invisible screen.
+- Never opens a window on the screen of the user. `hidden <command>` in devenv runs it on an invisible screen. The first key of `wtype` gets lost there, so send one extra.
 - Everything on GitHub is public.
 - Work for this project stays in its own folder, git uses another account elsewhere.

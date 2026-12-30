@@ -37,6 +37,7 @@ We build our own core. Others, such as herdr-core, are only an example of how to
 | `pty` | Unit tests, with a real PTY |
 | `vt` | Unit tests: bytes in, terminal state out |
 | `window` | Human, and unit tests for keys, the mouse and closing |
+| `settings` | Unit tests: a file in, settings or an error out |
 | `terminal` | Human |
 
 - Unit tests are in `src/tests.rs` of each crate.

@@ -76,7 +76,7 @@ cd terminal
 devenv shell -- start
 ```
 
-The first time it builds everything, so that takes a few minutes. After that it starts right away.
+The first time it builds everything, so that takes a few minutes. After that it starts right away. Started like this, it reads [`config.toml`](config.toml) in this folder, and not the one in your home folder.
 
 It is young. Things will change, and some of them will break.
 

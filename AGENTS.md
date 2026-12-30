@@ -2,7 +2,7 @@
 
    - Read PLAN.md and ARCHITECTURE.md before the first ticket.
    - Read WORKFLOW.md, we work like that. Only tickets that are Approved are built.
-   - Build on `ticket/<number>-<name>`, made from the feature branch.
+   - Build on `ticket/<number>-<name>`, made from `main`.
    - A ticket with a human test is only merged after I tested it.
    - Nothing personal is fixed in the code: fonts, colors and programs are settings,
  without hidden defaults.
@@ -46,8 +46,8 @@ Documentation should not grow bigger or older unless a new function is added.
 
 - This means: If we have scoped the issue, we discuss it. 
 - We create tickets/items for the smallest work that can be done.
-- We build every piece as a one, commit, merge into the feature branch.
-- Full tests are only run on the feature branch, not every change.
+- We build every piece as a one, commit, and it goes into `main` with a pull request.
+- An agent tests what its ticket touches. The full test is for CI. Until CI is there, the chain runs it.
 
 # HANDOFF
 
@@ -55,7 +55,6 @@ Documentation should not grow bigger or older unless a new function is added.
 
 1. What ticket is next.
 2. Any real gotcha's, but only if really necesary.
-3. The feature branch.
 
 Nothing about other history, or tips and tricks for the next agent. 
 
