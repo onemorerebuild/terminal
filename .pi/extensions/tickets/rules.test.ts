@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { folderName, line, wrongBody, wrongTitle, wrongToBuild, wrongUpdate } from "./rules.ts";
+import { folderName, isForAgent, line, wrongBody, wrongTitle, wrongToBuild, wrongUpdate } from "./rules.ts";
 
 test("a good text is not refused", () => {
 	assert.equal(wrongUpdate("Tabs open and close."), undefined);
@@ -28,6 +28,12 @@ test("only our own approved tickets are built", () => {
 	assert.equal(wrongToBuild(ticket, "me"), undefined);
 	assert.match(wrongToBuild({ ...ticket, status: "Refine" }, "me")!, /is in Refine/);
 	assert.match(wrongToBuild({ ...ticket, author: "guest" }, "me")!, /written by guest/);
+});
+
+test("only a problem is for the agent", () => {
+	assert.equal(isForAgent({ kind: "stopped", text: "" }), true);
+	assert.equal(isForAgent({ kind: "ready", text: "" }), false);
+	assert.equal(isForAgent({ kind: "merged", text: "" }), false);
 });
 
 test("a folder has the number and a short name", () => {

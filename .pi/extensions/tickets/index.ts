@@ -5,7 +5,7 @@ import { StringEnum } from "@earendil-works/pi-ai";
 import { SessionManager, type ExtensionAPI, type ExtensionCommandContext } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
 import { checkAccount, isBuilding, lock, logs, move, newTicket, openTickets, project, readTicket, report, signal, tidy, writeTicket } from "./github.ts";
-import { LABELS, line, STATUSES, wrongBody, wrongTitle, wrongToBuild, wrongUpdate } from "./rules.ts";
+import { isForAgent, LABELS, line, type News, STATUSES, wrongBody, wrongTitle, wrongToBuild, wrongUpdate } from "./rules.ts";
 
 const answer = (text: string) => ({ content: [{ type: "text" as const, text }], details: {} });
 
@@ -84,11 +84,11 @@ function mainTools(pi: ExtensionAPI): void {
 	pi.registerTool({
 		name: "ticket_build",
 		label: "Build tickets",
-		description: "Build approved tickets in the background, in this order. You get a message when they are ready to review, or when it stops.",
+		description: "Build approved tickets in the background, in this order. You only get a message when it stops, the board tells the rest.",
 		promptSnippet: "Build approved tickets in the background",
 		parameters: Type.Object({ numbers: Type.Array(Type.Integer(), { minItems: 1 }) }),
 		async execute(_id, { numbers }) {
-			if (isBuilding()) throw new Error("Other tickets are being built, wait for the message.");
+			if (isBuilding()) throw new Error("Other tickets are being built, see ticket_list.");
 			await checkAccount();
 			for (const [index, number] of numbers.entries()) {
 				const ticket = await readTicket(number);
@@ -146,15 +146,25 @@ function messages(pi: ExtensionAPI): void {
 	pi.on("session_start", async (_event, ctx) => {
 		if (!ctx.hasUI) return;
 		fs.mkdirSync(logs, { recursive: true });
-		const readSignal = () => {
-			if (!fs.existsSync(signal)) return;
-			const content = fs.readFileSync(signal, "utf8").trim();
-			if (!content) return;
+		const takeNews = (): News[] => {
+			if (!fs.existsSync(signal)) return [];
+			const lines = fs.readFileSync(signal, "utf8").split("\n").filter(Boolean);
 			fs.rmSync(signal);
-			pi.sendMessage({ customType: "tickets", content: `Tickets: ${content}`, display: true }, { triggerTurn: true, deliverAs: "followUp" });
+			return lines.map((line) => JSON.parse(line));
 		};
-		watcher = fs.watch(logs, (_kind, name) => name === path.basename(signal) && readSignal());
-		readSignal();
+		const wake = (news: News[]) => {
+			if (!news.length) return;
+			const content = `Tickets: ${news.map(({ text }) => text).join("\n")}`;
+			pi.sendMessage({ customType: "tickets", content, display: true }, { triggerTurn: true, deliverAs: "followUp" });
+		};
+		watcher = fs.watch(logs, (_kind, name) => {
+			if (name !== path.basename(signal)) return;
+			const news = takeNews();
+			for (const { text } of news.filter((one) => !isForAgent(one))) ctx.ui.notify(text, "info");
+			wake(news.filter(isForAgent));
+		});
+		// What the user missed is on the board, a problem still has to be solved.
+		wake(takeNews().filter(isForAgent));
 		tidy()
 			.then((merged) => merged.length && ctx.ui.notify(`Cleaned up ${merged.map((number) => `#${number}`).join(", ")}`, "info"))
 			.catch((error) => ctx.ui.notify(`Tickets: ${error.message}`, "error"));

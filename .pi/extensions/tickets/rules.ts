@@ -5,6 +5,11 @@ export const LABELS = ["pty", "vt", "window", "settings", "core", "tools", "docs
 
 export type Ticket = { number: number; title: string; status: string; label: string; author: string };
 
+export type News = { kind: "ready" | "merged" | "stopped"; text: string };
+
+/** The agent only works on problems. The rest is a line on the screen of the user. */
+export const isForAgent = (news: News) => news.kind === "stopped";
+
 const UPDATE_CHARACTERS = 280;
 const TITLE_CHARACTERS = 72;
 const TICKET_WORDS = 300;
