@@ -142,6 +142,7 @@ fn mouse_does_not_reach_the_terminal_behind_the_paste_question() {
             foreground: 0xffffff,
             background: 0,
             selection: 0x444444,
+            ctrl_bracket_is_escape: false,
         };
         question::use_our_own(style, cx);
     });
@@ -190,7 +191,7 @@ fn mouse_does_not_reach_the_terminal_behind_the_paste_question() {
 
 #[test]
 fn key_held_to_answer_the_paste_question_does_not_reach_the_shell() {
-    for answer in ["enter", "escape"] {
+    for answer in ["enter", "escape", "ctrl-["] {
         let mut cx = TestAppContext::single();
         // The test platform has its own prompt, Linux draws it in the window.
         cx.update(|cx| {
@@ -200,6 +201,7 @@ fn key_held_to_answer_the_paste_question_does_not_reach_the_shell() {
                 foreground: 0xffffff,
                 background: 0,
                 selection: 0x444444,
+                ctrl_bracket_is_escape: true,
             };
             question::use_our_own(style, cx);
         });
@@ -207,6 +209,7 @@ fn key_held_to_answer_the_paste_question_does_not_reach_the_shell() {
         let typed = Rc::new(Cell::new(0));
         window
             .update(&mut cx, |view, window, cx| {
+                view.ctrl_bracket_is_escape = true;
                 view.session = Some(Session {
                     press_key: Box::new({
                         let typed = typed.clone();
@@ -416,6 +419,7 @@ fn open_window(cx: &mut TestAppContext) -> WindowHandle<TerminalView> {
         wheel_rest: 0.,
         copy_on_select: false,
         middle_click_paste: false,
+        ctrl_bracket_is_escape: false,
         select_modifier: Modifier::Shift,
         link_modifier: Some(Modifier::Control),
         bell: Bell::Nothing,
@@ -919,6 +923,7 @@ fn only_a_new_enter_answers_the_paste_question() {
             foreground: 0xffffff,
             background: 0,
             selection: 0x444444,
+            ctrl_bracket_is_escape: false,
         };
         question::use_our_own(style, cx);
     });
@@ -946,4 +951,105 @@ fn only_a_new_enter_answers_the_paste_question() {
 
     cx.simulate_event(enter(false));
     assert!(!cx.update(|window, _| window.has_active_prompt()));
+}
+
+// The bytes a program gets for one key.
+fn bytes_for(key: &'static str, ctrl_bracket_is_escape: bool, asked_by_program: &[u8]) -> Vec<u8> {
+    let theme = vt::Theme {
+        foreground: 0,
+        background: 0,
+        palette: [0; 16],
+        cursor_color: 0,
+        cursor_shape: CursorShape::Block,
+        cursor_blink: false,
+        selection: 0,
+        selection_text: 0,
+        search_match: 0,
+        current_match: 0,
+    };
+    let scrollback = vt::Scrollback {
+        lines: 0,
+        bottom_on_typing: true,
+        bottom_on_output: false,
+        wheel_as_arrows: false,
+    };
+    let clipboard = vt::Clipboard {
+        programs_write: false,
+        programs_read: false,
+        requests: async_channel::unbounded().0,
+    };
+    let replies = std::sync::mpsc::channel().0;
+    let alerts = async_channel::unbounded().0;
+    let mut vt = vt::Vt::new(3, 20, theme, scrollback, replies, clipboard, alerts).unwrap();
+    vt.write(asked_by_program);
+    let mut keyboard = vt::Keyboard::new().unwrap();
+    let bytes = Rc::new(RefCell::new(Vec::new()));
+
+    let mut cx = TestAppContext::single();
+    let window = open_window(&mut cx);
+    window
+        .update(&mut cx, |view, window, cx| {
+            view.ctrl_bracket_is_escape = ctrl_bracket_is_escape;
+            view.session = Some(Session {
+                press_key: Box::new({
+                    let bytes = bytes.clone();
+                    move |press| *bytes.borrow_mut() = keyboard.encode(&vt, &press).unwrap()
+                }),
+                ..session()
+            });
+            view.key_down(&key_down(key), window, cx);
+        })
+        .unwrap();
+    bytes.take()
+}
+
+fn key_down(key: &'static str) -> KeyDownEvent {
+    KeyDownEvent {
+        keystroke: gpui::Keystroke::parse(key).unwrap(),
+        is_held: false,
+        prefer_character_input: false,
+    }
+}
+
+const PLAIN: &[u8] = b"";
+const NEWER_CODES: &[u8] = b"\x1b[>1u";
+
+#[test]
+fn ctrl_bracket_sends_what_escape_sends() {
+    for program in [PLAIN, NEWER_CODES] {
+        let escape = bytes_for("escape", true, program);
+        assert_eq!(bytes_for("ctrl-[", true, program), escape);
+        for other in ["ctrl-shift-[", "ctrl-alt-["] {
+            assert_eq!(
+                bytes_for(other, true, program),
+                bytes_for(other, false, program),
+                "{other}"
+            );
+        }
+    }
+}
+
+#[test]
+fn ctrl_bracket_is_its_own_key_without_the_setting() {
+    for program in [PLAIN, NEWER_CODES] {
+        assert_eq!(bytes_for("ctrl-[", false, program), b"\x1b[91;5u");
+    }
+}
+
+#[test]
+fn ctrl_bracket_closes_the_search() {
+    let mut cx = TestAppContext::single();
+    let window = open_window(&mut cx);
+
+    window
+        .update(&mut cx, |view, window, cx| {
+            view.search = Some("a".into());
+            view.key_down(&key_down("ctrl-["), window, cx);
+            assert_eq!(view.search.as_deref(), Some("a"));
+
+            view.ctrl_bracket_is_escape = true;
+            view.key_down(&key_down("ctrl-["), window, cx);
+            assert_eq!(view.search, None);
+        })
+        .unwrap();
 }

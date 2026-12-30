@@ -18,6 +18,7 @@ pub struct Settings {
     pub selection: Selection,
     pub paste: Paste,
     pub clipboard: Clipboard,
+    pub keyboard: Keyboard,
     pub mouse: Mouse,
     pub links: Links,
     pub search: Search,
@@ -151,6 +152,12 @@ pub enum PasteConfirm {
 pub struct Clipboard {
     pub programs_write: bool,
     pub programs_read: bool,
+}
+
+#[derive(Debug, Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct Keyboard {
+    pub ctrl_bracket_is_escape: bool,
 }
 
 #[derive(Debug, Deserialize, PartialEq)]

@@ -18,6 +18,7 @@ To change one, write it in `~/.config/terminal/config.toml` and start the termin
 | Shift + Enter, while searching | Go to a newer match | `shortcuts.search_next` |
 | Escape, while searching | Close the search and go to the newest line | `search.bottom_on_close` |
 | Enter / Escape, at the question about pasting | Paste / cancel | `paste.confirm` (when it asks) |
+| Ctrl + `[` | The same as Escape everywhere; when off, a key of its own for programs | `keyboard.ctrl_bracket_is_escape` (off) |
 | Any other key, when not searching | Goes to the program; typing removes the selection and goes to the newest line | `selection.clear_on_typing`, `scrollback.bottom_on_typing` |
 
 ## Mouse

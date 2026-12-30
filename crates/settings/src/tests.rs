@@ -211,6 +211,16 @@ fn reads_clipboard() {
 }
 
 #[test]
+fn reads_keyboard() {
+    let settings = parse("[keyboard]\nctrl_bracket_is_escape = true").unwrap();
+
+    let expected = Keyboard {
+        ctrl_bracket_is_escape: true,
+    };
+    assert_eq!(settings.keyboard, expected);
+}
+
+#[test]
 fn reads_notifications() {
     let settings = parse(VALID).unwrap();
 

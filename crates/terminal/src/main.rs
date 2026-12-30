@@ -53,6 +53,7 @@ fn main() {
         copy_on_select: settings.selection.copy_on_select,
         autoscroll_interval: Duration::from_millis(settings.selection.scroll_milliseconds.get()),
         middle_click_paste: settings.paste.middle_click,
+        ctrl_bracket_is_escape: settings.keyboard.ctrl_bracket_is_escape,
         select_modifier: match settings.mouse.select_modifier {
             settings::Modifier::Ctrl => Modifier::Control,
             settings::Modifier::Alt => Modifier::Alt,

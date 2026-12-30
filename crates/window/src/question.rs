@@ -3,6 +3,8 @@ use gpui::{
     PromptResponse, Window, div, prelude::*, px, rgb,
 };
 
+use crate::as_typed;
+
 #[derive(Clone)]
 pub struct Style {
     pub font: Font,
@@ -10,6 +12,7 @@ pub struct Style {
     pub foreground: u32,
     pub background: u32,
     pub selection: u32,
+    pub ctrl_bracket_is_escape: bool,
 }
 
 struct Question {
@@ -38,7 +41,8 @@ impl Question {
         if event.is_held {
             return;
         }
-        match event.keystroke.key.as_str() {
+        let keystroke = as_typed(&event.keystroke, self.style.ctrl_bracket_is_escape);
+        match keystroke.key.as_str() {
             "enter" => cx.emit(PromptResponse(0)),
             "escape" => cx.emit(PromptResponse(self.answers.len() - 1)),
             _ => {}

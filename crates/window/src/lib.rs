@@ -1,4 +1,4 @@
-use std::{iter, ops::Range, slice, time::Duration};
+use std::{borrow::Cow, iter, ops::Range, slice, time::Duration};
 
 mod boxes;
 mod question;
@@ -49,6 +49,7 @@ pub struct Style {
     /// The time between two lines while dragging past the edge.
     pub autoscroll_interval: Duration,
     pub middle_click_paste: bool,
+    pub ctrl_bracket_is_escape: bool,
     pub select_modifier: Modifier,
     pub hide_pointer_while_typing: bool,
     /// Held down, the mouse points at links. `None` needs no key.
@@ -147,6 +148,19 @@ fn pressed(shortcuts: &[Shortcut], keystroke: &Keystroke) -> bool {
     shortcuts.iter().any(|shortcut| shortcut.matches(keystroke))
 }
 
+// In older terminals ctrl-[ and escape are one key.
+fn as_typed(keystroke: &Keystroke, ctrl_bracket_is_escape: bool) -> Cow<'_, Keystroke> {
+    if ctrl_bracket_is_escape && keystroke.key == "[" && keystroke.modifiers == Modifiers::control()
+    {
+        Cow::Owned(Keystroke {
+            key: "escape".into(),
+            ..Keystroke::default()
+        })
+    } else {
+        Cow::Borrowed(keystroke)
+    }
+}
+
 #[derive(Clone, Copy, PartialEq)]
 pub struct GridSize {
     pub rows: u16,
@@ -217,6 +231,7 @@ struct TerminalView {
     wheel_rest: f32,
     copy_on_select: bool,
     middle_click_paste: bool,
+    ctrl_bracket_is_escape: bool,
     select_modifier: Modifier,
     link_modifier: Option<Modifier>,
     bell: Bell,
@@ -316,27 +331,28 @@ impl TerminalView {
             return;
         }
         self.ignore_repeats = false;
-        if self.search_key(&event.keystroke, cx) {
-        } else if let Some(font_size) = self.shortcut_font_size(&event.keystroke) {
+        let keystroke = as_typed(&event.keystroke, self.ctrl_bracket_is_escape);
+        if self.search_key(&keystroke, cx) {
+        } else if let Some(font_size) = self.shortcut_font_size(&keystroke) {
             // A font without a size has no cells to count.
             if font_size > px(0.) {
                 self.text.font_size = font_size;
                 self.resize(self.grid_size(window));
                 cx.notify();
             }
-        } else if pressed(&self.shortcuts.copy, &event.keystroke) {
+        } else if pressed(&self.shortcuts.copy, &keystroke) {
             self.copy(cx);
-        } else if pressed(&self.shortcuts.paste, &event.keystroke) {
+        } else if pressed(&self.shortcuts.paste, &keystroke) {
             self.paste(cx.read_from_clipboard(), window, cx);
-        } else if let Some(scroll) = self.shortcut_scroll(&event.keystroke) {
+        } else if let Some(scroll) = self.shortcut_scroll(&keystroke) {
             self.scroll(scroll, cx);
         } else if self.search.is_some() {
-            self.type_in_search(&event.keystroke, cx);
+            self.type_in_search(&keystroke, cx);
         } else if let Some(session) = &mut self.session {
-            let modifiers = event.keystroke.modifiers;
+            let modifiers = keystroke.modifiers;
             (session.press_key)(KeyPress {
-                key: event.keystroke.key.clone(),
-                text: event.keystroke.key_char.clone(),
+                key: keystroke.key.clone(),
+                text: keystroke.key_char.clone(),
                 control: modifiers.control,
                 alt: modifiers.alt,
                 shift: modifiers.shift,
@@ -1314,6 +1330,7 @@ pub fn run(style: Style, start: impl FnOnce(GridSize) -> Session + 'static) {
                 foreground: style.foreground,
                 background: style.background,
                 selection: style.selection,
+                ctrl_bracket_is_escape: style.ctrl_bracket_is_escape,
             },
             cx,
         );
@@ -1368,6 +1385,7 @@ pub fn run(style: Style, start: impl FnOnce(GridSize) -> Session + 'static) {
                     wheel_rest: 0.,
                     copy_on_select: style.copy_on_select,
                     middle_click_paste: style.middle_click_paste,
+                    ctrl_bracket_is_escape: style.ctrl_bracket_is_escape,
                     select_modifier: style.select_modifier,
                     link_modifier: style.link_modifier,
                     bell: style.bell,
