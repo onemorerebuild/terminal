@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { folderName, isForAgent, line, readNews, wrongBody, wrongFound, wrongTitle, wrongToBuild, wrongToFinish, wrongUpdate } from "./rules.ts";
+import { folderName, isForAgent, line, readNews, wrongBody, wrongFound, wrongOrder, wrongTitle, wrongToBuild, wrongToFinish, wrongUpdate } from "./rules.ts";
 
 test("a good text is not refused", () => {
 	assert.equal(wrongUpdate("Tabs open and close."), undefined);
@@ -54,14 +54,22 @@ test("news that is not understood is not lost", () => {
 	assert.deepEqual(readNews("half a li"), { kind: "stopped", text: "half a li" });
 });
 
+test("a ticket never waits for itself", () => {
+	const tickets = [{ number: 1, blockers: [2] }, { number: 2, blockers: [3] }, { number: 3, blockers: [] }];
+	assert.equal(wrongOrder(1, [2, 3], tickets), undefined);
+	assert.match(wrongOrder(3, [3], tickets)!, /wait for itself/);
+	assert.match(wrongOrder(3, [1], tickets)!, /wait for itself/);
+});
+
 test("a folder has the number and a short name", () => {
 	assert.equal(folderName(74, "Splits, like in tmux!"), "74-splits-like-in-tmux");
 	assert.equal(folderName(8, "a".repeat(39) + " tail"), "8-" + "a".repeat(39));
 });
 
 test("a ticket is one line, and tells when it is from someone else", () => {
-	const ticket = { number: 74, title: "Splits", status: "Refine", label: "core", type: "Feature", author: "me" };
+	const ticket = { number: 74, title: "Splits", status: "Refine", label: "core", type: "Feature", author: "me", blockers: [] };
 	assert.equal(line(ticket, "me"), "#74 Refine Feature core Splits");
 	assert.equal(line({ ...ticket, type: "Bug" }, "me"), "#74 Refine Bug core Splits");
+	assert.equal(line({ ...ticket, blockers: [72, 73] }, "me"), "#74 Refine Feature core Splits (waits for #72, #73)");
 	assert.equal(line({ ...ticket, author: "guest" }, "me"), "#74 Refine Feature core Splits (by guest)");
 });
