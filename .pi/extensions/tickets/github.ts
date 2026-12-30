@@ -3,8 +3,7 @@ import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 import { promisify } from "node:util";
-import { columnId, fill, type Filled, folderName, orderChanges, type Status, type Ticket } from "./rules.ts";
-import { pullRequestTemplate } from "./templates.ts";
+import { columnId, type Delivery, type Filled, folderName, orderChanges, section, type Status, type Ticket } from "./rules.ts";
 
 /** The only place that says who the agents are on GitHub. */
 export const project = {
@@ -106,7 +105,7 @@ const featureOf = (issue: any) => ({
 export async function openTickets(): Promise<Ticket[]> {
 	const data = await query(
 		`{ repository(owner: "${project.owner}", name: "${project.repo}") { issues(states: OPEN, first: 100, orderBy: { field: CREATED_AT, direction: ASC }) {
-			nodes { number title author { login } labels(first: 20) { nodes { name } } issueType { name } ${BLOCKERS} ${FEATURE} ${STATUS} } } } }`,
+			nodes { number title body author { login } labels(first: 20) { nodes { name } } issueType { name } ${BLOCKERS} ${FEATURE} ${STATUS} } } } }`,
 	);
 	return data.repository.issues.nodes.map((issue: any) => ({
 		number: issue.number,
@@ -118,14 +117,21 @@ export async function openTickets(): Promise<Ticket[]> {
 		...featureOf(issue),
 		status: card(issue)?.fieldValueByName?.name ?? "-",
 		built: card(issue)?.fieldValueByName?.name === "Building" && !!progressOf(issue.number).built,
+		feel: !!section(issue.body, "Feel first"),
+		...deliveryStateOf(issue.number, issue.parent?.number),
 	}));
 }
 
-/** What is in Next, Approved or Building, in the order of the board. What is built there is not waited for in its feature. */
+function deliveryStateOf(number: number, feature: number | undefined) {
+	const { holds, later, deliver, problem } = feature ? progressOf(feature) : ({} as Progress);
+	return { holds: !!holds?.includes(number), canWait: !!later?.includes(number), asked: !!deliver, featureStopped: !!problem };
+}
+
+/** What is in Next, Approved, Building or Testing, in the order of the board. What is built there is not waited for in its feature. */
 export async function waitingTickets(): Promise<Ticket[]> {
 	const data = await query(
 		`{ organization(login: "${project.owner}") { projectV2(number: ${project.board}) {
-			items(first: 100, query: "status:Next,Approved,Building is:open", orderBy: { field: POSITION, direction: ASC }) { nodes { content { ... on Issue { number } } } } } } }`,
+			items(first: 100, query: "status:Next,Approved,Building,Testing is:open", orderBy: { field: POSITION, direction: ASC }) { nodes { content { ... on Issue { number } } } } } } }`,
 	);
 	const numbers: number[] = data.organization.projectV2.items.nodes.map((item: any) => item.content?.number);
 	if (!numbers.length) return [];
@@ -243,14 +249,14 @@ export async function writeTicket(number: number, body: string, label: string, w
 	await move(number, "Refined");
 }
 
-export type Progress = { comment?: number; branch?: string; build?: string; review?: string; built?: boolean; order?: string; problem?: string; last?: string; result?: Filled[] };
+export type Progress = { comment?: number; branch?: string; build?: string; review?: string; built?: boolean; order?: string; problem?: string; last?: string; result?: Filled[]; deliver?: boolean; holds?: number[]; later?: number[]; delivery?: Delivery };
 
 export const progressOf = (number: number): Progress => {
 	const file = path.join(logs, `${number}.json`);
 	return fs.existsSync(file) ? JSON.parse(fs.readFileSync(file, "utf8")) : {};
 };
 
-const sessions = ({ build, review }: Progress) => [build, review].filter(Boolean).map((name) => `\`${name}\``).join(" and ");
+export const sessions = ({ build, review }: Progress) => [build, review].filter(Boolean).map((name) => `\`${name}\``).join(" and ");
 
 /** A ticket has one comment of the agents, which is edited. */
 export async function report(number: number, news: Progress): Promise<void> {
@@ -259,7 +265,7 @@ export async function report(number: number, news: Progress): Promise<void> {
 		progress.last,
 		progress.order && `**The order was wrong:** ${progress.order}`,
 		progress.problem && `**Stopped:** ${progress.problem}`,
-		`Branch \`${progress.branch}\`, sessions ${sessions(progress)}`,
+		progress.branch && `Branch \`${progress.branch}\`, sessions ${sessions(progress)}`,
 	];
 	const body = lines.filter(Boolean).join("\n\n");
 	if (progress.comment) {
@@ -272,15 +278,12 @@ export async function report(number: number, news: Progress): Promise<void> {
 	fs.writeFileSync(path.join(logs, `${number}.json`), JSON.stringify(progress));
 }
 
-export async function openPullRequest(ticket: FullTicket, branch: string): Promise<string> {
-	const progress = progressOf(ticket.number);
-	const tickets = { part: "Tickets", text: `Closes #${ticket.number}. Sessions: ${sessions(progress)}.` };
-	const body = fill(pullRequestTemplate(), [...progress.result!, tickets]);
+export async function openPullRequest(title: string, branch: string, body: string): Promise<string> {
 	// GitHub does not let someone review their own pull request.
 	const ask = project.agent === project.reviewer ? "--assignee" : "--reviewer";
 	return gh(
 		...["pr", "create", "-R", REPO, "--head", branch, "--base", "main"],
-		...["--title", ticket.title, "--body", body, ask, project.reviewer],
+		...["--title", title, "--body", body, ask, project.reviewer],
 	);
 }
 
@@ -299,13 +302,35 @@ const isOnMain = (commit: string) =>
 		() => false,
 	);
 
+/** After the merge the tickets of the pull request of a feature are done, and the feature when nothing is left. */
+export async function tidyFeature(folder: string): Promise<number[]> {
+	const number = Number(folder.match(/^feature-(\d+)-/)![1]);
+	const { delivery } = progressOf(number);
+	if (!delivery) return [];
+	const branch = folder.replace("-", "/");
+	const request = await pullRequestOf(branch);
+	if (request?.state !== "MERGED" || !(await isOnMain(request.headRefOid))) return [];
+	const done = [...delivery.tickets, ...(delivery.closesFeature ? [number] : [])];
+	for (const ticket of done) await move(ticket, "Done");
+	await report(number, { delivery: undefined });
+	if (delivery.closesFeature && request.headRefOid === (await git("rev-parse", branch))) {
+		await git("worktree", "remove", path.join(trees, folder));
+		await git("branch", "-D", branch);
+	}
+	return done;
+}
+
+const featureFolders = () => (fs.existsSync(trees) ? fs.readdirSync(trees).filter((name) => /^feature-\d+-/.test(name)) : []);
+
 /** Removes what the user has merged into main, and only that. Gives the numbers of the tickets. */
 export async function tidy(): Promise<number[]> {
 	const merged: number[] = [];
 	// The main folder stays as it is while tickets are built.
 	if (isTaken(lock)) return merged;
 	const folders = fs.existsSync(trees) ? fs.readdirSync(trees).filter((name) => /^\d+-/.test(name)) : [];
-	if (folders.length) await git("fetch", "-q", "--prune", "origin");
+	const features = featureFolders();
+	if (folders.length || features.length) await git("fetch", "-q", "--prune", "origin");
+	for (const folder of features) merged.push(...(await tidyFeature(folder)));
 	for (const folder of folders) {
 		const branch = `ticket/${folder}`;
 		const request = await pullRequestOf(branch);
