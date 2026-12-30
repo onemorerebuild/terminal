@@ -3,7 +3,7 @@ import * as fs from "node:fs";
 import * as path from "node:path";
 import { stepProfile } from "./templates.ts";
 
-export type Step = "build" | "review" | "refine";
+export type Step = "build" | "review" | "refine" | "plan";
 /** A step without a model in its profile gets the one of the difficulty of its ticket. */
 export type Profile = { name: string; model?: string; tools: string[]; skills: string[]; text: string };
 

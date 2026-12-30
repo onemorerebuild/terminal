@@ -8,7 +8,7 @@ The waits and collisions say what can not go together. Among what is left, this 
 
 A bug or a milestone ticket takes what it waits for with it: that goes up too.
 
-The order is for the board, where the user drags it. It is not a wait: `waits_for` stays for real waits and collisions.
+The order is for the board. It is not a wait: `waits_for` stays for real waits and collisions.
 
 ## Wrong
 

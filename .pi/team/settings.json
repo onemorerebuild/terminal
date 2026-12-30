@@ -13,6 +13,7 @@
 	"steps": {
 		"build": "builder",
 		"review": "reviewer",
-		"refine": "refiner"
+		"refine": "refiner",
+		"plan": "planner"
 	}
 }

@@ -285,14 +285,55 @@ export async function setDifficulty(number: number, difficulty: string): Promise
 	await gh("issue", "edit", String(number), "-R", REPO, "--add-label", wanted, ...old.flatMap((name) => ["--remove-label", name]));
 }
 
-/** The milestone is the first one that is still open. */
-export async function writeTicket(number: number, body: string, label: string, difficulty: string, waitsFor: number[], partOf: number | undefined): Promise<void> {
-	const { added, removed } = orderChanges(await allBlockers(number), waitsFor);
-	const milestone = await gh("api", `repos/${REPO}/milestones`, "--jq", ".[0].title");
-	await gh(
-		...["issue", "edit", String(number), "-R", REPO, "--body", body, "--add-label", label, "--milestone", milestone],
+export async function setWaits(number: number, waitsFor: number[]): Promise<void> {
+	const changes = blockerArgs(await allBlockers(number), waitsFor);
+	if (changes.length) await gh("issue", "edit", String(number), "-R", REPO, ...changes);
+}
+
+function blockerArgs(now: number[], waitsFor: number[]): string[] {
+	const { added, removed } = orderChanges(now, waitsFor);
+	return [
 		...added.flatMap((other) => ["--add-blocked-by", String(other)]),
 		...removed.flatMap((other) => ["--remove-blocked-by", String(other)]),
+	];
+}
+
+/** The milestone is the first one that is still open. */
+const firstMilestone = (field: string) => gh("api", `repos/${REPO}/milestones`, "--jq", `.[0] | ${field}`);
+
+export const nextMilestone = () => firstMilestone(`"\\(.title): \\(.description)"`);
+
+/** From the top of their column, in this order. */
+export async function placeInColumn(numbers: number[]): Promise<void> {
+	const data = await query(
+		`{ organization(login: "${project.owner}") { projectV2(number: ${project.board}) {
+			id items(first: 100, query: "is:open") { nodes { id content { ... on Issue { number } } } } } } }`,
+	);
+	const { id, items } = data.organization.projectV2;
+	let above: string | undefined;
+	for (const number of numbers) {
+		const item: string | undefined = items.nodes.find((node: any) => node.content?.number === number)?.id;
+		if (!item) throw new Error(`#${number} is not on the board.`);
+		await query(
+			`mutation($project: ID!, $item: ID!, $above: ID) { updateProjectV2ItemPosition(input: { projectId: $project, itemId: $item, afterId: $above }) { clientMutationId } }`,
+			{ project: id, item, ...(above && { above }) },
+		);
+		above = item;
+	}
+}
+
+/** Without the mark of the agents, so that the refiner reads it. */
+export async function sendBack(number: number, reason: string): Promise<void> {
+	await gh("api", `repos/${REPO}/issues/${number}/comments`, "-f", `body=Back from the planner: ${reason}`);
+	await move(number, "Next");
+}
+
+export async function writeTicket(number: number, body: string, label: string, difficulty: string, waitsFor: number[], partOf: number | undefined): Promise<void> {
+	const changes = blockerArgs(await allBlockers(number), waitsFor);
+	const milestone = await firstMilestone(".title");
+	await gh(
+		...["issue", "edit", String(number), "-R", REPO, "--body", body, "--add-label", label, "--milestone", milestone],
+		...changes,
 	);
 	await setDifficulty(number, difficulty);
 	await putUnder(number, partOf);

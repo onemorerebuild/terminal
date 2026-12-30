@@ -334,6 +334,36 @@ export function wrongOrder(number: number, waitsFor: number[], partOf: number | 
 	if (circle !== undefined) return `#${circle} would wait for itself.`;
 }
 
+const BEING_BUILT: string[] = ["Building", "Testing"];
+const CAN_GO_BACK: string[] = ["Refined", "Approved"];
+
+/** The planner leaves alone what is being built. */
+export function wrongToPlan(number: number, tickets: Pick<Ticket, "number" | "status">[]): string | undefined {
+	const ticket = tickets.find((ticket) => ticket.number === number);
+	if (!ticket) return `#${number} is not open.`;
+	if (BEING_BUILT.includes(ticket.status)) return `#${number} is in ${ticket.status}, it is not changed anymore.`;
+}
+
+export function wrongWaits(number: number, waitsFor: number[], tickets: (Placed & Pick<Ticket, "status">)[]): string | undefined {
+	const feature = tickets.find((ticket) => ticket.number === number)?.feature;
+	return wrongToPlan(number, tickets) ?? wrongOrder(number, waitsFor, feature, tickets);
+}
+
+export function wrongPlace(numbers: number[], tickets: Pick<Ticket, "number" | "status">[]): string | undefined {
+	const wrong = numbers.map((number) => wrongToPlan(number, tickets)).find(Boolean);
+	if (wrong) return wrong;
+	if (new Set(numbers).size < numbers.length) return "A ticket is there twice.";
+	const columns = new Set(tickets.filter((ticket) => numbers.includes(ticket.number)).map((ticket) => ticket.status));
+	if (columns.size > 1) return `Give the tickets of one column, not of ${[...columns].join(" and ")}.`;
+}
+
+export function wrongBack(number: number, reason: string, tickets: Pick<Ticket, "number" | "status">[]): string | undefined {
+	const wrong = wrongToPlan(number, tickets) ?? wrongBody(reason);
+	if (wrong) return wrong;
+	const { status } = tickets.find((ticket) => ticket.number === number)!;
+	if (!CAN_GO_BACK.includes(status)) return `#${number} is in ${status}, only a ticket in ${CAN_GO_BACK.join(" or ")} goes back.`;
+}
+
 export function orderChanges(now: number[], waitsFor: number[]): { added: number[]; removed: number[] } {
 	return {
 		added: [...new Set(waitsFor)].filter((other) => !now.includes(other)),
