@@ -4,7 +4,7 @@ import * as path from "node:path";
 import { stepProfile } from "./templates.ts";
 
 export type Step = "build" | "review";
-export type Profile = { name: string; model: string; tools: string[]; skills: string[]; text: string };
+export type Profile = { name: string; tools: string[]; skills: string[]; text: string };
 
 /** The ticket tools come with the role of the agent, so a profile can name one that this agent does not have. */
 const TICKET_TOOLS = ["ticket_update", "ticket_result", "ticket_follow", "ticket_found"];
@@ -22,13 +22,11 @@ const listOf = (text: string) => text.split(",").map((one) => one.trim()).filter
 export function readProfile(root: string, step: Step): Profile {
 	const chosen = stepProfile(root, step);
 	if (!chosen) throw new Error(`The settings have no profile for the step ${step}.`);
-	const { model, ...profile } = readNamedProfile(root, chosen);
-	if (!model) throw new Error(`The profile ${chosen} has no model.`);
-	return { ...profile, model };
+	return readNamedProfile(root, chosen);
 }
 
-/** A profile that no step has, its model can come from somewhere else. */
-export function readNamedProfile(root: string, chosen: string): Omit<Profile, "model"> & { model?: string } {
+/** Also for a profile that no step has. */
+export function readNamedProfile(root: string, chosen: string): Profile {
 	const [, top = "", own = ""] = readFile(root, chosen).match(/^---\n([\s\S]*?)\n---(?:\n([\s\S]*))?$/) ?? [];
 	const fields = new Map(top.split("\n").map((line) => [line.split(":")[0], line.slice(line.indexOf(":") + 1).trim()]));
 	const missing = (part: string) => new Error(`The profile ${chosen} has no ${part}.`);
@@ -41,11 +39,11 @@ export function readNamedProfile(root: string, chosen: string): Omit<Profile, "m
 	const unknown = skills.find((skill) => !fs.existsSync(inTeam(root, "skills", skill, "SKILL.md")));
 	if (unknown) throw new Error(`The profile ${chosen} has the skill ${unknown}, there is no such skill.`);
 	const text = `${readFile(root, "everyone")}\n\n${own.trim()}`;
-	return { name: fields.get("name")!, model: fields.get("model"), tools: listOf(fields.get("tools")!), skills, text };
+	return { name: fields.get("name")!, tools: listOf(fields.get("tools")!), skills, text };
 }
 
 /** How pi is started, so that the agent has what its profile says and nothing else. */
-export function agentArgs(root: string, { model, tools, skills, text }: Profile): string[] {
+export function agentArgs(root: string, { model, tools, skills, text }: Profile & { model: string }): string[] {
 	return [
 		...["--model", model, "--tools", tools.join(",")],
 		// pi keeps the MCP tools when the list names none.

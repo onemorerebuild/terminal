@@ -10,12 +10,15 @@ export const pullRequestTemplate = (): Template => read("pull-request");
 
 const settings = (root: string) => JSON.parse(fs.readFileSync(path.join(root, ".pi/team/settings.json"), "utf8"));
 
+type Models = { build: string; review: string };
+
 export const difficultyNames = (root: string): string[] => Object.keys(settings(root).difficulties);
 
-export function difficultyModels(root: string, difficulty: string): { build: string } {
-	const models = settings(root).difficulties[difficulty];
+/** A difficulty without a reviewer has `none` for its review. */
+export function difficultyModels(root: string, difficulty: string): { build: string; review?: string } {
+	const models: Models | undefined = settings(root).difficulties[difficulty];
 	if (!models) throw new Error(`The settings have no difficulty ${difficulty}.`);
-	return models;
+	return { build: models.build, review: models.review === "none" ? undefined : models.review };
 }
 
 /** The model and how hard it thinks, for the review of a whole feature. */
