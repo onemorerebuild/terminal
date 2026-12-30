@@ -1,6 +1,8 @@
 {
 	"feature_review": "anthropic/claude-opus-5-6:high",
 	"agents_at_once": 3,
+	"quiet_minutes": 3,
+	"interrupt_after_minutes": 15,
 	"steps": {
 		"build": "builder",
 		"review": "reviewer"

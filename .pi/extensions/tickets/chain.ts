@@ -17,7 +17,7 @@ const TEST_MINUTES = 30;
 const LOOK_AT_BOARD = 60_000;
 const LOOK_FOR_MERGE = 60_000;
 
-const tell = (kind: News["kind"], text: string) => fs.appendFileSync(signal, `${JSON.stringify({ kind, text })}\n`);
+const tell = (kind: News["kind"], text: string, tickets: number[] = []) => fs.appendFileSync(signal, `${JSON.stringify({ kind, text, tickets })}\n`);
 const wait = (milliseconds: number) => new Promise((done) => setTimeout(done, milliseconds));
 
 class Problem extends Error {}
@@ -141,7 +141,7 @@ async function deliver(number: number): Promise<string | undefined> {
 
 	const tickets = await openTickets();
 	const first = tickets.filter((ticket) => ticket.feature === number && ticket.holds && !ticket.built);
-	if (first.length) return void tell("ready", `The pull request of #${number} waits for ${first.map((ticket) => `#${ticket.number}`).join(", ")}`);
+	if (first.length) return void tell("approve", `The pull request of #${number} waits for ${first.map((ticket) => `#${ticket.number}`).join(", ")}`, first.map((ticket) => ticket.number));
 
 	const delivery = deliveryOf(number, inIt, tickets);
 	const results = [...inIt.map((ticket) => progressOf(ticket).result!), result];
@@ -214,8 +214,9 @@ async function waitForMerges(branches: string[]): Promise<void> {
 async function stop(error: unknown, number?: number): Promise<void> {
 	const problem = error instanceof Problem ? error.message : "an unexpected problem, see the log";
 	console.error(error);
-	if (number) await report(number, { problem }).catch(console.error);
-	tell("stopped", number ? `Stopped at #${number}: ${problem}` : `Stopped: ${problem}`);
+	// What is not written at the ticket can not be seen as solved later.
+	const written = number ? await report(number, { problem }).then(() => [number], (error) => (console.error(error), [])) : [];
+	tell("stopped", number ? `Stopped at #${number}: ${problem}` : `Stopped: ${problem}`, written);
 }
 
 const branches: string[] = [];
@@ -240,7 +241,9 @@ async function run({ number, review }: Job): Promise<void> {
 			: await build(await readTicket(number));
 		if (!branch) return;
 		branches.push(branch);
-		tell("ready", `Ready to review: #${number}`);
+		const { delivery } = progressOf(number);
+		const inIt = review ? [...delivery!.tickets, ...(delivery!.closesFeature ? [number] : [])] : [number];
+		tell("test", `Ready to review: #${number}`, inIt);
 	} catch (error) {
 		await stop(error, number);
 		// What could not be moved on the board is still due, it is not tried again right away.
