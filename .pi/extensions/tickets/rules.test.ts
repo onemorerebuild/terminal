@@ -936,10 +936,18 @@ test("a refused ticket is told once, and is gone from the queue when it leaves A
 	assert.equal(queue.items.length, 0);
 	putRefused(queue, [], 2 * MINUTE);
 	putRefused(queue, refused([ticket], "me"), 3 * MINUTE);
-	settle(queue, [ticket], () => false, 4 * MINUTE);
 	assert.equal(queue.items.length, 1);
-	settle(queue, [{ ...ticket, status: "Refined" }], () => false, 4 * MINUTE);
+	putRefused(queue, refused([{ ...ticket, status: "Refined" }], "me"), 4 * MINUTE);
 	assert.equal(queue.items.length, 0);
+});
+
+test("a reason that is solved or replaced is gone from the queue, also when the ticket stays in Approved", () => {
+	const queue = queueWith();
+	putRefused(queue, refused([approved(1, [], { hasText: false, difficulty: undefined })], "me"), 0);
+	putRefused(queue, refused([approved(1, [], { difficulty: undefined })], "me"), MINUTE);
+	assert.deepEqual(queue.items.map(({ text }) => text), ["#1 is not built: it has no difficulty, set it with ticket_difficulty."]);
+	putRefused(queue, refused([approved(1)], "me"), 2 * MINUTE);
+	assert.deepEqual(queue.items, []);
 });
 
 test("the line of a ticket has its difficulty", () => {

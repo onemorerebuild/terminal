@@ -270,7 +270,7 @@ export function section(body: string, name: string): string | undefined {
 export const resultWithoutReview = (update: string): Filled[] => [
 	{ part: "What works now", text: update },
 	{ part: "To try", text: "None" },
-	{ part: "Not solved", text: "None" },
+	{ part: "Not solved", text: "See what the builder says under What works now, nobody reviewed it." },
 ];
 
 /** What the feature says, with what the reviews of the tickets and of the whole add. */

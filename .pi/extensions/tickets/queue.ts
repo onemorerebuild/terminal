@@ -40,6 +40,7 @@ export function putRefused(queue: Queue, refused: { number: number; text: string
 	for (const { number, text } of refused.filter(({ text }) => !queue.refused.includes(text)))
 		put(queue, { kind: "refused", text, tickets: [number] }, now);
 	queue.refused = refused.map(({ text }) => text);
+	queue.items = queue.items.filter(({ kind, text }) => kind !== "refused" || queue.refused.includes(text));
 }
 
 function close(queue: Queue): Item | undefined {
@@ -112,7 +113,6 @@ function isSolved({ kind, tickets }: Item, all: Ticket[], hasProblem: (number: n
 		if (!status) return false;
 		if (kind === "stopped") return hasProblem(number);
 		if (kind === "refining") return status === "Next";
-		if (kind === "refused") return status === "Approved";
 		if (kind === "approve") return status === "Refined";
 		if (kind === "test") return status === "Testing";
 		return true;
