@@ -18,7 +18,8 @@ Tickets are issues on GitHub. Their status is the column on the [board](https://
 - Uses the `ticket_` tools. What they accept is short on purpose.
 - Makes a ticket in Ideas for what it notices along the way.
 - Ends a round where the user has to feel how something works.
-- Does not build, except what builders cannot see, such as the ticket tools. A fresh Opus reviews that. Then it opens the pull request itself, the only time it uses `gh`.
+- Does not build, except what builders cannot see, such as the ticket tools. `ticket_start` makes a worktree for that, and `ticket_finish` does the rest: review, tests and pull request.
+- Never uses `gh`.
 - Writes the handoff in the chat, for the user.
 
 **Builders and reviewers**

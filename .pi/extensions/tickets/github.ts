@@ -3,7 +3,7 @@ import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 import { promisify } from "node:util";
-import type { Status, Ticket } from "./rules.ts";
+import { folderName, type Status, type Ticket } from "./rules.ts";
 
 /** The only place that says who the agents are on GitHub. */
 export const project = {
@@ -110,6 +110,22 @@ export async function readTicket(number: number): Promise<FullTicket> {
 	};
 }
 
+export const branchOf = (ticket: FullTicket) => `ticket/${folderName(ticket.number, ticket.title)}`;
+export const treeOf = (ticket: FullTicket) => path.join(trees, folderName(ticket.number, ticket.title));
+
+export async function makeWorktree(ticket: FullTicket, base: string, hidden: string[] = []): Promise<string> {
+	const tree = treeOf(ticket);
+	// After a problem the work goes on where it stopped.
+	if (!fs.existsSync(tree)) {
+		await git("worktree", "add", "-q", "--no-checkout", tree, "-b", branchOf(ticket), base);
+		if (hidden.length)
+			await command("git", ["sparse-checkout", "set", "--no-cone", "/*", ...hidden.map((name) => `!/${name}`)], tree);
+		await command("git", ["checkout", "-q"], tree);
+	}
+	fs.writeFileSync(path.join(tree, "TICKET.md"), `# Ticket ${ticket.number}: ${ticket.title}\n\n${ticket.body}\n`);
+	return tree;
+}
+
 export async function move(number: number, status: Status): Promise<void> {
 	const url = `https://github.com/${REPO}/issues/${number}`;
 	const board = [String(project.board), "--owner", project.owner, "--format", "json"];
@@ -154,13 +170,15 @@ export const progressOf = (number: number): Progress => {
 	return fs.existsSync(file) ? JSON.parse(fs.readFileSync(file, "utf8")) : {};
 };
 
+const sessions = ({ build, review }: Progress) => [build, review].filter(Boolean).map((name) => `\`${name}\``).join(" and ");
+
 /** A ticket has one comment of the agents, which is edited. */
 export async function report(number: number, news: Progress): Promise<void> {
 	const progress = { ...progressOf(number), ...news };
 	const lines = [
 		progress.last,
 		progress.problem && `**Stopped:** ${progress.problem}`,
-		`Branch \`${progress.branch}\`, sessions ${[progress.build, progress.review].filter(Boolean).map((name) => `\`${name}\``).join(" and ")}`,
+		`Branch \`${progress.branch}\`, sessions ${sessions(progress)}`,
 	];
 	const body = lines.filter(Boolean).join("\n\n");
 	if (progress.comment) {
@@ -175,7 +193,7 @@ export async function report(number: number, news: Progress): Promise<void> {
 
 export async function openPullRequest(ticket: FullTicket, branch: string, base: string): Promise<string> {
 	const progress = progressOf(ticket.number);
-	const body = [progress.last ?? ticket.title, `Sessions \`${progress.build}\` and \`${progress.review}\`. Closes #${ticket.number}.`];
+	const body = [progress.last ?? ticket.title, `Sessions: ${sessions(progress)}. Closes #${ticket.number}.`];
 	// GitHub does not let someone review their own pull request.
 	const ask = project.agent === project.reviewer ? "--assignee" : "--reviewer";
 	return gh(
