@@ -1,9 +1,11 @@
 use std::{
+    fs,
+    path::Path,
     sync::{
         atomic::{AtomicBool, AtomicUsize, Ordering::SeqCst},
         mpsc::{Receiver, channel},
     },
-    thread,
+    thread::{self, Scope, ScopedJoinHandle},
     time::Duration,
 };
 
@@ -345,29 +347,53 @@ fn waiting_thread_gets_its_turn() {
         )
         .unwrap(),
     );
-    let chunk = b"some output\r\n".repeat(1000);
+
+    // More than once, as an ordinary unlock is fair now and then by chance.
+    let waits: Vec<usize> = (0..100).map(|_| chunks_before_turn(&shared)).collect();
+
+    // The one chunk is the one that is being written while we stand in line.
+    assert!(waits.iter().all(|&chunks| chunks <= 1), "{waits:?}");
+}
+
+fn chunks_before_turn(shared: &SharedVt) -> usize {
     let written = AtomicUsize::new(0);
     let done = AtomicBool::new(false);
 
-    let mut waits = Vec::new();
     thread::scope(|scope| {
-        scope.spawn(|| {
+        let vt = shared.lock();
+        spawn_in_line(scope, || {
             while !done.load(SeqCst) {
-                shared.write(&chunk);
+                shared.write(b"some output\r\n");
                 written.fetch_add(1, SeqCst);
             }
         });
-        for _ in 0..50 {
-            thread::sleep(Duration::from_millis(1));
-            let before = written.load(SeqCst);
-            let vt = shared.lock();
-            waits.push(written.load(SeqCst) - before);
-            drop(vt);
-        }
-        done.store(true, SeqCst);
-    });
+        let waiter = spawn_in_line(scope, || {
+            let _vt = shared.lock();
+            done.store(true, SeqCst);
+            written.load(SeqCst)
+        });
+        drop(vt);
+        waiter.join().unwrap()
+    })
+}
 
-    assert!(waits.iter().all(|&chunks| chunks <= 3), "{waits:?}");
+/// Returns when the thread sleeps, which here means that it stands in line for the lock.
+fn spawn_in_line<'scope, T: Send + 'scope>(
+    scope: &'scope Scope<'scope, '_>,
+    run: impl FnOnce() -> T + Send + 'scope,
+) -> ScopedJoinHandle<'scope, T> {
+    let (sender, receiver) = channel();
+    let handle = scope.spawn(move || {
+        sender.send(fs::read_link("/proc/thread-self")).unwrap();
+        run()
+    });
+    let stat = Path::new("/proc")
+        .join(receiver.recv().unwrap().unwrap())
+        .join("stat");
+    while !fs::read_to_string(&stat).unwrap().contains(") S ") {
+        thread::yield_now();
+    }
+    handle
 }
 
 #[test]
