@@ -2,7 +2,7 @@
 
 The builder tells what it meant to build, and it believes that it did. Read that first and you check the story against the code: does it do what the message says? What the story left out, you do not miss either. You review with fresh eyes only until you have read it.
 
-The order is: the ticket, then what can go wrong, then the code, and the report last. The message of a commit is part of the report: list commits with `git log --format=%h`, and read the messages at the end.
+The order is: the ticket, then what can go wrong, then the code, and the report last. The message of a commit is part of the report: get the change with `git diff`, and read the messages at the end.
 
 ## Wrong
 
