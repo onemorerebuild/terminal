@@ -3,7 +3,7 @@ export type Status = (typeof STATUSES)[number];
 
 export const LABELS = ["pty", "vt", "window", "settings", "core", "tools", "docs"] as const;
 
-export type Ticket = { number: number; title: string; status: string; label: string; author: string };
+export type Ticket = { number: number; title: string; status: string; label: string; type: string; author: string };
 
 export type News = { kind: "ready" | "merged" | "stopped"; text: string };
 
@@ -19,6 +19,7 @@ export function readNews(line: string): News {
 	return { kind: "stopped", text: line };
 }
 
+const FOUND_IN_A_SESSION = 3;
 const UPDATE_CHARACTERS = 280;
 const TITLE_CHARACTERS = 72;
 const TICKET_WORDS = 300;
@@ -31,6 +32,11 @@ export function wrongUpdate(text: string): string | undefined {
 	if (text.trim().length > UPDATE_CHARACTERS)
 		return `The text has ${text.trim().length} characters, at most ${UPDATE_CHARACTERS} are allowed.`;
 	return personal(text);
+}
+
+export function wrongFound(title: string, text: string, before: number): string | undefined {
+	if (before >= FOUND_IN_A_SESSION) return `You already reported ${before}, more is not allowed in a session.`;
+	return wrongTitle(title) ?? wrongUpdate(text);
 }
 
 export function wrongTitle(title: string): string | undefined {
@@ -65,5 +71,5 @@ export function folderName(number: number, title: string): string {
 
 export function line(ticket: Ticket, us: string): string {
 	const outsider = ticket.author === us ? "" : ` (by ${ticket.author})`;
-	return `#${ticket.number} ${ticket.status} ${ticket.label} ${ticket.title}${outsider}`;
+	return `#${ticket.number} ${ticket.status} ${ticket.type} ${ticket.label} ${ticket.title}${outsider}`;
 }

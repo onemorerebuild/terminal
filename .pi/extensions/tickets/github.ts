@@ -79,13 +79,14 @@ const card = (issue: any) => issue.projectItems.nodes.find((item: any) => item.p
 export async function openTickets(): Promise<Ticket[]> {
 	const data = await query(
 		`{ repository(owner: "${project.owner}", name: "${project.repo}") { issues(states: OPEN, first: 100, orderBy: { field: CREATED_AT, direction: ASC }) {
-			nodes { number title author { login } labels(first: 1) { nodes { name } } ${STATUS} } } } }`,
+			nodes { number title author { login } labels(first: 1) { nodes { name } } issueType { name } ${STATUS} } } } }`,
 	);
 	return data.repository.issues.nodes.map((issue: any) => ({
 		number: issue.number,
 		title: issue.title,
 		author: issue.author?.login ?? "unknown",
 		label: issue.labels.nodes[0]?.name ?? "-",
+		type: issue.issueType?.name ?? "-",
 		status: card(issue)?.fieldValueByName?.name ?? "-",
 	}));
 }
@@ -126,6 +127,14 @@ export async function move(number: number, status: Status): Promise<void> {
 
 export async function newTicket(title: string, type: string): Promise<number> {
 	const url = await gh("issue", "create", "-R", REPO, "--title", title, "--body", "", "--type", type);
+	const number = Number(url.split("/").pop());
+	await move(number, "Ideas");
+	return number;
+}
+
+export async function newBug(title: string, text: string, label: string, foundIn: number): Promise<number> {
+	const body = `${text}\n\nFound in #${foundIn}.`;
+	const url = await gh("issue", "create", "-R", REPO, "--title", title, "--body", body, "--type", "Bug", "--label", label);
 	const number = Number(url.split("/").pop());
 	await move(number, "Ideas");
 	return number;

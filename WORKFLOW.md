@@ -25,6 +25,7 @@ Tickets are issues on GitHub. Their status is the column on the [board](https://
 
 - Follow `tools/builder.md`, and only see the code, README.md, ARCHITECTURE.md and TICKET.md. AGENTS.md and this file are not for them.
 - Test what the ticket touches. The full test is for CI. Until CI is there, the chain runs it.
+- Solve what belongs to their ticket. The rest they report with `ticket_found`, as a bug in Ideas.
 - The reviewer does the last check, and says what works now and what the user has to try.
 - Only one agent works in a worktree. The worktrees and logs are in `~/.worktrees/terminal`.
 
