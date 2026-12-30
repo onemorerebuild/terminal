@@ -1,3 +1,4 @@
 {
-	"feature_review": "anthropic/claude-opus-5-6:high"
+	"feature_review": "anthropic/claude-opus-5-6:high",
+	"agents_at_once": 3
 }

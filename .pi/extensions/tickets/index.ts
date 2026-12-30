@@ -18,11 +18,11 @@ function refuse(reason: string | undefined): void {
 	if (reason) throw new Error(reason);
 }
 
-function startChain(numbers: number[]): void {
+function startChain(): void {
 	fs.mkdirSync(logs, { recursive: true });
 	const log = fs.openSync(path.join(logs, "chain.log"), "a");
 	const chain = path.join(import.meta.dirname, "chain.ts");
-	const child = spawn("node", [chain, ...numbers.map(String)], { detached: true, stdio: ["ignore", log, log] });
+	const child = spawn("node", [chain], { detached: true, stdio: ["ignore", log, log] });
 	child.unref();
 }
 
@@ -269,11 +269,10 @@ function messages(pi: ExtensionAPI): void {
 			// The feature leaves Approved, so what is refined later is not approved with it.
 			for (const number of approvedFeatures(all)) await move(number, "Building");
 			if (isTaken(lock)) return;
-			const numbers = toBuild(tickets, project.agent);
-			if (!numbers.length && !toDeliver(all).length) return;
+			if (!toBuild(tickets, project.agent).length && !toDeliver(all).length) return;
 			await checkAccount();
 			await git("fetch", "-q", "--prune", "origin");
-			startChain(numbers);
+			startChain();
 		};
 		let lastProblem = "";
 		const lookAgain = () =>

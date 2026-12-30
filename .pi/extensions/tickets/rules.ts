@@ -198,6 +198,17 @@ export function toDeliver(tickets: Ticket[]): number[] {
 	});
 }
 
+export type Job = { number: number; review: boolean };
+
+/** What starts now: a place is for one agent, builder or reviewer. A review that waits goes before a new build. */
+export function nextJobs(waiting: Ticket[], all: Ticket[], us: string, busy: number[], atOnce: number): Job[] {
+	const reviews = toDeliver(all).map((number) => ({ number, review: true }));
+	const builds = toBuild(waiting, us)
+		.filter((number) => mayStart(waiting.find((ticket) => ticket.number === number)!, all, us))
+		.map((number) => ({ number, review: false }));
+	return [...reviews, ...builds].filter(({ number }) => !busy.includes(number)).slice(0, Math.max(0, atOnce - busy.length));
+}
+
 export type Delivery = { tickets: number[]; closesFeature: boolean };
 
 /** The feature is only closed when nothing under it is left for a next pull request. */
