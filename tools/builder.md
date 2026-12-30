@@ -11,6 +11,6 @@
 - Correct ARCHITECTURE.md when it is no longer true.
 - Commit as `Ticket <number>: <what>`, at most 72 characters. Everything in English.
 - Do not push or merge, and do not use `gh`.
-- Before you stop, call `ticket_update` once, for someone who does not read code: what works now, and what is not solved.
-- Only for the reviewer: you do the last check, nobody reads the code after you. Your `ticket_update` also says what the user has to try, it becomes the text of the pull request.
+- The builder: before you stop, call `ticket_update` once, for someone who does not read code: what works now, and what is not solved.
+- The reviewer: you do the last check, nobody reads the code after you. Before you stop, call `ticket_result` once, it becomes the text of the pull request.
 - No other report.

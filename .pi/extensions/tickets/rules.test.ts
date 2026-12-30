@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { folderName, forMainAgent, isForAgent, labelOf, line, mayStart, orderChanges, readNews, toBuild, type Ticket, wrongBody, wrongFound, wrongNew, wrongOrder, wrongTitle, wrongToBuild, wrongToFinish, wrongUpdate } from "./rules.ts";
+import { explain, fill, folderName, forMainAgent, isForAgent, labelOf, line, mayStart, orderChanges, readNews, readTemplate, toBuild, type Ticket, wrongBody, wrongFound, wrongNew, wrongOrder, wrongParts, wrongTitle, wrongToBuild, wrongToFinish, wrongUpdate } from "./rules.ts";
+import { pullRequestTemplate, ticketTemplate } from "./templates.ts";
 
 test("a good text is not refused", () => {
 	assert.equal(wrongUpdate("Tabs open and close."), undefined);
@@ -33,6 +34,46 @@ test("a new ticket has a title and a text", () => {
 	assert.equal(wrongNew("Title", "It sends the wrong code."), undefined);
 	assert.match(wrongNew("", "It sends the wrong code.")!, /title is empty/);
 	assert.match(wrongNew("Title", " ")!, /ticket is empty/);
+});
+
+const parts = (texts: Record<string, string>) => Object.entries(texts).map(([part, text]) => ({ part, text }));
+const ticketParts = { Why: "It is slow.", Do: "Make it fast.", "Not included": "None", Settings: "None", Expected: "- It is fast." };
+const bugParts = { "What goes wrong": "It stops.", Steps: "None", "Should happen": "It goes on.", Measured: "None", Do: "Solve it.", Expected: "- It goes on." };
+const resultParts = { "What works now": "It is fast.", "To try": "1. Start it.\n2. See that it is fast.", "Not solved": "None" };
+
+test("each kind of text is made from its template", () => {
+	assert.equal(fill(ticketTemplate("Feature"), parts(ticketParts)), "## Why\n\nIt is slow.\n\n## Do\n\nMake it fast.\n\n## Not included\n\nNone\n\n## Settings\n\nNone\n\n## Expected\n\n- It is fast.");
+	assert.deepEqual(ticketTemplate("Task"), ticketTemplate("Feature"));
+	assert.match(fill(ticketTemplate("Bug"), parts(bugParts)), /^## What goes wrong\n\nIt stops\.\n\n## Steps\n\nNone\n\n## Should happen\n/);
+	const pullRequest = fill(pullRequestTemplate(), parts({ ...resultParts, Tickets: "Closes #1." }));
+	assert.match(pullRequest, /^## What works now\n.*## To try\n\n1\. Start it\..*## Not solved\n.*## Tickets\n\nCloses #1\.$/s);
+});
+
+test("a good text fits its template", () => {
+	assert.equal(wrongParts(ticketTemplate("Feature"), parts(ticketParts)), undefined);
+	assert.equal(wrongParts(ticketTemplate("Bug"), parts(bugParts)), undefined);
+	assert.equal(wrongParts(pullRequestTemplate(), parts(resultParts)), undefined);
+	assert.equal(wrongParts(pullRequestTemplate(), parts({ ...resultParts, "To try": "None" })), undefined);
+});
+
+test("every part of a template is required", () => {
+	const refused = (texts: Record<string, string>) => wrongParts(ticketTemplate("Feature"), parts({ ...ticketParts, ...texts }))!;
+	assert.match(wrongParts(ticketTemplate("Feature"), parts(ticketParts).slice(1))!, /"Why" is missing\.$/);
+	assert.match(refused({ Settings: " " }), /"Settings" is missing\. Write None/);
+	assert.match(refused({ Do: "None" }), /"Do" can not be None/);
+	assert.match(refused({ Expected: "- None" }), /"Expected" can not be None/);
+	assert.match(refused({ Expected: "It is fast." }), /"Expected" is a list/);
+	assert.match(refused({ Steps: "None" }), /"Steps" is not a part/);
+	assert.match(refused({ Why: ["see ", "home", "someone"].join("/") }), /home folder/);
+	assert.match(wrongParts(pullRequestTemplate(), parts({ ...resultParts, Tickets: "#1" }))!, /"Tickets" is not a part/);
+});
+
+test("only words count for the limit of a template", () => {
+	const template = readTemplate("At most 3 words.\n\n## Do (never None, a list)\n\nThe result.\n");
+	assert.equal(wrongParts(template, [{ part: "Do", text: "- one\n- two | --- |\n- three" }]), undefined);
+	assert.equal(wrongParts(template, [{ part: "Do", text: "1. one\n2. two\n   ```sh\n   three\n   ```" }]), undefined);
+	assert.match(wrongParts(template, [{ part: "Do", text: "- one two three four" }])!, /4 words, at most 3/);
+	assert.equal(explain(template), 'At most 3 words. "Do" (a list) (never None): The result.');
 });
 
 test("only our own approved tickets are built", () => {
