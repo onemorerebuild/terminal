@@ -1,20 +1,18 @@
-// Builds tickets one after another, or finishes one that the main agent built, see WORKFLOW.md.
-// Runs on its own, an approved ticket or `ticket_finish` starts it.
+// Builds tickets one after another, see WORKFLOW.md.
+// Runs on its own, an approved ticket starts it.
 import * as fs from "node:fs";
 import * as path from "node:path";
 import {
 	branchOf, checkAccount, command, git, lock, logs, longCommand, makeWorktree, move, openPullRequest, progressOf, project,
 	pullRequestOf, readTicket, report, root, signal, take, tidy, treeOf, trees, type FullTicket,
 } from "./github.ts";
-import { mayStart, personal, wrongToFinish, type News } from "./rules.ts";
+import { mayStart, personal, type News } from "./rules.ts";
 
 const BUILDER = "anthropic/claude-sonnet-5-6:medium";
 const REVIEWER = "anthropic/claude-opus-5-6:medium";
-const HIDDEN = ["AGENTS.md", "WORKFLOW.md", "PLAN.md", ".pi/", "tools/"];
 const AGENT_MINUTES = 60;
 const TEST_MINUTES = 30;
 const LOOK_FOR_MERGE = 60_000;
-const LOOK_FOR_TURN = 5_000;
 
 const tell = (kind: News["kind"], text: string) => fs.appendFileSync(signal, `${JSON.stringify({ kind, text })}\n`);
 const wait = (milliseconds: number) => new Promise((done) => setTimeout(done, milliseconds));
@@ -30,7 +28,7 @@ async function attempt<T>(work: Promise<T>, problem: string): Promise<T> {
 async function agent(tree: string, number: number, role: "build" | "review", model: string, prompt: string): Promise<void> {
 	const session = `${number}-${role}`;
 	const args = [
-		// The worktree of the main agent also has AGENTS.md and the ticket tools, those are not for a reviewer.
+		// The worktree has its own AGENTS.md and ticket tools. An agent gets those of the main folder, what it builds can be broken.
 		...["-p", "-na", "-nc", "--model", model, "--session-id", session],
 		...["-e", path.join(import.meta.dirname, "index.ts")],
 		...["--append-system-prompt", path.join(root, "tools/builder.md"), prompt],
@@ -43,7 +41,7 @@ const startOf = (base: string) => (base === "main" ? "origin/main" : base);
 async function build(ticket: FullTicket, base: string): Promise<string> {
 	const { number } = ticket;
 	await move(number, "Building");
-	const tree = await makeWorktree(ticket, startOf(base), HIDDEN);
+	const tree = await makeWorktree(ticket, startOf(base));
 	await report(number, { branch: branchOf(ticket), build: `${number}-build`, problem: undefined });
 	await attempt(
 		agent(tree, number, "build", BUILDER, "Build TICKET.md."),
@@ -102,25 +100,20 @@ async function stop(error: unknown, number?: number): Promise<void> {
 	tell("stopped", number ? `Stopped at #${number}: ${problem}` : `Stopped: ${problem}`);
 }
 
-const [task, ...numbers] = process.argv.slice(2);
+const numbers = process.argv.slice(2);
 const branches: string[] = [];
 const ready: number[] = [];
-while (!take(lock)) {
-	// Another window of pi was first.
-	if (task === "build") process.exit();
-	await wait(LOOK_FOR_TURN);
-}
+// Another window of pi was first.
+if (!take(lock)) process.exit();
 try {
 	await checkAccount();
 	await git("fetch", "-q", "--prune", "origin");
 	let base = "main";
 	for (const number of numbers) {
 		const ticket = await readTicket(Number(number));
-		if (task === "build" && !mayStart(ticket, ready, project.agent)) continue;
-		const wrong = task === "finish" && wrongToFinish(ticket, project.agent);
-		if (wrong) throw new Problem(wrong);
+		if (!mayStart(ticket, ready, project.agent)) continue;
 		try {
-			base = await (task === "finish" ? finish : build)(ticket, base);
+			base = await build(ticket, base);
 			branches.push(base);
 			ready.push(ticket.number);
 		} catch (error) {

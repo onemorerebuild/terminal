@@ -71,8 +71,7 @@
   # https://devenv.sh/tests/
   enterTest = ''
     cargo test --workspace || exit 1
-    # Builders do not see the ticket tools.
-    if [ -d .pi ]; then node --test .pi/extensions/tickets/rules.test.ts; fi
+    node --test .pi/extensions/tickets/rules.test.ts
   '';
 
   # https://devenv.sh/git-hooks/

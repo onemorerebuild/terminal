@@ -1,13 +1,14 @@
 # RULES
 
-- Read TICKET.md and ARCHITECTURE.md. You need no other documents.
+- Read TICKET.md and ARCHITECTURE.md. AGENTS.md and WORKFLOW.md are not rules for you, only change them when the ticket asks for it.
 - Build exactly the ticket. No extras, no failsafes that nobody asked for.
 - Solve what belongs to your ticket. Report a bug outside it with `ticket_found`, and leave it as it is.
 - What a user sees or feels is a setting, never fixed in the code.
 - Clear code that explains itself, almost no comments.
 - Unit tests are in `src/tests.rs` of each crate. A bug gets a failing test first.
-- Test what the ticket touches, in devenv: `devenv shell -- cargo test -p <crate>`. Only run the full test, `devenv test`, when you are asked to.
+- Test what the ticket touches, in devenv: `devenv shell -- cargo test -p <crate>`, and for the ticket tools `devenv shell -- node --test .pi/extensions/tickets/rules.test.ts`. Only run the full test, `devenv test`, when you are asked to.
 - Never open a window on the screen of the user. `devenv shell -- hidden <command>` runs a program on an invisible screen. `wtype` presses real keys there. The first key gets lost, so send one extra.
+- Do not try what needs the real board. Tell the user how to try it, in "To try" of the pull request.
 - Correct ARCHITECTURE.md when it is no longer true.
 - Commit as `Ticket <number>: <what>`, at most 72 characters. Everything in English.
 - Do not push or merge, and do not use `gh`.
