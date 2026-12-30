@@ -9,7 +9,7 @@ import { folderName, personal, wrongToBuild } from "./rules.ts";
 
 const BUILDER = "anthropic/claude-sonnet-5-6:medium";
 const REVIEWER = "anthropic/claude-opus-5-6:medium";
-const HIDDEN = ["AGENTS.md", "WORKFLOW.md", "PLAN.md", "README.md", ".pi/", "tools/"];
+const HIDDEN = ["AGENTS.md", "WORKFLOW.md", "PLAN.md", ".pi/", "tools/"];
 const AGENT_MINUTES = 60;
 const TEST_MINUTES = 30;
 const LOOK_FOR_MERGE = 60_000;
