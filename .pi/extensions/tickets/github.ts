@@ -1,4 +1,4 @@
-import { execFile } from "node:child_process";
+import { execFile, spawn } from "node:child_process";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
@@ -20,6 +20,8 @@ export const root = path.resolve(import.meta.dirname, "../../..");
 export const trees = path.join(os.homedir(), ".worktrees", project.repo);
 export const logs = path.join(trees, "logs");
 export const signal = path.join(logs, "signal");
+/** Holds the process that is building. */
+export const lock = path.join(logs, "building");
 
 const run = promisify(execFile);
 
@@ -28,6 +30,31 @@ export async function command(program: string, args: string[], cwd = root): Prom
 	running.child.stdin?.end();
 	return (await running).stdout.trim();
 }
+/** For a program that takes long. It is stopped with everything it started when it takes too long. */
+export function longCommand(program: string, args: string[], cwd: string, log: string, minutes: number): Promise<void> {
+	const output = fs.openSync(log, "w");
+	const child = spawn(program, args, { cwd, detached: true, stdio: ["ignore", output, output] });
+	fs.closeSync(output);
+	const stop = setTimeout(() => process.kill(-child.pid!, "SIGKILL"), minutes * 60_000);
+	return new Promise((resolve, reject) => {
+		child.on("error", reject);
+		child.on("exit", (code) => {
+			clearTimeout(stop);
+			if (code === 0) resolve();
+			else reject(new Error(`${program} stopped with ${code}, see ${path.basename(log)}`));
+		});
+	});
+}
+
+export function isBuilding(): boolean {
+	if (!fs.existsSync(lock)) return false;
+	try {
+		return process.kill(Number(fs.readFileSync(lock, "utf8")), 0);
+	} catch {
+		return false;
+	}
+}
+
 const gh = (...args: string[]) => command("gh", args);
 export const git = (...args: string[]) => command("git", args);
 
@@ -157,23 +184,28 @@ export async function pullRequestOf(branch: string): Promise<PullRequest | undef
 	return found[0];
 }
 
-/** Removes what the user has merged, and only that. Gives the numbers of the tickets. */
+const isOnMain = (commit: string) =>
+	git("merge-base", "--is-ancestor", commit, "origin/main").then(
+		() => true,
+		() => false,
+	);
+
+/** Removes what the user has merged into main, and only that. Gives the numbers of the tickets. */
 export async function tidy(): Promise<number[]> {
 	const merged: number[] = [];
 	const folders = fs.existsSync(trees) ? fs.readdirSync(trees).filter((name) => /^\d+-/.test(name)) : [];
+	if (folders.length) await git("fetch", "-q", "--prune", "origin");
 	for (const folder of folders) {
 		const branch = `ticket/${folder}`;
 		const request = await pullRequestOf(branch);
 		if (request?.state !== "MERGED" || request.headRefOid !== (await git("rev-parse", branch))) continue;
+		if (!(await isOnMain(request.headRefOid))) continue;
 		const number = Number.parseInt(folder);
 		await move(number, "Done");
 		await git("worktree", "remove", path.join(trees, folder));
 		await git("branch", "-D", branch);
 		merged.push(number);
 	}
-	if (merged.length) {
-		await git("fetch", "--prune", "origin");
-		if ((await git("branch", "--show-current")) === "main") await git("merge", "--ff-only", "origin/main");
-	}
+	if (merged.length && (await git("branch", "--show-current")) === "main") await git("merge", "--ff-only", "origin/main");
 	return merged;
 }

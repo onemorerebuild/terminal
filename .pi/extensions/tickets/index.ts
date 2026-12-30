@@ -4,8 +4,8 @@ import * as path from "node:path";
 import { StringEnum } from "@earendil-works/pi-ai";
 import { SessionManager, type ExtensionAPI, type ExtensionCommandContext } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
-import { checkAccount, logs, move, newTicket, openTickets, project, readTicket, report, signal, tidy, writeTicket } from "./github.ts";
-import { LABELS, line, STATUSES, wrongBody, wrongTitle, wrongUpdate } from "./rules.ts";
+import { checkAccount, isBuilding, lock, logs, move, newTicket, openTickets, project, readTicket, report, signal, tidy, writeTicket } from "./github.ts";
+import { LABELS, line, STATUSES, wrongBody, wrongTitle, wrongToBuild, wrongUpdate } from "./rules.ts";
 
 const answer = (text: string) => ({ content: [{ type: "text" as const, text }], details: {} });
 
@@ -88,17 +88,20 @@ function mainTools(pi: ExtensionAPI): void {
 		promptSnippet: "Build approved tickets in the background",
 		parameters: Type.Object({ numbers: Type.Array(Type.Integer(), { minItems: 1 }) }),
 		async execute(_id, { numbers }) {
+			if (isBuilding()) throw new Error("Other tickets are being built, wait for the message.");
 			await checkAccount();
 			for (const [index, number] of numbers.entries()) {
 				const ticket = await readTicket(number);
-				if (ticket.status !== "Approved") throw new Error(`#${number} is in ${ticket.status}, the user has to approve it first.`);
+				refuse(wrongToBuild(ticket, project.agent));
 				const blocker = ticket.blockers.find((other) => !numbers.slice(0, index).includes(other));
 				if (blocker) throw new Error(`#${number} waits for #${blocker}.`);
 			}
 			fs.mkdirSync(logs, { recursive: true });
 			const log = fs.openSync(path.join(logs, "chain.log"), "a");
 			const chain = path.join(import.meta.dirname, "chain.ts");
-			spawn("node", [chain, ...numbers.map(String)], { detached: true, stdio: ["ignore", log, log] }).unref();
+			const process = spawn("node", [chain, ...numbers.map(String)], { detached: true, stdio: ["ignore", log, log] });
+			fs.writeFileSync(lock, String(process.pid));
+			process.unref();
 			return answer(`Started: ${numbers.map((number) => `#${number}`).join(", ")}.`);
 		},
 	});
@@ -143,13 +146,15 @@ function messages(pi: ExtensionAPI): void {
 	pi.on("session_start", async (_event, ctx) => {
 		if (!ctx.hasUI) return;
 		fs.mkdirSync(logs, { recursive: true });
-		watcher = fs.watch(logs, (_kind, name) => {
-			if (name !== path.basename(signal) || !fs.existsSync(signal)) return;
+		const readSignal = () => {
+			if (!fs.existsSync(signal)) return;
 			const content = fs.readFileSync(signal, "utf8").trim();
 			if (!content) return;
 			fs.rmSync(signal);
 			pi.sendMessage({ customType: "tickets", content: `Tickets: ${content}`, display: true }, { triggerTurn: true, deliverAs: "followUp" });
-		});
+		};
+		watcher = fs.watch(logs, (_kind, name) => name === path.basename(signal) && readSignal());
+		readSignal();
 		tidy()
 			.then((merged) => merged.length && ctx.ui.notify(`Cleaned up ${merged.map((number) => `#${number}`).join(", ")}`, "info"))
 			.catch((error) => ctx.ui.notify(`Tickets: ${error.message}`, "error"));

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { folderName, line, wrongBody, wrongTitle, wrongUpdate } from "./rules.ts";
+import { folderName, line, wrongBody, wrongTitle, wrongToBuild, wrongUpdate } from "./rules.ts";
 
 test("a good text is not refused", () => {
 	assert.equal(wrongUpdate("Tabs open and close."), undefined);
@@ -21,6 +21,13 @@ test("every reason to refuse is told", () => {
 	assert.match(wrongBody("\n")!, /empty/);
 	assert.match(wrongBody("word ".repeat(301))!, /301 words/);
 	assert.match(wrongBody("open /Users/someone/x")!, /home folder/);
+});
+
+test("only our own approved tickets are built", () => {
+	const ticket = { number: 74, status: "Approved", author: "me" };
+	assert.equal(wrongToBuild(ticket, "me"), undefined);
+	assert.match(wrongToBuild({ ...ticket, status: "Refine" }, "me")!, /is in Refine/);
+	assert.match(wrongToBuild({ ...ticket, author: "guest" }, "me")!, /written by guest/);
 });
 
 test("a folder has the number and a short name", () => {

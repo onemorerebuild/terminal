@@ -34,8 +34,14 @@ export function wrongBody(body: string): string | undefined {
 	return personal(body);
 }
 
-function personal(text: string): string | undefined {
+export function personal(text: string): string | undefined {
 	return HOME_FOLDER.test(text) ? "Leave out the path in a home folder, everything is public." : undefined;
+}
+
+/** Only our own tickets, that the user approved. Someone from outside can still change a text after that. */
+export function wrongToBuild(ticket: { number: number; status: string; author: string }, us: string): string | undefined {
+	if (ticket.status !== "Approved") return `#${ticket.number} is in ${ticket.status}, the user has to approve it first.`;
+	if (ticket.author !== us) return `#${ticket.number} is written by ${ticket.author}, make our own ticket of it.`;
 }
 
 export function folderName(number: number, title: string): string {
