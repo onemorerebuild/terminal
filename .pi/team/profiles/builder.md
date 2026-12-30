@@ -1,6 +1,6 @@
 ---
 name: builder
-tools: read, bash, edit, write, grep, find, ls, ticket_update, ticket_found, ticket_log, ticket_log_read
+tools: read, bash, edit, write, grep, find, ls, ticket_update, ticket_question, ticket_found, ticket_log, ticket_log_read
 skills: think-out-the-work, unit-tests, writing-rust
 ---
 # Your work

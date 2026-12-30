@@ -21,6 +21,12 @@ export function difficultyModels(root: string, difficulty: string): { build: str
 	return { build: models.build, review: models.review === "none" ? undefined : models.review };
 }
 
+/** The difficulties are in the settings from low to high, above the highest there is nothing. */
+export function oneHigher(root: string, difficulty: string): string {
+	const names = difficultyNames(root);
+	return names[Math.min(names.indexOf(difficulty) + 1, names.length - 1)];
+}
+
 /** The model and how hard it thinks, for the review of a whole feature. */
 export const featureReviewModel = (root: string): string => settings(root).feature_review;
 

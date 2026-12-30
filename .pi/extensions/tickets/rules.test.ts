@@ -4,14 +4,15 @@ import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 import { test, type TestContext } from "node:test";
-import { featureTree, keep, putIn, startOfTicket, takeOut } from "./branches.ts";
+import { changedBy, featureTree, keep, putIn, startOfTicket, takeOut } from "./branches.ts";
 import { command, commentOf } from "./github.ts";
-import { handoverText, wrongHandover, columnId, commentsText, ticketFile, deliveryOf, nextJobs, explain, featureText, fill, folderName, line, list, mayStart, orderChanges, readNews, readTemplate, section, toApprove, toBuild, toDeliver, toRefine, type Ticket, wrongBody, wrongDelivery, wrongFound, wrongNew, wrongOrder, wrongParts, wrongTitle, wrongToBuild, wrongUpdate, hasText, refused, resultWithoutReview } from "./rules.ts";
+import { handoverText, wrongHandover, columnId, commentsText, ticketFile, deliveryOf, nextJobs, explain, featureText, fill, folderName, line, list, mayStart, orderChanges, readNews, readTemplate, section, toApprove, toBuild, toDeliver, toRefine, type Ticket, wrongBody, wrongDelivery, wrongFound, wrongNew, wrongOrder, wrongParts, wrongTitle, wrongToBuild, wrongUpdate, hasText, refused, resultWithoutReview, ticketOfFinding, wrongResult, type Finding } from "./rules.ts";
+import { buildAndReview, builderPrompt, newLoop, reviewPrompt, type Loop } from "./loop.ts";
 import { addLine, closedQuestions, gitStatus, linesOf, openQuestions, readLog, showLines, type Draft, type Source } from "./progress.ts";
 import { agentArgs, BUILD_PROMPT, readNamedProfile, readProfile, toolProblemIn, wrongTools } from "./profiles.ts";
 import { changeQueue, finish, offer, put, putNext, putRefused, readQueue, settle, takeFirst, type Moment, type Queue } from "./queue.ts";
 import { keepBusy, oneAtATime } from "./schedule.ts";
-import { agentsAtOnce, difficultyModels, difficultyNames, featureReviewModel, featureTemplate, pullRequestTemplate, queueTimes, ticketTemplate } from "./templates.ts";
+import { agentsAtOnce, difficultyModels, difficultyNames, featureReviewModel, featureTemplate, oneHigher, pullRequestTemplate, queueTimes, ticketTemplate } from "./templates.ts";
 
 test("a good text is not refused", () => {
 	assert.equal(wrongUpdate("Tabs open and close."), undefined);
@@ -389,11 +390,9 @@ test("the next pull request waits for the merge, the rest is built meanwhile", (
 
 test("only what the reviewer says has to be solved first holds the pull request", () => {
 	const first = approved(2, [], { feature: 10, status: "Refined", holds: true });
-	const later = approved(3, [], { feature: 10, status: "Refined", canWait: true });
 	assert.deepEqual(toDeliver([built(1, 10), first]), []);
 	assert.deepEqual(toDeliver([{ ...built(1, 10), feel: true }, first]), []);
 	assert.match(wrongDelivery(10, [built(1, 10), first])!, /waits for #2/);
-	assert.deepEqual(toDeliver([built(1, 10), later]), [10]);
 	assert.deepEqual(toBuild([{ ...built(1, 10), feel: true }, { ...first, status: "Approved" }], "me"), [2]);
 });
 
@@ -606,7 +605,7 @@ test("a missing part, and an unknown skill, are an error that names it", (contex
 });
 
 test("an unknown tool is an error that names it", () => {
-	assert.equal(wrongTools(["read", "mcp__*", "ticket_follow"], ["read"]), undefined);
+	assert.equal(wrongTools(["read", "mcp__*", "ticket_question"], ["read"]), undefined);
 	const problem = wrongTools(["read", "fly"], ["read"])!;
 	assert.match(problem, /fly/);
 	assert.equal(toolProblemIn(`Starting.\n${problem}\n`), problem);
@@ -696,7 +695,7 @@ test("the builder is a profile with the text of its ticket, and starts with thin
 	const everyone = fs.readFileSync(path.join(root, ".pi/team/profiles/everyone.md"), "utf8").trim();
 	const profile = readNamedProfile(root, "builder");
 	assert.equal(profile.text, `${everyone}\n\n${BUILDER}`);
-	assert.deepEqual(profile.tools, ["read", "bash", "edit", "write", "grep", "find", "ls", "ticket_update", "ticket_found", "ticket_log", "ticket_log_read"]);
+	assert.deepEqual(profile.tools, ["read", "bash", "edit", "write", "grep", "find", "ls", "ticket_update", "ticket_question", "ticket_found", "ticket_log", "ticket_log_read"]);
 	assert.deepEqual(profile.skills, ["think-out-the-work", "unit-tests", "writing-rust"]);
 	assert.equal(BUILD_PROMPT, "/skill:think-out-the-work Build TICKET.md.");
 });
@@ -1073,4 +1072,110 @@ test("a reason that is solved or replaced is gone from the queue, also when the 
 
 test("the line of a ticket has its difficulty", () => {
 	assert.equal(line(approved(1, [], { title: "Splits" }), "me"), "#1 Approved Feature core Normal Splits");
+});
+
+const finding = (weight: Finding["weight"], wrong = "It stops"): Finding => ({ weight, wrong, where: "a.rs:1", seen: "a test fails", should: "It goes on.", pitfall: "new" });
+
+/** Runs the loop with reviews that find what is given, and tells the steps it took. */
+async function looped(reviews: Finding[][], loop: Loop = newLoop()) {
+	const steps: string[] = [];
+	const outcome = await buildAndReview(loop, {
+		build: async () => void steps.push(loop.harder ? "harder builder" : "builder"),
+		review: async () => {
+			steps.push("review");
+			return reviews.shift()!;
+		},
+		save: async () => {},
+	});
+	return { outcome, steps, loop };
+}
+
+test("good the first time goes on after one review", async () => {
+	const { outcome, steps } = await looped([[]]);
+	assert.equal(outcome, "good");
+	assert.deepEqual(steps, ["builder", "review"]);
+});
+
+test("not good goes back to the builder, then to a new one, and then the user chooses", async () => {
+	const high = [finding("high")];
+	assert.deepEqual((await looped([high, []])).steps, ["builder", "review", "builder", "review"]);
+	const third = await looped([high, [finding("breaking")], []]);
+	assert.equal(third.outcome, "good");
+	assert.deepEqual(third.steps, ["builder", "review", "builder", "review", "harder builder", "review"]);
+	const stopped = await looped([high, high, high]);
+	assert.equal(stopped.outcome, "choose");
+	assert.deepEqual(stopped.steps, third.steps);
+});
+
+test("after the user chose it goes on with the same builder, and stops again when it is not good", async () => {
+	const high = [finding("high")];
+	const { loop } = await looped([high, high, high]);
+	const again = await looped([high], loop);
+	assert.equal(again.outcome, "choose");
+	assert.deepEqual(again.steps, ["harder builder", "review"]);
+});
+
+test("a ticket that stopped during the review goes on with the review", async () => {
+	assert.deepEqual((await looped([[]], { ...newLoop(), atReview: true })).steps, ["review"]);
+});
+
+test("after Heavy comes a new builder on Heavy", () => {
+	assert.equal(oneHigher(project, "Light"), "Normal");
+	assert.equal(oneHigher(project, "Normal"), "Heavy");
+	assert.equal(oneHigher(project, "Heavy"), "Heavy");
+});
+
+test("medium and low do not go back, and each becomes a ticket", async () => {
+	const found = [finding("medium", "One"), finding("low", "Two")];
+	const { outcome, steps } = await looped([found]);
+	assert.equal(outcome, "good");
+	assert.deepEqual(steps, ["builder", "review"]);
+	for (const one of found) {
+		const body = ticketOfFinding(ticketTemplate("Bug"), one);
+		assert.equal(hasText(ticketTemplate("Bug"), body), true);
+		assert.match(body, new RegExp(one.wrong));
+	}
+});
+
+test("a new builder gets the ticket and what was found, the same one only what was found", async () => {
+	const { loop } = await looped([[finding("high")], []]);
+	const open = { ...loop, failed: 1, open: [finding("high")] };
+	assert.doesNotMatch(builderPrompt(open, "main"), /Build TICKET/);
+	assert.match(builderPrompt(open, "main"), /It stops/);
+	assert.match(builderPrompt({ ...open, failed: 2 }, "main"), /Build TICKET.*main\.\.HEAD.*It stops/s);
+	assert.equal(builderPrompt(newLoop(), "main"), BUILD_PROMPT);
+});
+
+test("the next reviewer gets what was found before", () => {
+	assert.match(reviewPrompt("main", [finding("high")]), /It stops/);
+	assert.doesNotMatch(reviewPrompt("main", []), /Earlier/);
+});
+
+test("a result with something breaking needs no text for the pull request, one without needs it", () => {
+	const check = (found: Finding[], texts?: Record<string, string>) => wrongResult(pullRequestTemplate(), found, texts && parts(texts));
+	assert.equal(check([finding("breaking")]), undefined);
+	assert.equal(check([finding("high")]), undefined);
+	assert.match(check([finding("medium")])!, /"What works now" is missing/);
+	assert.match(check([])!, /"What works now" is missing/);
+	assert.equal(check([finding("low")], resultParts), undefined);
+	assert.match(check([{ ...finding("high"), seen: " " }])!, /"seen".*empty/);
+	assert.match(check([finding("high", "a".repeat(73))])!, /73 characters/);
+});
+
+test("a review in which a file or a commit was changed is refused, and put back", async (context) => {
+	const { repo, git } = await repository(context);
+	const head = await git(repo, "rev-parse", "HEAD");
+	assert.equal(await changedBy(repo, async () => void (await git(repo, "log"))), false);
+	const changes = [
+		async () => fs.writeFileSync(path.join(repo, "shared"), "new\n"),
+		async () => fs.writeFileSync(path.join(repo, "added"), "new\n"),
+		async () => void (await git(repo, "commit", "-q", "--allow-empty", "-m", "more")),
+		async () => void (await git(repo, "checkout", "-q", "-b", "other")),
+	];
+	for (const change of changes) {
+		assert.equal(await changedBy(repo, change), true);
+		assert.equal(await git(repo, "rev-parse", "HEAD"), head);
+		assert.equal(await git(repo, "status", "--porcelain"), "");
+		assert.equal(await git(repo, "branch", "--show-current"), "main");
+	}
 });

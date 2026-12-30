@@ -7,7 +7,7 @@ import { Type } from "typebox";
 import { checkAccount, git, isAlive, isTaken, lock, logs, move, newBug, newTicket, openTickets, progressOf, project, putUnder, readTicket, report, root, setDifficulty, signal, tidy, trees, waitingTickets, writeTicket } from "./github.ts";
 import { addLine, closedQuestions, gitStatus, LINE_KINDS, linesOf, type Message, openQuestions, readLog, showLines } from "./progress.ts";
 import { changeQueue, finish, listQueue, offer, put, putNext, putRefused, readQueue, settle, takeFirst, type Item } from "./queue.ts";
-import { approvedFeatures, commentsText, explain, fill, FOR_LATER, LABELS, line, list, type News, outsiderNote, readNews, refused, STATUSES, toApprove, toBuild, toDeliver, toRefine, wrongDelivery, wrongFound, wrongNew, wrongOrder, wrongParts, wrongTitle, wrongUpdate } from "./rules.ts";
+import { approvedFeatures, commentsText, explain, fill, FOR_LATER, LABELS, line, list, type News, outsiderNote, readNews, refused, STATUSES, toApprove, toBuild, toDeliver, toRefine, WEIGHTS, findingsText, isSerious, wrongDelivery, wrongFound, wrongNew, wrongOrder, wrongParts, wrongResult, wrongUpdate } from "./rules.ts";
 import { wrongTools } from "./profiles.ts";
 import { handoverTool, researchTool } from "./research.ts";
 import { difficultyNames, featureTemplate, pullRequestTemplate, queueTimes, ticketTemplate } from "./templates.ts";
@@ -81,36 +81,34 @@ function logTools(pi: ExtensionAPI): void {
 }
 
 function resultTool(pi: ExtensionAPI, number: number): void {
+	const Found = Type.Array(Type.Object({ weight: StringEnum(WEIGHTS), wrong: Type.String(), where: Type.String(), seen: Type.String(), should: Type.String(), pitfall: Type.String() }));
 	pi.registerTool({
 		name: "ticket_result",
-		label: "Give the result of the ticket",
-		description: `Give the result of your review, it becomes the text of the pull request. Every part is required. Write None when there is nothing to say, but not where it says never None. ${explain(pullRequestTemplate())}`,
-		promptSnippet: "Give the result of your review, for the pull request",
-		parameters: Type.Object({ parts: Parts }),
-		async execute(_id, { parts }) {
-			refuse(wrongParts(pullRequestTemplate(), parts));
-			await report(number, { last: fill(pullRequestTemplate(), [...parts, { part: "Tickets", text: `#${number}` }]), result: parts });
+		label: "Give the result of the review",
+		description: `Give the result of your review. found has everything you found, as many as there are, and is empty when there is nothing. weight: breaking is something that worked and is broken or lost, high is a line of the ticket that does not work in normal use, medium is a rare case or makes the next change harder, low can be nicer. wrong is what is wrong, one line of at most 72 characters, where is the file and line, seen is how you saw it, should is what has to happen, pitfall is the name of the pitfall or "new". Breaking and high go back to be solved, medium and low become tickets. Without breaking or high, parts is the text of the pull request: every part is required, write None when there is nothing to say, but not where it says never None. ${explain(pullRequestTemplate())}`,
+		promptSnippet: "Give what you found, and the text of the pull request",
+		parameters: Type.Object({ found: Found, parts: Type.Optional(Parts) }),
+		async execute(_id, { found, parts }) {
+			refuse(wrongResult(pullRequestTemplate(), found, parts));
+			const result = found.some(isSerious) ? undefined : parts;
+			const last = result ? fill(pullRequestTemplate(), [...result, { part: "Tickets", text: `#${number}` }]) : findingsText(found);
+			await report(number, { found, result, last });
 			return answer(`The result of #${number} is saved.`);
 		},
 	});
 }
 
-function followTool(pi: ExtensionAPI, feature: number): void {
+function questionTool(pi: ExtensionAPI, number: number): void {
 	pi.registerTool({
-		name: "ticket_follow",
-		label: "Make a ticket in the feature",
-		description: `Make a ticket in this feature for what is too much to repair in your review. It lands in Refined, where the user approves it. holds_pull_request is true when the pull request has to wait for it. The title is at most 72 characters. difficulty chooses who builds it. ${DIFFICULTIES} The parts of a Task: ${explain(ticketTemplate("Task"))} The parts of a Bug: ${explain(ticketTemplate("Bug"))}`,
-		promptSnippet: "Make a ticket for what is too much to repair",
-		parameters: Type.Object({ title: Type.String(), type: StringEnum(["Task", "Bug"] as const), label: StringEnum(LABELS), difficulty: difficultyType(), parts: Parts, holds_pull_request: Type.Boolean() }),
-		async execute(_id, { title, type, label, difficulty, parts, holds_pull_request }) {
-			const template = ticketTemplate(type);
-			refuse(wrongTitle(title) ?? wrongParts(template, parts));
-			const body = fill(template, parts);
-			const number = await newTicket(title.trim(), type, body, "Ideas");
-			await writeTicket(number, body, label, difficulty, [], feature);
-			const list = holds_pull_request ? "holds" : "later";
-			await report(feature, { [list]: [...(progressOf(feature)[list] ?? []), number] });
-			return answer(`#${number} is in Refined.`);
+		name: "ticket_question",
+		label: "Ask the user and stop",
+		description: "Only when the ticket leaves a choice open that someone would notice: stop with one question for the user. One paragraph, at most 280 characters, for someone who does not read code. You get the ticket back with the answer.",
+		promptSnippet: "Stop with a question that the ticket leaves open",
+		parameters: Type.Object({ question: Type.String() }),
+		async execute(_id, { question }) {
+			refuse(wrongUpdate(question));
+			await report(number, { question: question.trim() });
+			return { ...answer("The question goes to the user. Stop now."), terminate: true };
 		},
 	});
 }
@@ -131,15 +129,16 @@ function updateTool(pi: ExtensionAPI, number: number): void {
 }
 
 function foundTool(pi: ExtensionAPI, number: number): void {
+	const limited = process.env.TICKET_ROLE === "build";
 	pi.registerTool({
 		name: "ticket_found",
 		label: "Report a bug outside the ticket",
-		description: "Report a bug that does not belong to your ticket, instead of solving it. The text tells what goes wrong, and when: one paragraph, at most 280 characters. The title is at most 72 characters. At most 3 in a session.",
+		description: `Report a bug that does not belong to your ticket, instead of solving it. The text tells what goes wrong, and when: one paragraph, at most 280 characters. The title is at most 72 characters.${limited ? " At most 3 in a session." : ""}`,
 		promptSnippet: "Report a bug that is outside your ticket",
 		parameters: Type.Object({ title: Type.String(), text: Type.String(), label: StringEnum(LABELS) }),
 		async execute(_id, { title, text, label }, _signal, _onUpdate, ctx) {
 			const found = ctx.sessionManager.getEntries().filter((entry) => entry.type === "custom" && entry.customType === "ticket_found");
-			refuse(wrongFound(title, text, found.length));
+			refuse(wrongFound(title, text, limited ? found.length : 0));
 			pi.appendEntry("ticket_found");
 			return answer(`#${await newBug(title.trim(), text.trim(), label, number)} is in Ideas.`);
 		},
@@ -318,7 +317,7 @@ function userCommand(pi: ExtensionAPI): void {
 					ctx.ui.notify(`#${number} is approved`, "info");
 					break;
 				case "Open the session of the builder":
-					await openSession(`${number}-build`, ctx);
+					await openSession(progressOf(number).build ?? `${number}-build`, ctx);
 					break;
 				case "Open the session of the reviewer":
 					await openSession(progressOf(number).review ?? `${number}-review`, ctx);
@@ -449,8 +448,10 @@ export default function (pi: ExtensionAPI) {
 		foundTool(pi, number);
 		logTools(pi);
 		researchTool(pi);
-		if (process.env.TICKET_ROLE === "build") return updateTool(pi, number);
-		if (process.env.TICKET_ROLE === "feature") followTool(pi, number);
+		if (process.env.TICKET_ROLE === "build") {
+			questionTool(pi, number);
+			return updateTool(pi, number);
+		}
 		return resultTool(pi, number);
 	}
 	// The session of a builder opens in its worktree, and what is built there can be broken.
