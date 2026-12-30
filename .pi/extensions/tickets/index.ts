@@ -8,7 +8,8 @@ import { checkAccount, git, isAlive, isTaken, lock, logs, move, newBug, newTicke
 import { addLine, closedQuestions, gitStatus, LINE_KINDS, linesOf, type Message, openQuestions, readLog, showLines } from "./progress.ts";
 import { changeQueue, finish, listQueue, offer, put, putNext, putRefused, readQueue, settle, takeFirst, type Item } from "./queue.ts";
 import { approvedFeatures, commentsText, explain, fill, FOR_LATER, LABELS, line, list, type News, outsiderNote, readNews, refused, STATUSES, toApprove, toBuild, toDeliver, toRefine, wrongDelivery, wrongFound, wrongNew, wrongOrder, wrongParts, wrongTitle, wrongUpdate } from "./rules.ts";
-import { wrongTools } from "./profiles.ts";
+import { startHost } from "./host.ts";
+import { readNamedProfile, wrongTools } from "./profiles.ts";
 import { handoverTool, researchTool } from "./research.ts";
 import { difficultyNames, featureTemplate, pullRequestTemplate, queueTimes, ticketTemplate } from "./templates.ts";
 
@@ -455,11 +456,13 @@ export default function (pi: ExtensionAPI) {
 	}
 	// The session of a builder opens in its worktree, and what is built there can be broken.
 	if (path.dirname(root) === trees) return;
-	mainTools(pi);
-	logTools(pi);
-	researchTool(pi);
-	deliverTool(pi);
-	userCommand(pi);
-	queueTools(pi);
-	messages(pi);
+	startHost(pi, readNamedProfile(root, "host"), process.argv, () => {
+		mainTools(pi);
+		logTools(pi);
+		researchTool(pi);
+		deliverTool(pi);
+		userCommand(pi);
+		queueTools(pi);
+		messages(pi);
+	});
 }

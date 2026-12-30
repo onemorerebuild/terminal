@@ -6,6 +6,7 @@ import * as path from "node:path";
 import { test, type TestContext } from "node:test";
 import { featureTree, keep, putIn, startOfTicket, takeOut } from "./branches.ts";
 import { command, commentOf } from "./github.ts";
+import { startHost } from "./host.ts";
 import { handoverText, wrongHandover, columnId, commentsText, ticketFile, deliveryOf, nextJobs, explain, featureText, fill, folderName, line, list, mayStart, orderChanges, readNews, readTemplate, section, toApprove, toBuild, toDeliver, toRefine, type Ticket, wrongBody, wrongDelivery, wrongFound, wrongNew, wrongOrder, wrongParts, wrongTitle, wrongToBuild, wrongUpdate, hasText, refused, resultWithoutReview } from "./rules.ts";
 import { addLine, closedQuestions, gitStatus, linesOf, openQuestions, readLog, showLines, type Draft, type Source } from "./progress.ts";
 import { agentArgs, readNamedProfile, readProfile, toolProblemIn, wrongTools } from "./profiles.ts";
@@ -683,6 +684,98 @@ test("a handover without one of its four parts is refused", () => {
 });
 
 const MINUTE = 60_000;
+const HOST = `# Your work
+
+You are the one the user talks with. You listen for what is meant, and make sure
+it ends up where the others can use it.
+
+You talk about one thing until it is finished, and then about the next. You are
+short. You ask one question at a time, and say what you would choose and why.
+When the user says it differently than you thought, you do not defend your
+version.
+
+Something is decided when the user said it. You write it in the ticket right
+away, and say where it is. What you think yourself stays a proposal.
+
+You do not build, search or measure. You send a researcher, and tell what came
+out. When you notice that you are working it out yourself, you are in the wrong
+place.
+
+A new idea during a conversation becomes a line in Ideas. You go on with what
+you were talking about.
+
+You speak Dutch with the user. Tickets are in English.
+
+# What happens around you
+
+Messages wait in a queue. You get the next one when nothing is open between you
+and the user, and it has been quiet for 2 or 3 minutes. Only something that
+stands still for more than 15 minutes comes in between.
+
+The refiner works out ideas, the planner sets the order, the builders build, and
+the log is written by itself. You do not repeat what they do, and you do not
+watch them. When a conversation is finished it can be thrown away, because
+everything that matters is in the tickets and the log.`;
+
+test("the host is a profile with the text of its ticket, after the part for everyone", () => {
+	const root = path.resolve(import.meta.dirname, "../../..");
+	const everyone = fs.readFileSync(path.join(root, ".pi/team/profiles/everyone.md"), "utf8").trim();
+	const profile = readNamedProfile(root, "host");
+	assert.equal(profile.text, `${everyone}\n\n${HOST}`);
+	assert.equal(profile.model, "anthropic/claude-opus-5-6:medium");
+	assert.deepEqual(profile.skills, []);
+});
+
+function startedHost(argv: string[]) {
+	const root = path.resolve(import.meta.dirname, "../../..");
+	const on = new Map<string, (...args: any[]) => Promise<any>>();
+	const seen = { active: ["read", "bash", "edit", "write", "codemode"], flags: [] as string[], model: "of the user", added: false, on };
+	const pi = {
+		registerFlag: (name: string) => seen.flags.push(name),
+		on: (event: string, handler: (...args: any[]) => Promise<any>) => on.set(event, handler),
+		setActiveTools: (tools: string[]) => (seen.active = tools),
+		setModel: async (model: string) => !!(seen.model = model),
+		setThinkingLevel: (level: string) => (seen.model += `:${level}`),
+	};
+	startHost(pi as any, readNamedProfile(root, "host"), argv, () => (seen.added = true));
+	return seen;
+}
+
+const sessionWith = (...types: string[]) => ({
+	sessionManager: { getEntries: () => types.map((type) => ({ type })) },
+	modelRegistry: { find: (provider: string, id: string) => `${provider}/${id}` },
+});
+
+test("the host does not have bash, edit and write, also not through the codemode tool", async () => {
+	const host = startedHost(["pi"]);
+	await host.on.get("session_start")!({}, sessionWith());
+	for (const tool of ["bash", "edit", "write", "codemode"]) {
+		assert.ok(!host.active.includes(tool), `the host has ${tool}`);
+		assert.equal((await host.on.get("tool_call")!({ toolName: tool })).block, true);
+	}
+	for (const tool of ["read", "research", "ticket_refine", "ticket_log"]) {
+		assert.ok(host.active.includes(tool), `the host has no ${tool}`);
+		assert.equal(await host.on.get("tool_call")!({ toolName: tool }), undefined);
+	}
+});
+
+test("the host starts with the model of its profile, a session that goes on keeps its model", async () => {
+	const host = startedHost(["pi"]);
+	await host.on.get("session_start")!({}, sessionWith("message"));
+	assert.equal(host.model, "of the user");
+	await host.on.get("session_start")!({}, sessionWith("model_change"));
+	assert.equal(host.model, "anthropic/claude-opus-5-6:medium");
+});
+
+test("with --plain the tools and the model of the user stay, and nothing takes from the queue", () => {
+	const plain = startedHost(["pi", "--plain"]);
+	assert.deepEqual(plain.flags, ["plain"]);
+	assert.equal(plain.added, false);
+	assert.equal(plain.on.size, 0);
+	assert.deepEqual(plain.active, ["read", "bash", "edit", "write", "codemode"]);
+	assert.equal(plain.model, "of the user");
+});
+
 const queueWith = (...news: [Parameters<typeof put>[1]["kind"], string, number, number[]?][]) => {
 	const queue: Queue = { items: [], lastId: 0, inNext: [], refused: [] };
 	for (const [kind, text, minute, tickets] of news) put(queue, { kind, text, tickets }, minute * MINUTE);
