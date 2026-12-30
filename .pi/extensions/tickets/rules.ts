@@ -6,7 +6,7 @@ export const FOR_LATER = ["Ideas", "Backlog"] as const;
 
 export const LABELS = ["pty", "vt", "window", "settings", "core", "tools", "docs"] as const;
 
-export type Ticket = { number: number; title: string; status: string; label: string; type: string; author: string; blockers: number[] };
+export type Ticket = { number: number; title: string; status: string; label: string; type: string; author: string; blockers: number[]; feature?: number; featureBlockers?: number[]; isFeature?: boolean };
 
 export type News = { kind: "ready" | "merged" | "stopped" | "next"; text: string };
 
@@ -118,16 +118,20 @@ export function personal(text: string): string | undefined {
 }
 
 /** Only our own tickets, that the user approved. Someone from outside can still change a text after that. */
-export function wrongToBuild(ticket: { number: number; status: string; author: string }, us: string): string | undefined {
+export function wrongToBuild(ticket: Pick<Ticket, "number" | "status" | "author" | "isFeature">, us: string): string | undefined {
+	if (ticket.isFeature) return `#${ticket.number} is a feature, only the tickets under it are built.`;
 	if (ticket.status !== "Approved") return `#${ticket.number} is in ${ticket.status}, the user has to approve it first.`;
 	if (ticket.author !== us) return `#${ticket.number} is written by ${ticket.author}, make our own ticket of it.`;
 }
 
 const isOurs = (ticket: Ticket, us: string) => !wrongToBuild(ticket, us);
 
+/** A feature is not built itself, so the tickets under it wait for what it waits for. */
+const waitsForFirst = ({ blockers, featureBlockers = [] }: Pick<Ticket, "blockers" | "featureBlockers">) => [...blockers, ...featureBlockers];
+
 /** The user can change the board while other tickets are built. */
-export const mayStart = (ticket: { number: number; status: string; author: string; blockers: number[] }, ready: number[], us: string) =>
-	!wrongToBuild(ticket, us) && ticket.blockers.every((other) => ready.includes(other));
+export const mayStart = (ticket: Pick<Ticket, "number" | "status" | "author" | "blockers" | "featureBlockers" | "isFeature">, ready: number[], us: string) =>
+	!wrongToBuild(ticket, us) && waitsForFirst(ticket).every((other) => ready.includes(other));
 
 /** The tickets come in the order of the board. What another ticket waits for goes first. */
 export function toBuild(tickets: Ticket[], us: string): number[] {
@@ -136,7 +140,7 @@ export function toBuild(tickets: Ticket[], us: string): number[] {
 		if (order.includes(number)) return true;
 		const ticket = tickets.find((ticket) => ticket.number === number);
 		if (!ticket || !isOurs(ticket, us) || waiting.includes(number)) return false;
-		if (!ticket.blockers.every((other) => add(other, [...waiting, number]))) return false;
+		if (!waitsForFirst(ticket).every((other) => add(other, [...waiting, number]))) return false;
 		order.push(number);
 		return true;
 	};
@@ -147,10 +151,37 @@ export function toBuild(tickets: Ticket[], us: string): number[] {
 /** The tickets come in the order of the board. */
 export const toRefine = (tickets: Ticket[]) => tickets.filter(({ status }) => status === "Next").map(({ number }) => number);
 
-export function wrongOrder(number: number, waitsFor: number[], tickets: Pick<Ticket, "number" | "blockers">[]): string | undefined {
-	const seen = new Set(waitsFor);
-	for (const other of seen) for (const next of tickets.find((ticket) => ticket.number === other)?.blockers ?? []) seen.add(next);
-	return seen.has(number) ? `#${number} would wait for itself.` : undefined;
+type Placed = Pick<Ticket, "number" | "blockers" | "feature" | "isFeature">;
+
+/** A feature also waits for everything that its tickets wait for outside of it, and a ticket for what its feature waits for. */
+function allWaitsFor(number: number, tickets: Placed[]): number[] {
+	const find = (wanted?: number) => tickets.find((ticket) => ticket.number === wanted);
+	const own = find(number)?.blockers ?? [];
+	const above = find(find(number)?.feature)?.blockers ?? [];
+	const under = tickets.filter((ticket) => ticket.feature === number);
+	const outside = under.flatMap((ticket) => ticket.blockers).filter((other) => !under.some((ticket) => ticket.number === other));
+	return [...new Set([...own, ...above, ...outside])];
+}
+
+function waitsForItself(number: number, tickets: Placed[]): boolean {
+	const seen = new Set(allWaitsFor(number, tickets));
+	for (const other of seen) for (const next of allWaitsFor(other, tickets)) seen.add(next);
+	return seen.has(number);
+}
+
+/** Checks the place a ticket would get: what it waits for, and the feature it is part of. */
+export function wrongOrder(number: number, waitsFor: number[], partOf: number | undefined, tickets: Placed[]): string | undefined {
+	if (partOf !== undefined) {
+		if (partOf === number) return `#${number} can not be under itself.`;
+		const above = tickets.find((ticket) => ticket.number === partOf)?.feature;
+		if (above) return `#${partOf} is under #${above}, a ticket under a feature can not have tickets under it.`;
+		if (tickets.find((ticket) => ticket.number === number)?.isFeature)
+			return `#${number} has tickets under it, it can not be under a feature.`;
+	}
+	const after = tickets.map((ticket) => (ticket.number === number ? { ...ticket, blockers: waitsFor, feature: partOf } : ticket));
+	const under = tickets.filter((ticket) => ticket.feature === number).map((ticket) => ticket.number);
+	const circle = [number, partOf, ...under].find((start) => start !== undefined && waitsForItself(start, after));
+	if (circle !== undefined) return `#${circle} would wait for itself.`;
 }
 
 export function orderChanges(now: number[], waitsFor: number[]): { added: number[]; removed: number[] } {
@@ -177,10 +208,20 @@ export function line(ticket: Ticket, us: string): string {
 	return `#${ticket.number} ${ticket.status} ${ticket.type} ${ticket.label} ${ticket.title}${order}${outsider}`;
 }
 
+/** A feature is also shown when only a ticket under it is. */
+function tree(tickets: Ticket[], us: string, isShown: (ticket: Ticket) => boolean): string[] {
+	const full = (ticket: Ticket) => line({ ...ticket, blockers: allWaitsFor(ticket.number, tickets) }, us);
+	const top = tickets.filter((ticket) => !tickets.some((other) => other.number === ticket.feature));
+	return top.flatMap((ticket) => {
+		const under = tickets.filter((other) => other.feature === ticket.number && isShown(other));
+		return isShown(ticket) || under.length ? [full(ticket), ...under.map((other) => `  ${full(other)}`)] : [];
+	});
+}
+
 /** What is for later is only counted, unless it is asked for. */
 export function list(tickets: Ticket[], us: string, status?: string): string {
-	if (status) return tickets.filter((ticket) => ticket.status === status).map((ticket) => line(ticket, us)).join("\n") || "No tickets.";
+	if (status) return tree(tickets, us, (ticket) => ticket.status === status).join("\n") || "No tickets.";
 	const isForLater = (ticket: Ticket) => FOR_LATER.some((column) => column === ticket.status);
 	const count = FOR_LATER.map((column) => `${column}: ${tickets.filter((ticket) => ticket.status === column).length}`).join(", ");
-	return [...tickets.filter((ticket) => !isForLater(ticket)).map((ticket) => line(ticket, us)), count].join("\n");
+	return [...tree(tickets, us, (ticket) => !isForLater(ticket)), count].join("\n");
 }

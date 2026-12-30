@@ -4,9 +4,9 @@ import * as path from "node:path";
 import { StringEnum } from "@earendil-works/pi-ai";
 import { SessionManager, type ExtensionAPI, type ExtensionCommandContext } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
-import { checkAccount, git, isTaken, lock, logs, move, newBug, newTicket, openTickets, project, readTicket, report, root, signal, take, tidy, trees, waitingTickets, writeTicket } from "./github.ts";
+import { checkAccount, git, isTaken, lock, logs, move, newBug, newTicket, openTickets, project, putUnder, readTicket, report, root, signal, take, tidy, trees, waitingTickets, writeTicket } from "./github.ts";
 import { explain, fill, FOR_LATER, isForAgent, LABELS, line, list, type News, readNews, STATUSES, toBuild, toRefine, wrongFound, wrongNew, wrongOrder, wrongParts, wrongUpdate } from "./rules.ts";
-import { pullRequestTemplate, ticketTemplate } from "./templates.ts";
+import { featureTemplate, pullRequestTemplate, ticketTemplate } from "./templates.ts";
 
 const LOOK_AT_BOARD = 60_000;
 
@@ -113,15 +113,32 @@ function mainTools(pi: ExtensionAPI): void {
 	pi.registerTool({
 		name: "ticket_refine",
 		label: "Refine a ticket",
-		description: `Write the text of a ticket and move it to Refined, where the user reads it. Every part is required. Write None when there is nothing to say, but not where it says never None. The parts of a Feature or a Task: ${explain(ticketTemplate("Task"))} The parts of a Bug: ${explain(ticketTemplate("Bug"))} The text replaces the old one, so keep what was measured. waits_for has the tickets that must be built first, empty when there are none. The label tools is for .pi, tools and WORKFLOW.md.`,
+		description: `Write the text of a ticket and move it to Refined, where the user reads it. Every part is required. Write None when there is nothing to say, but not where it says never None. The parts of a Feature or a Task: ${explain(ticketTemplate("Task"))} The parts of a Bug: ${explain(ticketTemplate("Bug"))} The parts of a ticket that has tickets under it, of any type: ${explain(featureTemplate())} Put the tickets under it before you write it. The text replaces the old one, so keep what was measured. waits_for has the tickets that must be built first, empty when there are none. part_of is the number of the feature that the ticket belongs to, leaving it out takes the ticket out of its feature. The label tools is for .pi, tools and WORKFLOW.md.`,
 		promptSnippet: "Write a ticket for the user to read",
-		parameters: Type.Object({ number: Type.Integer(), label: StringEnum(LABELS), parts: Parts, waits_for: Type.Array(Type.Integer()) }),
-		async execute(_id, { number, label, parts, waits_for }) {
-			const template = ticketTemplate((await readTicket(number)).type);
-			refuse(wrongParts(template, parts) ?? wrongOrder(number, waits_for, await openTickets()));
+		parameters: Type.Object({ number: Type.Integer(), label: StringEnum(LABELS), parts: Parts, waits_for: Type.Array(Type.Integer()), part_of: Type.Optional(Type.Integer()) }),
+		async execute(_id, { number, label, parts, waits_for, part_of }) {
+			const { type, isFeature } = await readTicket(number);
+			const template = isFeature ? featureTemplate() : ticketTemplate(type);
+			refuse(wrongParts(template, parts) ?? wrongOrder(number, waits_for, part_of, await openTickets()));
 			await checkAccount();
-			await writeTicket(number, fill(template, parts), label, waits_for);
+			await writeTicket(number, fill(template, parts), label, waits_for, part_of);
 			return answer(`#${number} is in Refined.`);
+		},
+	});
+
+	pi.registerTool({
+		name: "ticket_feature",
+		label: "Put a ticket in a feature",
+		description: "Put a refined ticket under a feature, the ticket with the number part_of. Leaving part_of out takes it out of its feature. The text and the column of the ticket stay. A ticket under a feature can not have tickets under it.",
+		promptSnippet: "Put a ticket under a feature, or take it out",
+		parameters: Type.Object({ number: Type.Integer(), part_of: Type.Optional(Type.Integer()) }),
+		async execute(_id, { number, part_of }) {
+			const tickets = await openTickets();
+			const { blockers } = await readTicket(number);
+			refuse(wrongOrder(number, blockers, part_of, tickets));
+			await checkAccount();
+			await putUnder(number, part_of);
+			return answer(part_of === undefined ? `#${number} is in no feature.` : `#${number} is under #${part_of}.`);
 		},
 	});
 }
