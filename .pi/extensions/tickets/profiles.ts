@@ -22,10 +22,17 @@ const listOf = (text: string) => text.split(",").map((one) => one.trim()).filter
 export function readProfile(root: string, step: Step): Profile {
 	const chosen = stepProfile(root, step);
 	if (!chosen) throw new Error(`The settings have no profile for the step ${step}.`);
+	const { model, ...profile } = readNamedProfile(root, chosen);
+	if (!model) throw new Error(`The profile ${chosen} has no model.`);
+	return { ...profile, model };
+}
+
+/** A profile that no step has, its model can come from somewhere else. */
+export function readNamedProfile(root: string, chosen: string): Omit<Profile, "model"> & { model?: string } {
 	const [, top = "", own = ""] = readFile(root, chosen).match(/^---\n([\s\S]*?)\n---(?:\n([\s\S]*))?$/) ?? [];
 	const fields = new Map(top.split("\n").map((line) => [line.split(":")[0], line.slice(line.indexOf(":") + 1).trim()]));
 	const missing = (part: string) => new Error(`The profile ${chosen} has no ${part}.`);
-	for (const part of ["name", "model", "tools"]) if (!fields.get(part)) throw missing(part);
+	for (const part of ["name", "tools"]) if (!fields.get(part)) throw missing(part);
 	// An agent without skills has the line, with nothing on it.
 	if (!fields.has("skills")) throw missing("skills");
 	if (!own.trim()) throw missing("text");
@@ -34,7 +41,7 @@ export function readProfile(root: string, step: Step): Profile {
 	const unknown = skills.find((skill) => !fs.existsSync(inTeam(root, "skills", skill, "SKILL.md")));
 	if (unknown) throw new Error(`The profile ${chosen} has the skill ${unknown}, there is no such skill.`);
 	const text = `${readFile(root, "everyone")}\n\n${own.trim()}`;
-	return { name: fields.get("name")!, model: fields.get("model")!, tools: listOf(fields.get("tools")!), skills, text };
+	return { name: fields.get("name")!, model: fields.get("model"), tools: listOf(fields.get("tools")!), skills, text };
 }
 
 /** How pi is started, so that the agent has what its profile says and nothing else. */
@@ -52,7 +59,7 @@ export function agentArgs(root: string, { model, tools, skills, text }: Profile)
 const TOOL_PROBLEM = "The profile has a tool that does not exist:";
 
 export function wrongTools(wanted: string[], existing: string[]): string | undefined {
-	const unknown = wanted.filter((tool) => tool !== "mcp__*" && !TICKET_TOOLS.includes(tool) && !existing.includes(tool));
+	const unknown = wanted.filter((tool) => !(tool.startsWith("mcp__") && tool.endsWith("*")) && !TICKET_TOOLS.includes(tool) && !existing.includes(tool));
 	if (unknown.length) return `${TOOL_PROBLEM} ${unknown.join(", ")}.`;
 }
 
