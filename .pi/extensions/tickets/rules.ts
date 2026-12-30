@@ -6,7 +6,7 @@ export const FOR_LATER = ["Ideas", "Backlog"] as const;
 
 export const LABELS = ["pty", "vt", "window", "settings", "core", "tools", "docs"] as const;
 
-export type Ticket = { number: number; title: string; status: string; label: string; type: string; author: string; blockers: number[]; feature?: number; isFeature?: boolean };
+export type Ticket = { number: number; title: string; status: string; label: string; type: string; author: string; blockers: number[]; feature?: number; featureBlockers?: number[]; isFeature?: boolean };
 
 export type News = { kind: "ready" | "merged" | "stopped" | "next"; text: string };
 
@@ -126,9 +126,12 @@ export function wrongToBuild(ticket: Pick<Ticket, "number" | "status" | "author"
 
 const isOurs = (ticket: Ticket, us: string) => !wrongToBuild(ticket, us);
 
+/** A feature is not built itself, so the tickets under it wait for what it waits for. */
+const waitsForFirst = ({ blockers, featureBlockers = [] }: Pick<Ticket, "blockers" | "featureBlockers">) => [...blockers, ...featureBlockers];
+
 /** The user can change the board while other tickets are built. */
-export const mayStart = (ticket: Pick<Ticket, "number" | "status" | "author" | "blockers" | "isFeature">, ready: number[], us: string) =>
-	!wrongToBuild(ticket, us) && ticket.blockers.every((other) => ready.includes(other));
+export const mayStart = (ticket: Pick<Ticket, "number" | "status" | "author" | "blockers" | "featureBlockers" | "isFeature">, ready: number[], us: string) =>
+	!wrongToBuild(ticket, us) && waitsForFirst(ticket).every((other) => ready.includes(other));
 
 /** The tickets come in the order of the board. What another ticket waits for goes first. */
 export function toBuild(tickets: Ticket[], us: string): number[] {
@@ -137,7 +140,7 @@ export function toBuild(tickets: Ticket[], us: string): number[] {
 		if (order.includes(number)) return true;
 		const ticket = tickets.find((ticket) => ticket.number === number);
 		if (!ticket || !isOurs(ticket, us) || waiting.includes(number)) return false;
-		if (!ticket.blockers.every((other) => add(other, [...waiting, number]))) return false;
+		if (!waitsForFirst(ticket).every((other) => add(other, [...waiting, number]))) return false;
 		order.push(number);
 		return true;
 	};
@@ -150,12 +153,14 @@ export const toRefine = (tickets: Ticket[]) => tickets.filter(({ status }) => st
 
 type Placed = Pick<Ticket, "number" | "blockers" | "feature" | "isFeature">;
 
-/** A feature also waits for everything that its tickets wait for outside of it. */
+/** A feature also waits for everything that its tickets wait for outside of it, and a ticket for what its feature waits for. */
 function allWaitsFor(number: number, tickets: Placed[]): number[] {
-	const own = tickets.find((ticket) => ticket.number === number)?.blockers ?? [];
+	const find = (wanted?: number) => tickets.find((ticket) => ticket.number === wanted);
+	const own = find(number)?.blockers ?? [];
+	const above = find(find(number)?.feature)?.blockers ?? [];
 	const under = tickets.filter((ticket) => ticket.feature === number);
 	const outside = under.flatMap((ticket) => ticket.blockers).filter((other) => !under.some((ticket) => ticket.number === other));
-	return [...new Set([...own, ...outside])];
+	return [...new Set([...own, ...above, ...outside])];
 }
 
 function waitsForItself(number: number, tickets: Placed[]): boolean {
@@ -174,7 +179,8 @@ export function wrongOrder(number: number, waitsFor: number[], partOf: number | 
 			return `#${number} has tickets under it, it can not be under a feature.`;
 	}
 	const after = tickets.map((ticket) => (ticket.number === number ? { ...ticket, blockers: waitsFor, feature: partOf } : ticket));
-	const circle = [number, partOf].find((start) => start !== undefined && waitsForItself(start, after));
+	const under = tickets.filter((ticket) => ticket.feature === number).map((ticket) => ticket.number);
+	const circle = [number, partOf, ...under].find((start) => start !== undefined && waitsForItself(start, after));
 	if (circle !== undefined) return `#${circle} would wait for itself.`;
 }
 

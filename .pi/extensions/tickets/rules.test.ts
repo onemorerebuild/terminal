@@ -146,6 +146,19 @@ test("a circle through a feature is refused", () => {
 	assert.match(wrongOrder(2, [10], 20, two)!, /wait for itself/);
 });
 
+test("a ticket also waits for what its feature waits for", () => {
+	const waiting = approved(1, [], { feature: 10, featureBlockers: [5] });
+	assert.deepEqual(toBuild([waiting, approved(5)], "me"), [5, 1]);
+	assert.deepEqual(toBuild([waiting, approved(5, [], { isFeature: true })], "me"), []);
+	assert.equal(mayStart(waiting, [], "me"), false);
+	assert.equal(mayStart(waiting, [5], "me"), true);
+	const tickets = [approved(10, [5], { isFeature: true, status: "Refined" }), waiting, approved(5)];
+	assert.match(list(tickets, "me"), /^ {2}#1 .*\(waits for #5\)$/m);
+	assert.match(wrongOrder(5, [1], undefined, tickets)!, /#5 would wait for itself/);
+	assert.match(wrongOrder(10, [1], undefined, tickets)!, /#1 would wait for itself/);
+	assert.match(wrongOrder(5, [], 10, tickets)!, /#5 would wait for itself/);
+});
+
 test("there is only one level of features", () => {
 	const tickets = [approved(10, [], { isFeature: true }), approved(1, [], { feature: 10 }), approved(2), approved(20, [], { isFeature: true })];
 	assert.equal(wrongOrder(2, [], 10, tickets), undefined);

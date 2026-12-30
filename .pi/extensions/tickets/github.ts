@@ -93,10 +93,14 @@ const STATUS = `projectItems(first: 5) { nodes { id project { number } fieldValu
 const card = (issue: any) => issue.projectItems.nodes.find((item: any) => item.project.number === project.board);
 
 const BLOCKERS = "blockedBy(first: 50) { nodes { number state } }";
-const FEATURE = "parent { number } subIssues { totalCount }";
-const featureOf = (issue: any) => ({ feature: issue.parent?.number, isFeature: issue.subIssues.totalCount > 0 });
+const FEATURE = `parent { number ${BLOCKERS} } subIssues { totalCount }`;
 const openBlockers = (issue: any): number[] =>
 	issue.blockedBy.nodes.filter((other: any) => other.state === "OPEN").map((other: any) => other.number);
+const featureOf = (issue: any) => ({
+	feature: issue.parent?.number,
+	featureBlockers: issue.parent ? openBlockers(issue.parent) : [],
+	isFeature: issue.subIssues.totalCount > 0,
+});
 
 export async function openTickets(): Promise<Ticket[]> {
 	const data = await query(
@@ -127,7 +131,7 @@ export async function waitingTickets(): Promise<Ticket[]> {
 	return numbers.flatMap((number) => tickets.filter((ticket) => ticket.number === number));
 }
 
-export type FullTicket = { number: number; title: string; body: string; type: string; author: string; status: string; blockers: number[]; feature?: number; isFeature: boolean };
+export type FullTicket = { number: number; title: string; body: string; type: string; author: string; status: string; blockers: number[]; feature?: number; featureBlockers: number[]; isFeature: boolean };
 
 export async function readTicket(number: number): Promise<FullTicket> {
 	const data = await query(
