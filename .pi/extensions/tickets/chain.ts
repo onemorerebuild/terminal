@@ -6,7 +6,7 @@ import {
 	branchOf, checkAccount, command, git, lock, logs, longCommand, makeWorktree, move, openPullRequest, project,
 	pullRequestOf, readTicket, report, root, signal, take, tidy, treeOf, trees, type FullTicket,
 } from "./github.ts";
-import { personal, wrongToBuild, wrongToFinish, type News } from "./rules.ts";
+import { mayStart, personal, wrongToFinish, type News } from "./rules.ts";
 
 const BUILDER = "anthropic/claude-sonnet-5-6:medium";
 const REVIEWER = "anthropic/claude-opus-5-6:medium";
@@ -101,10 +101,8 @@ async function stop(error: unknown, number?: number): Promise<void> {
 }
 
 const [task, ...numbers] = process.argv.slice(2);
-const [work, wrongTo] = task === "finish" ? [finish, wrongToFinish] : [build, wrongToBuild];
 const branches: string[] = [];
 const ready: number[] = [];
-const failed = new Set<number>();
 while (!take(lock)) {
 	// Another window of pi was first.
 	if (task === "build") process.exit();
@@ -113,22 +111,17 @@ while (!take(lock)) {
 try {
 	await checkAccount();
 	await git("fetch", "-q", "--prune", "origin");
-	// The text that is approved now is what is built.
-	const tickets = await Promise.all(numbers.map((number) => readTicket(Number(number))));
-	const wrong = tickets.map((ticket) => wrongTo(ticket, project.agent)).find(Boolean);
-	if (wrong) throw new Problem(wrong);
 	let base = "main";
-	for (const ticket of tickets) {
-		if (ticket.blockers.some((other) => failed.has(other))) {
-			failed.add(ticket.number);
-			continue;
-		}
+	for (const number of numbers) {
+		const ticket = await readTicket(Number(number));
+		if (task === "build" && !mayStart(ticket, ready, project.agent)) continue;
+		const wrong = task === "finish" && wrongToFinish(ticket, project.agent);
+		if (wrong) throw new Problem(wrong);
 		try {
-			base = await work(ticket, base);
+			base = await (task === "finish" ? finish : build)(ticket, base);
 			branches.push(base);
 			ready.push(ticket.number);
 		} catch (error) {
-			failed.add(ticket.number);
 			await stop(error, ticket.number);
 		}
 	}

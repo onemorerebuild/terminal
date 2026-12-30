@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { folderName, forMainAgent, isForAgent, line, orderChanges, readNews, toBuild, type Ticket, wrongBody, wrongFound, wrongOrder, wrongTitle, wrongToBuild, wrongToFinish, wrongUpdate } from "./rules.ts";
+import { folderName, forMainAgent, isForAgent, labelOf, line, mayStart, orderChanges, readNews, toBuild, type Ticket, wrongBody, wrongFound, wrongOrder, wrongTitle, wrongToBuild, wrongToFinish, wrongUpdate } from "./rules.ts";
 
 test("a good text is not refused", () => {
 	assert.equal(wrongUpdate("Tabs open and close."), undefined);
@@ -61,6 +61,19 @@ test("a ticket for the ticket tools is for the main agent", () => {
 	const tickets = [approved(1, [], { label: "tools" }), approved(2, [1]), approved(3, [2], { label: "tools" })];
 	assert.deepEqual(toBuild(tickets, "me"), []);
 	assert.deepEqual(forMainAgent(tickets, "me"), [1]);
+});
+
+test("a ticket starts when it is still approved and what it waits for is built", () => {
+	assert.equal(mayStart(approved(1), [], "me"), true);
+	assert.equal(mayStart(approved(1, [2]), [2], "me"), true);
+	assert.equal(mayStart(approved(1, [2]), [], "me"), false);
+	assert.equal(mayStart(approved(1, [], { status: "Refine" }), [], "me"), false);
+});
+
+test("the label tools counts, also next to another label", () => {
+	assert.equal(labelOf(["core", "tools"]), "tools");
+	assert.equal(labelOf(["core"]), "core");
+	assert.equal(labelOf([]), "-");
 });
 
 test("only a problem is for the agent", () => {

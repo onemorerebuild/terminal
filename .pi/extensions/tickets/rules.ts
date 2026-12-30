@@ -66,6 +66,13 @@ export function wrongToBuild(ticket: { number: number; status: string; author: s
 
 const isOurs = (ticket: Ticket, us: string) => !wrongToBuild(ticket, us);
 
+/** The user can change the board while other tickets are built. */
+export const mayStart = (ticket: { number: number; status: string; author: string; blockers: number[] }, ready: number[], us: string) =>
+	!wrongToBuild(ticket, us) && ticket.blockers.every((other) => ready.includes(other));
+
+/** A ticket can have more labels, and builders never get one with `tools`. */
+export const labelOf = (labels: string[]) => (labels.includes("tools") ? "tools" : (labels[0] ?? "-"));
+
 /** The tickets come in the order of the board. What another ticket waits for goes first. */
 export function toBuild(tickets: Ticket[], us: string): number[] {
 	const order: number[] = [];

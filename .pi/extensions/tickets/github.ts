@@ -3,7 +3,7 @@ import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 import { promisify } from "node:util";
-import { folderName, orderChanges, type Status, type Ticket } from "./rules.ts";
+import { folderName, labelOf, orderChanges, type Status, type Ticket } from "./rules.ts";
 
 /** The only place that says who the agents are on GitHub. */
 export const project = {
@@ -55,10 +55,13 @@ export function isTaken(file: string): boolean {
 	}
 }
 
-/** Only one process that is alive can have the file. */
+/** Only one process that is alive can have the file. What a dead one left is only removed, the next try can take it. */
 export function take(file: string): boolean {
 	if (isTaken(file)) return false;
-	fs.rmSync(file, { force: true });
+	if (fs.existsSync(file)) {
+		fs.rmSync(file, { force: true });
+		return false;
+	}
 	try {
 		fs.writeFileSync(file, String(process.pid), { flag: "wx" });
 		return true;
@@ -95,13 +98,13 @@ const openBlockers = (issue: any): number[] =>
 export async function openTickets(): Promise<Ticket[]> {
 	const data = await query(
 		`{ repository(owner: "${project.owner}", name: "${project.repo}") { issues(states: OPEN, first: 100, orderBy: { field: CREATED_AT, direction: ASC }) {
-			nodes { number title author { login } labels(first: 1) { nodes { name } } issueType { name } ${BLOCKERS} ${STATUS} } } } }`,
+			nodes { number title author { login } labels(first: 20) { nodes { name } } issueType { name } ${BLOCKERS} ${STATUS} } } } }`,
 	);
 	return data.repository.issues.nodes.map((issue: any) => ({
 		number: issue.number,
 		title: issue.title,
 		author: issue.author?.login ?? "unknown",
-		label: issue.labels.nodes[0]?.name ?? "-",
+		label: labelOf(issue.labels.nodes.map((label: any) => label.name)),
 		type: issue.issueType?.name ?? "-",
 		blockers: openBlockers(issue),
 		status: card(issue)?.fieldValueByName?.name ?? "-",
@@ -263,6 +266,8 @@ const isOnMain = (commit: string) =>
 /** Removes what the user has merged into main, and only that. Gives the numbers of the tickets. */
 export async function tidy(): Promise<number[]> {
 	const merged: number[] = [];
+	// What is being built can stand on a branch that is merged.
+	if (isTaken(lock)) return merged;
 	const folders = fs.existsSync(trees) ? fs.readdirSync(trees).filter((name) => /^\d+-/.test(name)) : [];
 	if (folders.length) await git("fetch", "-q", "--prune", "origin");
 	for (const folder of folders) {
