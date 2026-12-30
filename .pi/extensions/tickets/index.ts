@@ -193,9 +193,14 @@ function messages(pi: ExtensionAPI): void {
 		fs.mkdirSync(logs, { recursive: true });
 		const takeNews = (): News[] => {
 			// An empty file is still being written.
-			if (!fs.existsSync(signal) || !fs.statSync(signal).size) return [];
-			const taken = `${signal}.taken`;
-			fs.renameSync(signal, taken);
+			if (!fs.statSync(signal, { throwIfNoEntry: false })?.size) return [];
+			const taken = `${signal}.${process.pid}`;
+			try {
+				fs.renameSync(signal, taken);
+			} catch {
+				// Another window of pi was first.
+				return [];
+			}
 			const lines = fs.readFileSync(taken, "utf8").split("\n").filter(Boolean);
 			fs.rmSync(taken);
 			return lines.map(readNews);
