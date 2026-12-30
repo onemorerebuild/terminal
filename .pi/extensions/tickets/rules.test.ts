@@ -8,7 +8,7 @@ import { test, type TestContext } from "node:test";
 import { changedBy, featureTree, keep, putIn, startOfTicket, takeOut } from "./branches.ts";
 import { command, commentOf } from "./github.ts";
 import { handoverText, wrongHandover, columnId, commentsText, ticketFile, deliveryOf, nextJobs, explain, featureText, fill, folderName, line, list, mayStart, orderChanges, readNews, readTemplate, section, toApprove, toBuild, toDeliver, toRefine, wrongClose, hasQuestion, type Ticket, wrongBody, wrongDelivery, wrongFound, wrongNew, wrongOrder, wrongParts, wrongTitle, wrongToBuild, wrongUpdate, hasText, refused, resultWithoutReview, ticketOfFinding, wrongResult, isSerious, type Finding } from "./rules.ts";
-import { buildAndReview, builderPrompt, newLoop, reviewPrompt, type Loop } from "./loop.ts";
+import { buildAndReview, builderPrompt, featureReviewPrompt, newLoop, reviewPrompt, type Loop } from "./loop.ts";
 import { addLine, closedQuestions, gitStatus, linesOf, openQuestions, readLog, showLines, type Draft, type Source } from "./progress.ts";
 import { agentArgs, BUILD_PROMPT, readNamedProfile, readProfile, toolProblemIn, wrongTools } from "./profiles.ts";
 import { changeQueue, finish, offer, put, putRefused, readQueue, settle, startRound, takeFirst, type Moment, type Queue } from "./queue.ts";
@@ -1309,6 +1309,11 @@ test("a new builder gets the ticket and what was found, the same one only what w
 test("the next reviewer gets what was found before", () => {
 	assert.match(reviewPrompt("main", [finding("high")]), /It stops/);
 	assert.doesNotMatch(reviewPrompt("main", []), /Earlier/);
+});
+
+test("the reviewer of a feature hears what its result adds to those of the tickets", () => {
+	assert.match(featureReviewPrompt("main", [finding("high")]), /as a whole, all commits together.*main\.\.HEAD.*ticket_result.*the tickets do not say.*It stops/s);
+	assert.doesNotMatch(reviewPrompt("main", []), /the tickets do not say/);
 });
 
 test("a result with something breaking needs no text for the pull request, one without needs it", () => {
