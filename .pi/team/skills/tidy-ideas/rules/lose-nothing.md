@@ -1,8 +1,8 @@
 # Lose nothing that was asked
 
-When two become one, the shorter text tends to win and the detail of the other disappears: the second example, the "only when", the thing asked on the side. The one that stays gets everything that both asked, comments included, and the number of the other. The other one is a proposal to close, not something you forget.
+When two become one, the shorter text tends to win and the detail of the other disappears: the second example, the "only when", the thing asked on the side. The one that stays gets everything that both asked, comments included, and the number of the other. The other one is closed with the number of the one that stays.
 
-When a tool can not change the text of the one that stays, give the user the joined text with the proposal.
+Without a tool to change the text or to close, give the user the joined text and the number that can be closed.
 
 ## Wrong
 

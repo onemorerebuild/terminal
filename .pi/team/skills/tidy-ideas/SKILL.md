@@ -15,7 +15,7 @@ keywords: [ideas, backlog, tidy, tidying, triage, opruimen, ideeën]
 
 Ideas grows: the same wish twice, bugs that are solved already, and something good that gets lost between them. After tidying, every ticket is still true and can be understood in a month, nothing that was asked is gone, and the user has a small choice to make.
 
-Columns and closing are the user's. You propose, with what they need to decide.
+Moving to Next and throwing away are the user's: you propose, with what they need to decide. Clearer texts, putting together what is the same and the order in Ideas and Backlog are yours. What you have no tool for, you give to the user ready to use.
 
 ## The way of working
 
