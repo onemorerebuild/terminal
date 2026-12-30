@@ -8,7 +8,7 @@ import {
 } from "./github.ts";
 import { changedBy, featureTree, keep, putIn, startOfTicket, takeOut } from "./branches.ts";
 import { deliveryOf, featureText, fill, isSerious, nextJobs, personal, resultWithoutReview, ticketOfFinding, type Finding, type Job, type Ticket } from "./rules.ts";
-import { buildAndReview, builderPrompt, newLoop, reviewPrompt, type Loop } from "./loop.ts";
+import { buildAndReview, builderPrompt, featureReviewPrompt, newLoop, reviewPrompt, type Loop } from "./loop.ts";
 import { agentArgs, readProfile, toolProblemIn, type Profile, type Step } from "./profiles.ts";
 import { keepBusy, oneAtATime } from "./schedule.ts";
 import { agentsAtOnce, difficultyModels, difficultyNames, featureReviewModel, oneHigher, pullRequestTemplate, ticketTemplate } from "./templates.ts";
@@ -199,7 +199,7 @@ async function deliver(number: number): Promise<string | undefined> {
 	await report(number, { branch });
 	const head = await command("git", ["rev-parse", "HEAD"], tree);
 	const start = await command("git", ["merge-base", "origin/main", "HEAD"], tree);
-	const prompt = reviewPrompt(start, loop.found, "the feature in TICKET.md as a whole, all commits together");
+	const prompt = featureReviewPrompt(start, loop.found);
 	const found = await judge(tree, number, "feature", featureReviewModel(root), prompt);
 	await check(tree, head, path.join(logs, `${number}-test.log`));
 
