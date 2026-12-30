@@ -16,8 +16,7 @@ Rust that compiles and passes its test can still stop the whole terminal at one 
 ## The way of working
 
 1. **Read before you write.** The function you change, who calls it, and the threads in `ARCHITECTURE.md`. Search for a function that already does it.
-2. **Look up what you call.** Every function, method or feature of a crate that you have not seen used in this repository is looked up in the version we use. Not from memory.
-   - [rules/made-up-function.md](rules/made-up-function.md)
+2. **Look up what you call.** Every function, method or feature of a crate that you have not seen used in this repository is looked up in the version we use. Not from memory. [scripts/crate-source.sh](scripts/crate-source.sh) prints where its source is, [made-up-function](rules/made-up-function.md) says how to search there.
 3. **Write,** with the rules below at hand. Read the rule when you are about to do what its line says.
 4. **Run the tools** on each crate you touched, and fix what they report:
    ```sh
@@ -27,7 +26,7 @@ Rust that compiles and passes its test can still stop the whole terminal at one 
    ```
 5. **Read your diff** with the "Check yourself" list of every rule it touches. Only your own lines: what was already there is not yours to change.
 
-Format, `unwrap`, errors thrown away, long functions and switched off warnings are checked by a linter. The rules here only show how to do it right.
+What the linter reports, the rules here only show how to do right. It checks only what it is set to check: no warning does not mean that there is no `unwrap`.
 
 ## Errors
 

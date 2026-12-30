@@ -14,7 +14,7 @@ fn button(button: MouseButton) -> Button {
 }
 ```
 
-A new `MouseButton::WheelUp` is now a right click.
+When `MouseButton` got `WheelUp` and `WheelDown`, the wheel would have become a right click, without a word from the compiler.
 
 ## Right
 
@@ -24,6 +24,8 @@ fn button(button: MouseButton) -> Button {
         MouseButton::Left => Button::Left,
         MouseButton::Middle => Button::Middle,
         MouseButton::Right => Button::Right,
+        MouseButton::WheelUp => Button::Four,
+        MouseButton::WheelDown => Button::Five,
     }
 }
 ```
