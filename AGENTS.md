@@ -7,7 +7,7 @@
    - Nothing personal is fixed in the code: fonts, colors and programs are settings,
  without hidden defaults.
    - Measure before you name a cause. Say it when you were wrong.
-   - New ideas become a ticket, but not on tickets/ORDER.md until I say so.
+   - New ideas become a ticket in Ideas. Only I approve.
    - Explain in simple words, with an example.
 
 # RULES:
@@ -61,7 +61,7 @@ Nothing about other history, or tips and tricks for the next agent.
 
 # FIRST PLAN IS IN PLAN.md
 
-Start by looking at [tickets/ORDER.md]
+Start with ticket_list.
 
 # COMMUNICATION:
 
