@@ -1,25 +1,30 @@
-// Builds tickets one after another, see WORKFLOW.md.
+// Builds approved tickets, several at the same time, see WORKFLOW.md.
 // Runs on its own, an approved ticket starts it.
 import * as fs from "node:fs";
 import * as path from "node:path";
 import {
 	branchOf, checkAccount, command, git, lock, logs, longCommand, makeWorktree, move, openPullRequest, openTickets, progressOf, project,
-	pullRequestOf, readTicket, report, root, sessions, signal, take, tidy, tidyFeature, treeOf, trees, type FullTicket,
+	pullRequestOf, readTicket, report, root, sessions, signal, take, tidy, tidyFeature, treeOf, trees, waitingTickets, type FullTicket,
 } from "./github.ts";
 import { featureTree, putIn, startOfTicket, takeOut } from "./branches.ts";
-import { deliveryOf, featureText, fill, mayStart, personal, toDeliver, type News } from "./rules.ts";
-import { featureReviewModel, pullRequestTemplate } from "./templates.ts";
+import { deliveryOf, featureText, fill, nextJobs, personal, type Job, type News } from "./rules.ts";
+import { keepBusy, oneAtATime } from "./schedule.ts";
+import { agentsAtOnce, featureReviewModel, pullRequestTemplate } from "./templates.ts";
 
 const BUILDER = "anthropic/claude-sonnet-5-6:medium";
 const REVIEWER = "anthropic/claude-opus-5-6:medium";
 const AGENT_MINUTES = 60;
 const TEST_MINUTES = 30;
+const LOOK_AT_BOARD = 60_000;
 const LOOK_FOR_MERGE = 60_000;
 
 const tell = (kind: News["kind"], text: string) => fs.appendFileSync(signal, `${JSON.stringify({ kind, text })}\n`);
 const wait = (milliseconds: number) => new Promise((done) => setTimeout(done, milliseconds));
 
 class Problem extends Error {}
+
+/** "git" is for the branches and worktrees of the main folder, a feature for its branch and worktree. */
+const alone = oneAtATime();
 
 async function attempt<T>(work: Promise<T>, problem: string): Promise<T> {
 	return work.catch(() => {
@@ -44,8 +49,11 @@ const builder = (ticket: FullTicket, prompt: string) =>
 async function build(ticket: FullTicket): Promise<string | undefined> {
 	const { number } = ticket;
 	await move(number, "Building");
-	const start = await startOfTicket(root, ticket);
-	await makeWorktree(ticket, start);
+	const start = await alone("git", async () => {
+		const start = await startOfTicket(root, ticket);
+		await makeWorktree(ticket, start);
+		return start;
+	});
 	await report(number, { branch: branchOf(ticket), build: `${number}-build`, built: undefined, order: undefined, problem: undefined });
 	await builder(ticket, "Build TICKET.md.");
 	return finish(ticket, start);
@@ -91,11 +99,13 @@ async function check(tree: string, start: string, log: string): Promise<void> {
 async function deliver(number: number): Promise<string | undefined> {
 	const feature = await readTicket(number);
 	const of = { feature: number, featureTitle: feature.title };
-	// The last pull request can be merged without being cleaned up yet.
-	await git("fetch", "-q", "--prune", "origin");
-	await tidyFeature((await startOfTicket(root, of)).replace("/", "-"));
-	const branch = await startOfTicket(root, of);
-	const tree = await featureTree(root, trees, branch);
+	const { branch, tree } = await alone("git", async () => {
+		// The last pull request can be merged without being cleaned up yet.
+		await git("fetch", "-q", "--prune", "origin");
+		await tidyFeature((await startOfTicket(root, of)).replace("/", "-"));
+		const branch = await startOfTicket(root, of);
+		return { branch, tree: await featureTree(root, trees, branch) };
+	});
 	const inIt = (await openTickets()).filter((ticket) => ticket.feature === number && ticket.built).map((ticket) => ticket.number);
 	const texts = await Promise.all(inIt.map(async (ticket) => `# Ticket ${ticket}\n\n${(await readTicket(ticket)).body}`));
 	fs.writeFileSync(path.join(tree, "TICKET.md"), [`# Feature ${number}: ${feature.title}`, feature.body, ...texts].join("\n\n"));
@@ -125,32 +135,42 @@ async function deliver(number: number): Promise<string | undefined> {
 }
 
 async function putInFeature(ticket: FullTicket, feature: string): Promise<void> {
+	const why = await alone(`feature-${ticket.feature}`, () => tryToPutIn(ticket, feature));
+	if (why) await goBack(ticket, feature, why);
+}
+
+/** Gives why the builder has to take the ticket back, or nothing when it is in. */
+async function tryToPutIn(ticket: FullTicket, feature: string): Promise<string | undefined> {
 	const { number } = ticket;
 	const branch = branchOf(ticket);
-	const tree = await featureTree(root, trees, feature);
+	const tree = await alone("git", () => featureTree(root, trees, feature));
 	const { before, collided } = await putIn(tree, branch, `Ticket ${number}: into the branch of its feature`);
 	if (collided.length) {
 		const files = collided.join(", ");
 		await report(number, { order: `it collides with another ticket in ${files}.` });
-		return goBack(ticket, feature, `Your branch collides with ${feature} in ${files}.`);
+		return `Your branch collides with ${feature} in ${files}.`;
 	}
 	const log = path.join(logs, `${number}-feature-test.log`);
 	try {
 		await longCommand("devenv", ["test"], tree, log, TEST_MINUTES);
 	} catch {
 		await takeOut(tree, before);
-		return goBack(ticket, feature, `The full test fails when your branch is in ${feature}, see ${log}.`);
+		return `The full test fails when your branch is in ${feature}, see ${log}.`;
 	}
 	await report(number, { built: true });
 	// A delivery that stopped is tried again with what is built now.
 	if (progressOf(ticket.feature!).problem) await report(ticket.feature!, { problem: undefined });
-	await git("worktree", "remove", treeOf(ticket));
-	await git("branch", "-q", "-D", branch);
+	await alone("git", async () => {
+		await git("worktree", "remove", treeOf(ticket));
+		await git("branch", "-q", "-D", branch);
+	});
 }
 
 async function goBack(ticket: FullTicket, feature: string, why: string): Promise<void> {
+	// Other tickets can be put in while the builder works.
+	const wanted = await git("rev-parse", feature);
 	await builder(ticket, `${why} Merge ${feature} into your branch, solve this, and commit.`);
-	await attempt(command("git", ["merge-base", "--is-ancestor", feature, "HEAD"], treeOf(ticket)), "the branch of the feature is not merged in");
+	await attempt(command("git", ["merge-base", "--is-ancestor", wanted, "HEAD"], treeOf(ticket)), "the branch of the feature is not merged in");
 	await finish(ticket, feature);
 }
 
@@ -178,19 +198,31 @@ async function stop(error: unknown, number?: number): Promise<void> {
 	tell("stopped", number ? `Stopped at #${number}: ${problem}` : `Stopped: ${problem}`);
 }
 
-const numbers = process.argv.slice(2);
 const branches: string[] = [];
-const ready: number[] = [];
-async function deliverDue(): Promise<void> {
-	for (const number of toDeliver(await openTickets())) {
-		try {
-			const branch = await deliver(number);
-			if (!branch) continue;
-			branches.push(branch);
-			ready.push(number);
-		} catch (error) {
-			await stop(error, number);
-		}
+
+async function due(busy: number[]): Promise<Job[]> {
+	try {
+		const jobs = nextJobs(await waitingTickets(), await openTickets(), project.agent, busy, agentsAtOnce(root));
+		if (jobs.length) await alone("git", () => git("fetch", "-q", "--prune", "origin"));
+		return jobs;
+	} catch (error) {
+		await stop(error);
+		return [];
+	}
+}
+
+async function run({ number, review }: Job): Promise<void> {
+	try {
+		const branch = review
+			? await alone(`feature-${number}`, () => deliver(number))
+			: await build(await readTicket(number));
+		if (!branch) return;
+		branches.push(branch);
+		tell("ready", `Ready to review: #${number}`);
+	} catch (error) {
+		await stop(error, number);
+		// What could not be moved on the board is still due, it is not tried again right away.
+		await wait(LOOK_AT_BOARD);
 	}
 }
 
@@ -198,26 +230,10 @@ async function deliverDue(): Promise<void> {
 if (!take(lock)) process.exit();
 try {
 	await checkAccount();
-	await git("fetch", "-q", "--prune", "origin");
-	await deliverDue();
-	for (const number of numbers) {
-		const ticket = await readTicket(Number(number));
-		if (!mayStart(ticket, await openTickets(), project.agent)) continue;
-		try {
-			const branch = await build(ticket);
-			if (branch) {
-				branches.push(branch);
-				ready.push(ticket.number);
-			}
-		} catch (error) {
-			await stop(error, ticket.number);
-		}
-		await deliverDue();
-	}
+	await keepBusy(due, run, LOOK_AT_BOARD);
 } catch (error) {
 	await stop(error);
 } finally {
-	if (ready.length) tell("ready", `Ready to review: ${ready.map((number) => `#${number}`).join(", ")}`);
 	fs.rmSync(lock, { force: true });
 }
 await waitForMerges(branches);

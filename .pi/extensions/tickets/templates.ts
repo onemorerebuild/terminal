@@ -8,5 +8,9 @@ export const ticketTemplate = (type: string): Template => read(type === "Bug" ? 
 export const featureTemplate = (): Template => read("feature");
 export const pullRequestTemplate = (): Template => read("pull-request");
 
+const settings = (root: string) => JSON.parse(fs.readFileSync(path.join(root, ".pi/team/settings.json"), "utf8"));
+
 /** The model and how hard it thinks, for the review of a whole feature. */
-export const featureReviewModel = (root: string): string => JSON.parse(fs.readFileSync(path.join(root, ".pi/team/settings.json"), "utf8")).feature_review;
+export const featureReviewModel = (root: string): string => settings(root).feature_review;
+
+export const agentsAtOnce = (root: string): number => settings(root).agents_at_once;

@@ -1,12 +1,14 @@
 import assert from "node:assert/strict";
+import { spawn } from "node:child_process";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 import { test, type TestContext } from "node:test";
 import { featureTree, putIn, startOfTicket } from "./branches.ts";
 import { command, commentOf } from "./github.ts";
-import { columnId, deliveryOf, explain, featureText, fill, folderName, isForAgent, line, list, mayStart, orderChanges, readNews, readTemplate, section, toApprove, toBuild, toDeliver, toRefine, type Ticket, wrongBody, wrongDelivery, wrongFound, wrongNew, wrongOrder, wrongParts, wrongTitle, wrongToBuild, wrongUpdate } from "./rules.ts";
-import { featureReviewModel, featureTemplate, pullRequestTemplate, ticketTemplate } from "./templates.ts";
+import { columnId, deliveryOf, nextJobs, explain, featureText, fill, folderName, isForAgent, line, list, mayStart, orderChanges, readNews, readTemplate, section, toApprove, toBuild, toDeliver, toRefine, type Ticket, wrongBody, wrongDelivery, wrongFound, wrongNew, wrongOrder, wrongParts, wrongTitle, wrongToBuild, wrongUpdate } from "./rules.ts";
+import { keepBusy, oneAtATime } from "./schedule.ts";
+import { agentsAtOnce, featureReviewModel, featureTemplate, pullRequestTemplate, ticketTemplate } from "./templates.ts";
 
 test("a good text is not refused", () => {
 	assert.equal(wrongUpdate("Tabs open and close."), undefined);
@@ -407,4 +409,102 @@ test("a ticket says in its text that the user has to feel it", () => {
 
 test("the model of the review of a feature is a setting", () => {
 	assert.equal(featureReviewModel(path.resolve(import.meta.dirname, "../../..")), "anthropic/claude-opus-5-6:high");
+});
+
+const starts = (tickets: Ticket[], busy: number[], atOnce: number) => nextJobs(tickets, tickets, "me", busy, atOnce).map(({ number }) => number);
+
+test("what is not blocked starts while there is room, what others wait for first", () => {
+	const tickets = [approved(1), approved(2, [3], { feature: 10 }), approved(3, [], { feature: 10 }), approved(4, [9]), approved(5), approved(6)];
+	assert.deepEqual(starts(tickets, [], 3), [1, 3, 5]);
+	assert.deepEqual(starts(tickets, [1], 3), [3, 5]);
+	assert.deepEqual(starts(tickets, [1, 3, 5], 3), []);
+	assert.deepEqual(starts(tickets, [1, 3, 5], 2), []);
+});
+
+test("a review that waits goes before a new build, and both count for the limit", () => {
+	const tickets = [approved(1), built(2, 10), approved(3)];
+	assert.deepEqual(nextJobs(tickets, tickets, "me", [], 2), [{ number: 10, review: true }, { number: 1, review: false }]);
+	assert.deepEqual(starts(tickets, [10], 2), [1]);
+	assert.deepEqual(starts(tickets, [7], 1), []);
+	assert.deepEqual(starts(tickets, [], 1), [10]);
+});
+
+test("with one agent at once the tickets are built one after another", () => {
+	const tickets = [approved(3), approved(1), approved(2)];
+	assert.deepEqual(starts(tickets, [], 1), [3]);
+	assert.deepEqual(starts(tickets, [3], 1), []);
+});
+
+test("how many agents work at once is a setting", () => {
+	assert.equal(agentsAtOnce(path.resolve(import.meta.dirname, "../../..")), 3);
+});
+
+async function until(isTrue: () => boolean) {
+	for (let tries = 0; !isTrue(); tries++) {
+		assert.ok(tries < 500, "it did not happen");
+		await new Promise((done) => setTimeout(done, 10));
+	}
+}
+
+test("three programs run at the same time, one stops, and the fourth starts", async (context) => {
+	const folder = fs.mkdtempSync(path.join(os.tmpdir(), "tickets-"));
+	context.after(() => fs.rmSync(folder, { recursive: true }));
+	const file = (name: string) => path.join(folder, name);
+	const tickets = [1, 2, 3, 4].map((number) => approved(number));
+	const stopped: number[] = [];
+	const program = `touch "started-$0"; while [ ! -s "end-$0" ]; do sleep 0.01; done; exit "$(cat "end-$0")"`;
+	const all = keepBusy(
+		async (busy) => nextJobs(tickets, tickets, "me", busy, 3),
+		async ({ number }) => {
+			tickets[number - 1].status = "Building";
+			await command("sh", ["-c", program, String(number)], folder).catch(() => stopped.push(number));
+		},
+		10,
+	);
+	const end = (number: number, code: number) => fs.writeFileSync(file(`end-${number}`), `${code}\n`);
+	const started = () => [1, 2, 3, 4].filter((number) => fs.existsSync(file(`started-${number}`)));
+	await until(() => started().length === 3);
+	await new Promise((done) => setTimeout(done, 50));
+	assert.deepEqual(started(), [1, 2, 3]);
+	end(2, 1);
+	await until(() => started().length === 4);
+	assert.deepEqual(stopped, [2]);
+	for (const number of [1, 3, 4]) end(number, 0);
+	await all;
+});
+
+test("two processes that look at the same time start a ticket once", async (context) => {
+	const folder = fs.mkdtempSync(path.join(os.tmpdir(), "tickets-"));
+	context.after(() => fs.rmSync(folder, { recursive: true }));
+	const script = `
+		import * as fs from "node:fs";
+		import { take } from ${JSON.stringify(path.join(import.meta.dirname, "github.ts"))};
+		process.stdin.once("data", () => {
+			if (take("lock")) fs.appendFileSync("started", "1\\n");
+			process.stdout.write("looked");
+		});
+		process.stdout.write("ready");
+	`;
+	const windows = [1, 2].map(() => spawn("node", ["--input-type=module", "-e", script], { cwd: folder, stdio: ["pipe", "pipe", "inherit"] }));
+	context.after(() => windows.forEach((one) => one.kill()));
+	const said = () => Promise.all(windows.map((one) => new Promise((done) => one.stdout.once("data", done))));
+	await said();
+	const looked = said();
+	windows.forEach((one) => one.stdin.write("look"));
+	await looked;
+	assert.equal(fs.readFileSync(path.join(folder, "started"), "utf8"), "1\n");
+});
+
+test("work with the same name runs one after another, also after one that fails", async () => {
+	const alone = oneAtATime();
+	const order: string[] = [];
+	const work = (name: string, milliseconds: number) => async () => {
+		order.push(`start ${name}`);
+		await new Promise((done) => setTimeout(done, milliseconds));
+		order.push(`end ${name}`);
+		if (name === "a") throw new Error(name);
+	};
+	const all = await Promise.allSettled([alone("feature", work("a", 20)), alone("feature", work("b", 1)), alone("other", work("c", 1))]);
+	assert.deepEqual(all.map(({ status }) => status), ["rejected", "fulfilled", "fulfilled"]);
+	assert.deepEqual(order, ["start a", "start c", "end c", "end a", "start b", "end b"]);
 });
