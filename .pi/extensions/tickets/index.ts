@@ -4,12 +4,12 @@ import * as path from "node:path";
 import { StringEnum } from "@earendil-works/pi-ai";
 import { SessionManager, type ExtensionAPI, type ExtensionCommandContext, type SessionEntry } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
-import { checkAccount, closeAsSame, git, isAlive, isTaken, lock, logs, move, newBug, newTicket, openTickets, progressOf, project, putUnder, readTicket, refineLock, report, root, setDifficulty, signal, tell, tidy, trees, waitingTickets, writeBody, writeTicket } from "./github.ts";
+import { checkAccount, closeAsSame, git, isAlive, isTaken, lock, logs, move, newBug, newTicket, nextMilestone, openTickets, placeInColumn, progressOf, project, putUnder, readTicket, refineLock, report, root, sendBack, setDifficulty, setWaits, signal, tell, tidy, trees, waitingTickets, writeTicket, writeBody } from "./github.ts";
 import { addLine, closedQuestions, gitStatus, LINE_KINDS, linesOf, type Message, openQuestions, readLog, showLines } from "./progress.ts";
-import { changeQueue, finish, listQueue, offer, put, putRefused, readQueue, settle, startRound, takeFirst, type Item } from "./queue.ts";
-import { approvedFeatures, commentsText, explain, fill, FOR_LATER, hasQuestion, LABELS, line, list, type News, outsiderNote, readNews, refused, STATUSES, toApprove, toBuild, toDeliver, toRefine, WEIGHTS, withAnswer, wrongAnswer, findingsText, isSerious, wrongClose, wrongDelivery, wrongFound, wrongNew, wrongOrder, wrongParts, wrongResult, wrongUpdate } from "./rules.ts";
+import { addAgain, changeQueue, finish, listQueue, offer, put, putRefused, readQueue, settle, startRound, takeFirst, type Item } from "./queue.ts";
+import { approvedFeatures, commentsText, explain, fill, FOR_LATER, hasQuestion, LABELS, line, list, type News, outsiderNote, readNews, refused, STATUSES, toApprove, toBuild, toDeliver, toRefine, wrongBack, wrongClose, wrongDelivery, wrongFound, wrongNew, wrongOrder, wrongParts, wrongPlace, wrongToPlan, wrongUpdate, wrongWaits, WEIGHTS, findingsText, isSerious, wrongResult, withAnswer, wrongAnswer } from "./rules.ts";
+import { wrongTools, readNamedProfile } from "./profiles.ts";
 import { startHost } from "./host.ts";
-import { readNamedProfile, wrongTools } from "./profiles.ts";
 import { handoverTool, researchTool } from "./research.ts";
 import { difficultyNames, featureTemplate, pullRequestTemplate, queueTimes, refineAfterMinutes, ticketTemplate } from "./templates.ts";
 
@@ -160,7 +160,9 @@ function checkTools(pi: ExtensionAPI, wanted: string[]): void {
 	});
 }
 
-function refiningTools(pi: ExtensionAPI): void {
+const isPlanner = () => process.env.TICKET_ROLE === "plan";
+
+function readingTools(pi: ExtensionAPI): void {
 	pi.registerTool({
 		name: "ticket_list",
 		label: "List tickets",
@@ -168,7 +170,8 @@ function refiningTools(pi: ExtensionAPI): void {
 		promptSnippet: "One line for each open ticket",
 		parameters: Type.Object({ status: Type.Optional(StringEnum(STATUSES)) }),
 		async execute(_id, { status }) {
-			return answer(list(await openTickets(), project.agent, status));
+			const tickets = list(await openTickets(), project.agent, status);
+			return answer(isPlanner() ? `${tickets}\nNext milestone: ${await nextMilestone()}` : tickets);
 		},
 	});
 
@@ -180,9 +183,16 @@ function refiningTools(pi: ExtensionAPI): void {
 		parameters: Type.Object({ number: Type.Integer() }),
 		async execute(_id, { number }) {
 			const ticket = await readTicket(number);
-			return answer(`#${number} ${ticket.status} ${ticket.title}${outsiderNote(ticket.author, project.agent)}\n\n${ticket.body}${commentsText(ticket.comments, project.agent)}`);
+			const waits = ticket.blockers.map((other) => `#${other}`).join(", ") || "nothing";
+			const place = `Waits for ${waits}.${ticket.feature ? ` Under #${ticket.feature}.` : ""}`;
+			return answer(`#${number} ${ticket.status} ${ticket.title}${outsiderNote(ticket.author, project.agent)}\n${place}\n\n${ticket.body}${commentsText(ticket.comments, project.agent)}`);
 		},
 	});
+}
+
+function refiningTools(pi: ExtensionAPI): void {
+	readingTools(pi);
+	placingTools(pi);
 
 	pi.registerTool({
 		name: "ticket_new",
@@ -216,7 +226,10 @@ function refiningTools(pi: ExtensionAPI): void {
 			return answer(`#${number} is in Refined.`);
 		},
 	});
+}
 
+/** What the refiner and the planner both change without the text. */
+function placingTools(pi: ExtensionAPI): void {
 	pi.registerTool({
 		name: "ticket_difficulty",
 		label: "Change the difficulty of a ticket",
@@ -224,6 +237,7 @@ function refiningTools(pi: ExtensionAPI): void {
 		promptSnippet: "Change the difficulty of a ticket",
 		parameters: Type.Object({ number: Type.Integer(), difficulty: difficultyType() }),
 		async execute(_id, { number, difficulty }) {
+			if (isPlanner()) refuse(wrongToPlan(number, await openTickets()));
 			await checkAccount();
 			await setDifficulty(number, difficulty);
 			return answer(`#${number} is ${difficulty}.`);
@@ -239,10 +253,58 @@ function refiningTools(pi: ExtensionAPI): void {
 		async execute(_id, { number, part_of }) {
 			const tickets = await openTickets();
 			const { blockers } = await readTicket(number);
-			refuse(wrongOrder(number, blockers, part_of, tickets));
+			refuse((isPlanner() ? wrongToPlan(number, tickets) : undefined) ?? wrongOrder(number, blockers, part_of, tickets));
 			await checkAccount();
 			await putUnder(number, part_of);
 			return answer(part_of === undefined ? `#${number} is in no feature.` : `#${number} is under #${part_of}.`);
+		},
+	});
+}
+
+function planningTools(pi: ExtensionAPI): void {
+	readingTools(pi);
+	placingTools(pi);
+
+	pi.registerTool({
+		name: "ticket_waits",
+		label: "Change what a ticket waits for",
+		description: "Change only what a ticket waits for. waits_for is the full list of the tickets that must be built first: what you leave out is removed, empty removes all. The text and the column stay.",
+		promptSnippet: "Change what a ticket waits for",
+		parameters: Type.Object({ number: Type.Integer(), waits_for: Type.Array(Type.Integer()) }),
+		async execute(_id, { number, waits_for }) {
+			refuse(wrongWaits(number, waits_for, await openTickets()));
+			await checkAccount();
+			await setWaits(number, waits_for);
+			return answer(`The waits of #${number} are changed.`);
+		},
+	});
+
+	pi.registerTool({
+		name: "ticket_place",
+		label: "Order a column of the board",
+		description: "Put tickets of one column of the board in this order, from the top of the column. What you leave out stays below them. The text and the column stay.",
+		promptSnippet: "Set the order of tickets in their column",
+		parameters: Type.Object({ numbers: Type.Array(Type.Integer()) }),
+		async execute(_id, { numbers }) {
+			refuse(wrongPlace(numbers, await openTickets()));
+			await checkAccount();
+			await placeInColumn(numbers);
+			return answer(`In this order: ${numbers.map((number) => `#${number}`).join(", ")}.`);
+		},
+	});
+
+	pi.registerTool({
+		name: "ticket_back",
+		label: "Give a ticket back to the refiner",
+		description: "Move a ticket that is not clear or too big back to Next. reason says what is wrong and what you propose, at most 300 words. The refiner gets it in its next round.",
+		promptSnippet: "Give an unclear or too big ticket back to the refiner",
+		parameters: Type.Object({ number: Type.Integer(), reason: Type.String() }),
+		async execute(_id, { number, reason }) {
+			refuse(wrongBack(number, reason, await openTickets()));
+			await checkAccount();
+			await sendBack(number, reason.trim());
+			changeQueue(queueFile, (queue) => addAgain(queue, number));
+			return answer(`#${number} is in Next.`);
 		},
 	});
 }
@@ -489,6 +551,10 @@ export default function (pi: ExtensionAPI) {
 		closeTool(pi);
 		logTools(pi);
 		return researchTool(pi);
+	}
+	if (process.env.TICKET_ROLE === "plan") {
+		checkTools(pi, process.env.TICKET_TOOLS?.split(",") ?? []);
+		return planningTools(pi);
 	}
 	const number = Number(process.env.TICKET);
 	if (number) {

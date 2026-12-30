@@ -44,6 +44,12 @@ export function startRound(queue: Queue, inNext: number[], now: number, afterMin
 	return inNext;
 }
 
+/** A ticket that goes back to Next is new there, also when no window saw it leave. */
+export function addAgain(queue: Queue, number: number): void {
+	queue.inNext = queue.inNext.filter((other) => other !== number);
+	queue.given = queue.given.filter((other) => other !== number);
+}
+
 export function putRefused(queue: Queue, refused: { number: number; text: string }[], now: number): void {
 	for (const { number, text } of refused.filter(({ text }) => !queue.refused.includes(text)))
 		put(queue, { kind: "refused", text, tickets: [number] }, now);

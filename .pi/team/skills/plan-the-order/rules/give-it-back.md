@@ -2,7 +2,7 @@
 
 While ordering you see that a ticket is too big, asks too much, or that two would not collide if one did less. Changing that is deciding what gets built, and the user read and approved another text. The refiner writes what a ticket asks, you order.
 
-So give it back: say which ticket, what you saw, and what you propose. Order it as it is written now.
+So give it back, with `ticket_back` when you have it and otherwise in your list: say which ticket, what you saw, and what you propose. Order it as it is written now.
 
 ## Wrong
 
@@ -17,4 +17,4 @@ The user approves #982 without the thing that was asked, or does not see that #9
 ## Check yourself
 
 - [ ] When you wrote a wait, is every part of the ticket the same word for word, and its difficulty, label and feature too?
-- [ ] Is everything you would change in a ticket in your list for the refiner instead?
+- [ ] Is everything you would change in a ticket given back to the refiner instead?

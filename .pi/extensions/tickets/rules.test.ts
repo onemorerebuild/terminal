@@ -7,14 +7,14 @@ import * as path from "node:path";
 import { test, type TestContext } from "node:test";
 import { changedBy, featureTree, keep, putIn, startOfTicket, takeOut } from "./branches.ts";
 import { command, commentOf } from "./github.ts";
+import { handoverText, wrongHandover, columnId, commentsText, ticketFile, deliveryOf, nextJobs, explain, featureText, fill, folderName, line, list, mayStart, orderChanges, readNews, readTemplate, section, toApprove, toBuild, toDeliver, toRefine, wrongClose, hasQuestion, type Ticket, wrongBody, wrongDelivery, wrongFound, wrongNew, wrongOrder, wrongParts, wrongTitle, wrongToBuild, wrongUpdate, hasText, refused, resultWithoutReview, wrongBack, wrongPlace, wrongToPlan, wrongWaits, ticketOfFinding, wrongResult, isSerious, type Finding, withAnswer, wrongAnswer } from "./rules.ts";
 import { startHost } from "./host.ts";
-import { handoverText, wrongHandover, columnId, commentsText, ticketFile, deliveryOf, nextJobs, explain, featureText, fill, folderName, line, list, mayStart, orderChanges, readNews, readTemplate, section, toApprove, toBuild, toDeliver, toRefine, wrongClose, hasQuestion, type Ticket, withAnswer, wrongAnswer, wrongBody, wrongDelivery, wrongFound, wrongNew, wrongOrder, wrongParts, wrongTitle, wrongToBuild, wrongUpdate, hasText, refused, resultWithoutReview, ticketOfFinding, wrongResult, isSerious, type Finding } from "./rules.ts";
 import { buildAndReview, builderPrompt, featureReviewPrompt, newLoop, reviewPrompt, type Loop } from "./loop.ts";
 import { addLine, closedQuestions, gitStatus, linesOf, openQuestions, readLog, showLines, type Draft, type Source } from "./progress.ts";
 import { agentArgs, BUILD_PROMPT, readNamedProfile, readProfile, toolProblemIn, wrongTools } from "./profiles.ts";
-import { changeQueue, finish, offer, put, putRefused, readQueue, settle, startRound, takeFirst, type Moment, type Queue } from "./queue.ts";
-import { keepBusy, oneAtATime } from "./schedule.ts";
-import { agentsAtOnce, difficultyModels, difficultyNames, featureReviewModel, featureTemplate, oneHigher, pullRequestTemplate, queueTimes, refineAfterMinutes, ticketTemplate } from "./templates.ts";
+import { addAgain, changeQueue, finish, offer, put, putRefused, readQueue, settle, startRound, takeFirst, type Moment, type Queue } from "./queue.ts";
+import { keepBusy, oneAtATime, runRound } from "./schedule.ts";
+import { agentsAtOnce, difficultyModels, difficultyNames, featureReviewModel, featureTemplate, pullRequestTemplate, queueTimes, refineAfterMinutes, ticketTemplate, oneHigher } from "./templates.ts";
 
 test("a good text is not refused", () => {
 	assert.equal(wrongUpdate("Tabs open and close."), undefined);
@@ -855,6 +855,136 @@ test("the refiner is a profile with the text of its ticket, after the part for e
 	assert.equal(profile.text, `${everyone}\n\n${REFINER}`);
 	assert.equal(profile.model, "anthropic/claude-opus-5-6:medium");
 	assert.deepEqual(profile.skills, ["write-tickets"]);
+});
+
+const PLANNER = `# Your work
+
+You make sure that the work can go on, and in the right order. Builders follow
+what you write down without looking back.
+
+You look at all tickets that are not done, and not only at the new ones. A
+ticket waits for another one when it needs what the other makes, or when both
+change the same piece of code. You check that in the code, not in the titles.
+
+A wait that is not needed is as wrong as one that is missing: it keeps a builder
+still for nothing. So you also take waits away.
+
+The refiner makes the features. You move a ticket to another one when the user
+can only try them together. What stands alone stays alone.
+
+You check if the difficulty is right. You do not change what a ticket asks. When
+it is not clear or too big, it goes back to the refiner, with the reason.
+
+# What happens around you
+
+You start by yourself after the refiner. The tool refuses a circle. After you
+the user reads and approves, and then the builders take what is not blocked,
+from top to bottom. You do not approve and do not start anything.`;
+
+test("the planner is a profile with the text of its ticket, after the part for everyone", () => {
+	const root = path.resolve(import.meta.dirname, "../../..");
+	const everyone = fs.readFileSync(path.join(root, ".pi/team/profiles/everyone.md"), "utf8").trim();
+	const profile = readProfile(root, "plan");
+	assert.equal(profile.text, `${everyone}\n\n${PLANNER}`);
+	assert.equal(profile.model, "anthropic/claude-opus-5-6:medium");
+	assert.deepEqual(profile.skills, ["plan-the-order"]);
+});
+
+test("the planner only gets the tools for the order", async (context) => {
+	const planner = await toolsOfRole(context, { TICKET_ROLE: "plan" });
+	const { tools } = readProfile(path.resolve(import.meta.dirname, "../../.."), "plan");
+	assert.deepEqual([...planner].sort(), ["ticket_back", "ticket_difficulty", "ticket_feature", "ticket_list", "ticket_place", "ticket_read", "ticket_waits"]);
+	assert.deepEqual(tools.filter((tool) => !["read", "grep", "find", "ls"].includes(tool)).sort(), [...planner].sort());
+});
+
+const inColumn = (number: number, status: string, blockers: number[] = [], feature?: number) => ({ number, status, blockers, feature });
+
+test("a circle is refused, also with the tool that only changes the order", () => {
+	const tickets = [inColumn(1, "Refined"), inColumn(2, "Refined", [1]), inColumn(3, "Approved", [2])];
+	assert.match(wrongWaits(1, [3], tickets)!, /wait for itself/);
+	assert.equal(wrongWaits(3, [1], tickets), undefined);
+});
+
+test("a ticket that is being built is not changed", () => {
+	const tickets = [inColumn(1, "Building"), inColumn(2, "Testing"), inColumn(3, "Refined"), inColumn(4, "Approved")];
+	for (const number of [1, 2]) {
+		assert.match(wrongToPlan(number, tickets)!, /not changed/);
+		assert.match(wrongWaits(number, [3], tickets)!, /not changed/);
+		assert.match(wrongPlace([3, number], tickets)!, /not changed/);
+		assert.match(wrongBack(number, "Too big.", tickets)!, /not changed/);
+	}
+	assert.equal(wrongWaits(3, [1], tickets), undefined);
+	assert.equal(wrongPlace([3], tickets), undefined);
+	assert.match(wrongPlace([3, 4], tickets)!, /one column/);
+	assert.equal(wrongBack(4, "Too big.", tickets), undefined);
+	assert.match(wrongBack(4, " ", tickets)!, /empty/);
+});
+
+test("a ticket that goes back to Next starts a new round, also when no window saw it leave", () => {
+	const queue = queueWith();
+	startRound(queue, [7], 0, 15, false);
+	assert.deepEqual(startRound(queue, [7], 15 * MINUTE, 15, false), [7]);
+	addAgain(queue, 7);
+	assert.equal(startRound(queue, [7], 20 * MINUTE, 15, false), undefined);
+	assert.deepEqual(startRound(queue, [7], 35 * MINUTE, 15, false), [7]);
+});
+
+async function roundOf(statusAfterRefiner: string[], planner: () => void = () => {}) {
+	let tickets = statusAfterRefiner.map((_status, index) => ({ number: index + 1, status: "Next" }));
+	const happened: string[] = [];
+	const queue = queueWith();
+	await runRound(tickets.map(({ number }) => number), {
+		refine: async () => {
+			happened.push("refiner");
+			tickets = statusAfterRefiner.map((status, index) => ({ number: index + 1, status }));
+		},
+		plan: async () => {
+			happened.push("planner");
+			planner();
+		},
+		tickets: async () => tickets,
+		refineLog: "refine.log",
+		tell: (kind, text, numbers) => {
+			happened.push(kind);
+			put(queue, { kind, text, tickets: numbers }, 0);
+		},
+	});
+	return { happened, queue };
+}
+
+test("the message that a round is ready comes once, after the planner", async (context) => {
+	context.mock.method(console, "error", () => {});
+	const { happened, queue } = await roundOf(["Refined", "Refined"]);
+	assert.deepEqual(happened, ["refiner", "planner", "approve"]);
+	assert.deepEqual(queue.items.map(({ text, tickets }) => [text, tickets]), [["Ready to read in Refined: #1, #2", [1, 2]]]);
+
+	assert.deepEqual((await roundOf(["Refined", "Next"])).happened, ["refiner", "stopped", "planner", "approve"]);
+	assert.deepEqual((await roundOf(["Next"])).happened, ["refiner", "stopped"]);
+	const stopped = await roundOf(["Refined"], () => {
+		throw new Error("no model");
+	});
+	assert.deepEqual(stopped.happened, ["refiner", "planner", "stopped", "approve"]);
+});
+
+test("what the refiner made itself is ready to read too, and what was in Refined already is not told again", async () => {
+	const told: string[] = [];
+	let tickets = [{ number: 1, status: "Next" }, { number: 2, status: "Refined" }];
+	const round = {
+		plan: async () => void told.push("planner"),
+		tickets: async () => tickets,
+		refineLog: "refine.log",
+		tell: (_kind: string, text: string) => void told.push(text),
+	};
+	await runRound([1], {
+		...round,
+		refine: async () => void (tickets = [{ number: 1, status: "Refined" }, { number: 2, status: "Refined" }, { number: 3, status: "Refined" }]),
+	});
+	assert.deepEqual(told, ["planner", "Ready to read in Refined: #1, #3"]);
+
+	told.length = 0;
+	tickets = [{ number: 1, status: "Next" }, { number: 2, status: "Refined" }];
+	await runRound([1], { ...round, refine: async () => void (tickets = [{ number: 2, status: "Refined" }]) });
+	assert.deepEqual(told, ["planner"]);
 });
 
 /** pi gives these packages to an extension, a test does not have them. */

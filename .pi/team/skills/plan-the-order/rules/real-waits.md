@@ -12,7 +12,7 @@ Nothing is written. Both are approved and start together. The builder of #922 ma
 
 ## Right
 
-> #922 uses `[bell] sound`, which #921 makes: `ticket_refine` #922 with `waits_for: [921]`, its text copied unchanged.
+> #922 uses `[bell] sound`, which #921 makes: `ticket_waits` #922 with `waits_for: [921]`.
 
 ## Check yourself
 
