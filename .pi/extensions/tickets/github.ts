@@ -93,13 +93,15 @@ const STATUS = `projectItems(first: 5) { nodes { id project { number } fieldValu
 const card = (issue: any) => issue.projectItems.nodes.find((item: any) => item.project.number === project.board);
 
 const BLOCKERS = "blockedBy(first: 50) { nodes { number state } }";
+const FEATURE = "parent { number } subIssues { totalCount }";
+const featureOf = (issue: any) => ({ feature: issue.parent?.number, isFeature: issue.subIssues.totalCount > 0 });
 const openBlockers = (issue: any): number[] =>
 	issue.blockedBy.nodes.filter((other: any) => other.state === "OPEN").map((other: any) => other.number);
 
 export async function openTickets(): Promise<Ticket[]> {
 	const data = await query(
 		`{ repository(owner: "${project.owner}", name: "${project.repo}") { issues(states: OPEN, first: 100, orderBy: { field: CREATED_AT, direction: ASC }) {
-			nodes { number title author { login } labels(first: 20) { nodes { name } } issueType { name } ${BLOCKERS} ${STATUS} } } } }`,
+			nodes { number title author { login } labels(first: 20) { nodes { name } } issueType { name } ${BLOCKERS} ${FEATURE} ${STATUS} } } } }`,
 	);
 	return data.repository.issues.nodes.map((issue: any) => ({
 		number: issue.number,
@@ -108,6 +110,7 @@ export async function openTickets(): Promise<Ticket[]> {
 		label: issue.labels.nodes[0]?.name ?? "-",
 		type: issue.issueType?.name ?? "-",
 		blockers: openBlockers(issue),
+		...featureOf(issue),
 		status: card(issue)?.fieldValueByName?.name ?? "-",
 	}));
 }
@@ -124,12 +127,12 @@ export async function waitingTickets(): Promise<Ticket[]> {
 	return numbers.flatMap((number) => tickets.filter((ticket) => ticket.number === number));
 }
 
-export type FullTicket = { number: number; title: string; body: string; type: string; author: string; status: string; blockers: number[] };
+export type FullTicket = { number: number; title: string; body: string; type: string; author: string; status: string; blockers: number[]; feature?: number; isFeature: boolean };
 
 export async function readTicket(number: number): Promise<FullTicket> {
 	const data = await query(
 		`query($number: Int!) { repository(owner: "${project.owner}", name: "${project.repo}") { issue(number: $number) {
-			title body author { login } issueType { name } ${BLOCKERS} ${STATUS} } } }`,
+			title body author { login } issueType { name } ${BLOCKERS} ${FEATURE} ${STATUS} } } }`,
 		{ number },
 	);
 	const issue = data.repository.issue;
@@ -141,6 +144,7 @@ export async function readTicket(number: number): Promise<FullTicket> {
 		author: issue.author?.login ?? "unknown",
 		status: card(issue)?.fieldValueByName?.name ?? "-",
 		blockers: openBlockers(issue),
+		...featureOf(issue),
 	};
 }
 
@@ -195,8 +199,33 @@ async function allBlockers(number: number): Promise<number[]> {
 	return data.repository.issue.blockedBy.nodes.map((other: any) => other.number);
 }
 
+async function idOf(number: number): Promise<{ id: string; parent: { id: string; number: number } | null }> {
+	const data = await query(
+		`query($number: Int!) { repository(owner: "${project.owner}", name: "${project.repo}") { issue(number: $number) { id parent { id number } } } }`,
+		{ number },
+	);
+	return data.repository.issue;
+}
+
+/** Puts a ticket under a feature, or takes it out of its feature. */
+export async function putUnder(number: number, feature: number | undefined): Promise<void> {
+	const { id, parent } = await idOf(number);
+	if (parent?.number === feature) return;
+	if (feature === undefined) {
+		await query(
+			`mutation($feature: ID!, $ticket: ID!) { removeSubIssue(input: { issueId: $feature, subIssueId: $ticket }) { issue { number } } }`,
+			{ feature: parent!.id, ticket: id },
+		);
+	} else {
+		await query(
+			`mutation($feature: ID!, $ticket: ID!) { addSubIssue(input: { issueId: $feature, subIssueId: $ticket, replaceParent: true }) { issue { number } } }`,
+			{ feature: (await idOf(feature)).id, ticket: id },
+		);
+	}
+}
+
 /** The milestone is the first one that is still open. */
-export async function writeTicket(number: number, body: string, label: string, waitsFor: number[]): Promise<void> {
+export async function writeTicket(number: number, body: string, label: string, waitsFor: number[], partOf: number | undefined): Promise<void> {
 	const { added, removed } = orderChanges(await allBlockers(number), waitsFor);
 	const milestone = await gh("api", `repos/${REPO}/milestones`, "--jq", ".[0].title");
 	await gh(
@@ -204,6 +233,7 @@ export async function writeTicket(number: number, body: string, label: string, w
 		...added.flatMap((other) => ["--add-blocked-by", String(other)]),
 		...removed.flatMap((other) => ["--remove-blocked-by", String(other)]),
 	);
+	await putUnder(number, partOf);
 	await move(number, "Refined");
 }
 

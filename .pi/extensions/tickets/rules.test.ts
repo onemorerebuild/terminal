@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { columnId, explain, fill, folderName, isForAgent, line, list, mayStart, orderChanges, readNews, readTemplate, toBuild, toRefine, type Ticket, wrongBody, wrongFound, wrongNew, wrongOrder, wrongParts, wrongTitle, wrongToBuild, wrongUpdate } from "./rules.ts";
-import { pullRequestTemplate, ticketTemplate } from "./templates.ts";
+import { featureTemplate, pullRequestTemplate, ticketTemplate } from "./templates.ts";
 
 test("a good text is not refused", () => {
 	assert.equal(wrongUpdate("Tabs open and close."), undefined);
@@ -130,9 +130,57 @@ test("news that is not understood is not lost", () => {
 
 test("a ticket never waits for itself", () => {
 	const tickets = [{ number: 1, blockers: [2] }, { number: 2, blockers: [3] }, { number: 3, blockers: [] }];
-	assert.equal(wrongOrder(1, [2, 3], tickets), undefined);
-	assert.match(wrongOrder(3, [3], tickets)!, /wait for itself/);
-	assert.match(wrongOrder(3, [1], tickets)!, /wait for itself/);
+	assert.equal(wrongOrder(1, [2, 3], undefined, tickets), undefined);
+	assert.match(wrongOrder(3, [3], undefined, tickets)!, /wait for itself/);
+	assert.match(wrongOrder(3, [1], undefined, tickets)!, /wait for itself/);
+});
+
+test("a circle through a feature is refused", () => {
+	const tickets = [approved(10, [], { isFeature: true }), approved(1, [], { feature: 10 }), approved(2, [], { feature: 10 }), approved(3, [10])];
+	assert.match(wrongOrder(1, [3], 10, tickets)!, /wait for itself/);
+	assert.match(wrongOrder(1, [10], 10, tickets)!, /wait for itself/);
+	assert.equal(wrongOrder(1, [2], 10, tickets), undefined);
+	const outside = [approved(10), approved(3, [10]), approved(4, [3])];
+	assert.match(wrongOrder(4, [3], 10, outside)!, /#10 would wait for itself/);
+	const two = [approved(10), approved(20), approved(1, [20], { feature: 10 }), approved(2, [], { feature: 20 })];
+	assert.match(wrongOrder(2, [10], 20, two)!, /wait for itself/);
+});
+
+test("there is only one level of features", () => {
+	const tickets = [approved(10, [], { isFeature: true }), approved(1, [], { feature: 10 }), approved(2), approved(20, [], { isFeature: true })];
+	assert.equal(wrongOrder(2, [], 10, tickets), undefined);
+	assert.match(wrongOrder(2, [], 1, tickets)!, /#1 is under #10/);
+	assert.match(wrongOrder(20, [], 10, tickets)!, /#20 has tickets under it/);
+	assert.match(wrongOrder(2, [], 2, tickets)!, /under itself/);
+	assert.equal(wrongOrder(20, [], undefined, tickets), undefined);
+});
+
+test("the text of a feature is made from its template", () => {
+	const featureParts = { Why: "It is slow.", Choices: "None", "Not included": "None", "To try": "1. Start it." };
+	assert.equal(wrongParts(featureTemplate(), parts(featureParts)), undefined);
+	assert.equal(fill(featureTemplate(), parts(featureParts)), "## Why\n\nIt is slow.\n\n## Choices\n\nNone\n\n## Not included\n\nNone\n\n## To try\n\n1. Start it.");
+	assert.match(wrongParts(featureTemplate(), parts(featureParts).slice(0, 3))!, /"To try" is missing/);
+	assert.match(explain(featureTemplate()), /^At most 1600 words\./);
+});
+
+test("an approved feature is not given to a builder", () => {
+	const tickets = [approved(10, [], { isFeature: true }), approved(1, [], { feature: 10 }), approved(2, [10])];
+	assert.deepEqual(toBuild(tickets, "me"), [1]);
+	assert.equal(mayStart(tickets[0], [], "me"), false);
+	assert.match(wrongToBuild(tickets[0], "me")!, /is a feature/);
+});
+
+test("the list shows tickets under their feature", () => {
+	const tickets = [
+		approved(1, [], { feature: 10 }),
+		approved(2),
+		approved(10, [], { isFeature: true, status: "Backlog" }),
+		approved(3, [1, 2], { feature: 10 }),
+		approved(4, [], { feature: 10, status: "Ideas" }),
+	];
+	const under = "#10 Backlog Feature core  (waits for #2)\n  #1 Approved Feature core \n  #3 Approved Feature core  (waits for #1, #2)";
+	assert.equal(list(tickets, "me"), `#2 Approved Feature core \n${under}\nIdeas: 1, Backlog: 1`);
+	assert.equal(list(tickets, "me", "Approved"), `#2 Approved Feature core \n${under}`);
 });
 
 test("only what changes in the order is sent to GitHub", () => {

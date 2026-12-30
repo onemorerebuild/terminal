@@ -21,6 +21,7 @@ Tickets are issues on GitHub. Their status is the column on the [board](https://
 - Does not check pull requests, that is for the review agent.
 - Uses the `ticket_` tools, never `gh`. The templates are in `.pi/extensions/tickets/templates`, with their limits. The user can change them.
 - Makes a ticket in Ideas for what it notices along the way. What it finds or measures goes in the ticket right away, not only in the chat.
+- Works out small bugs together in one round. Then the user decides which go in one feature, and which stay without one.
 - Builds nothing. Agents build everything, also `.pi`, `tools` and this file.
 - Writes the handoff in the chat: only what the user has to try, and a gotcha if there is one.
 
