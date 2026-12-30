@@ -56,7 +56,7 @@ impl Keyboard {
         if self.program_takes_newer_codes()? {
             self.encode_as_pressed(press)
         } else {
-            self.encode_as_pressed(&without_unknown_modifiers(press))
+            self.encode_as_pressed(&with_old_code(press))
         }
     }
 
@@ -102,10 +102,18 @@ impl Keyboard {
     }
 }
 
-// Without the newer codes, only the combinations with an old code keep shift or ctrl.
-fn without_unknown_modifiers(press: &KeyPress) -> KeyPress {
+// Without the newer codes, ctrl-i is tab and ctrl-m is enter,
+// and only the combinations with an old code keep shift or ctrl.
+fn with_old_code(press: &KeyPress) -> KeyPress {
+    let only_control = press.control && !press.alt && !press.shift && !press.platform;
+    let unmodified = |key: &str| KeyPress {
+        key: key.into(),
+        ..KeyPress::default()
+    };
     let mut plain = press.clone();
     match press.key.as_str() {
+        "i" if only_control => return unmodified("tab"),
+        "m" if only_control => return unmodified("enter"),
         "enter" | "escape" => (plain.shift, plain.control) = (false, false),
         "tab" => (plain.shift, plain.control) = (press.shift && !press.alt, false),
         "backspace" => plain.shift = false,
