@@ -17,6 +17,7 @@
     pkgs.libxkbcommon
     pkgs.cage
     pkgs.wtype
+    pkgs.nodejs
     inputs.ghostty.packages.${pkgs.stdenv.system}.libghostty-vt
   ];
 
@@ -51,12 +52,6 @@
   scripts.hidden.exec = ''
     WLR_BACKENDS=headless WLR_LIBINPUT_NO_DEVICES=1 exec cage -- "$@"
   '';
-  scripts.chain.exec = ''
-    nohup setsid "$DEVENV_ROOT/tools/chain.sh" "$@" > /tmp/chain.out 2>&1 < /dev/null &
-    sleep 2
-    cat /tmp/chain.out
-  '';
-  scripts.finish.exec = ''"$DEVENV_ROOT/tools/finish.sh" "$@"'';
   scripts.hello.exec = ''
     echo hello from $GREET
   '';
@@ -74,7 +69,11 @@
   # };
 
   # https://devenv.sh/tests/
-  enterTest = "cargo test --workspace";
+  enterTest = ''
+    cargo test --workspace || exit 1
+    # Builders do not see the ticket tools.
+    if [ -d .pi ]; then node --test .pi/extensions/tickets/rules.test.ts; fi
+  '';
 
   # https://devenv.sh/git-hooks/
   # git-hooks.hooks.shellcheck.enable = true;

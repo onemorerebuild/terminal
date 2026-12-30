@@ -1,0 +1,179 @@
+import { execFile } from "node:child_process";
+import * as fs from "node:fs";
+import * as os from "node:os";
+import * as path from "node:path";
+import { promisify } from "node:util";
+import type { Status, Ticket } from "./rules.ts";
+
+/** The only place that says who the agents are on GitHub. */
+export const project = {
+	owner: "onemorerebuild",
+	repo: "terminal",
+	board: 1,
+	agent: "AfterTheLastRebuild",
+	email: "after@thelastrebuild.net",
+	reviewer: "AfterTheLastRebuild",
+};
+const REPO = `${project.owner}/${project.repo}`;
+
+export const root = path.resolve(import.meta.dirname, "../../..");
+export const trees = path.join(os.homedir(), ".worktrees", project.repo);
+export const logs = path.join(trees, "logs");
+export const signal = path.join(logs, "signal");
+
+const run = promisify(execFile);
+
+export async function command(program: string, args: string[], cwd = root): Promise<string> {
+	const running = run(program, args, { cwd, maxBuffer: 64 * 1024 * 1024 });
+	running.child.stdin?.end();
+	return (await running).stdout.trim();
+}
+const gh = (...args: string[]) => command("gh", args);
+export const git = (...args: string[]) => command("git", args);
+
+async function query(text: string, values: Record<string, string | number> = {}): Promise<any> {
+	const fields = Object.entries(values).flatMap(([name, value]) => [
+		typeof value === "number" ? "-F" : "-f",
+		`${name}=${value}`,
+	]);
+	return JSON.parse(await gh("api", "graphql", "-f", `query=${text}`, ...fields)).data;
+}
+
+export async function checkAccount(): Promise<void> {
+	const login = await gh("api", "user", "--jq", ".login");
+	const email = await git("config", "user.email");
+	if (login !== project.agent || email !== project.email)
+		throw new Error(`Wrong account: GitHub is ${login}, git is ${email}.`);
+}
+
+const STATUS = `projectItems(first: 5) { nodes { id project { number } fieldValueByName(name: "Status") { ... on ProjectV2ItemFieldSingleSelectValue { name } } } }`;
+const card = (issue: any) => issue.projectItems.nodes.find((item: any) => item.project.number === project.board);
+
+export async function openTickets(): Promise<Ticket[]> {
+	const data = await query(
+		`{ repository(owner: "${project.owner}", name: "${project.repo}") { issues(states: OPEN, first: 100, orderBy: { field: CREATED_AT, direction: ASC }) {
+			nodes { number title author { login } labels(first: 1) { nodes { name } } ${STATUS} } } } }`,
+	);
+	return data.repository.issues.nodes.map((issue: any) => ({
+		number: issue.number,
+		title: issue.title,
+		author: issue.author?.login ?? "unknown",
+		label: issue.labels.nodes[0]?.name ?? "-",
+		status: card(issue)?.fieldValueByName?.name ?? "-",
+	}));
+}
+
+export type FullTicket = { number: number; title: string; body: string; author: string; status: string; blockers: number[] };
+
+export async function readTicket(number: number): Promise<FullTicket> {
+	const data = await query(
+		`query($number: Int!) { repository(owner: "${project.owner}", name: "${project.repo}") { issue(number: $number) {
+			title body author { login } blockedBy(first: 50) { nodes { number state } } ${STATUS} } } }`,
+		{ number },
+	);
+	const issue = data.repository.issue;
+	return {
+		number,
+		title: issue.title,
+		body: issue.body,
+		author: issue.author?.login ?? "unknown",
+		status: card(issue)?.fieldValueByName?.name ?? "-",
+		blockers: issue.blockedBy.nodes.filter((other: any) => other.state === "OPEN").map((other: any) => other.number),
+	};
+}
+
+export async function move(number: number, status: Status): Promise<void> {
+	const url = `https://github.com/${REPO}/issues/${number}`;
+	const board = [String(project.board), "--owner", project.owner, "--format", "json"];
+	const item = await gh("project", "item-add", ...board, "--url", url, "--jq", ".id");
+	const id = await gh("project", "view", ...board, "--jq", ".id");
+	const field = JSON.parse(
+		await gh("project", "field-list", ...board, "--jq", '.fields[] | select(.name == "Status")'),
+	);
+	const option = field.options.find((option: any) => option.name === status).id;
+	await gh(
+		...["project", "item-edit", "--id", item, "--project-id", id],
+		...["--field-id", field.id, "--single-select-option-id", option],
+	);
+}
+
+export async function newTicket(title: string, type: string): Promise<number> {
+	const url = await gh("issue", "create", "-R", REPO, "--title", title, "--body", "", "--type", type);
+	const number = Number(url.split("/").pop());
+	await move(number, "Ideas");
+	return number;
+}
+
+/** The milestone is the first one that is still open. */
+export async function writeTicket(number: number, body: string, label: string): Promise<void> {
+	const milestone = await gh("api", `repos/${REPO}/milestones`, "--jq", ".[0].title");
+	await gh("issue", "edit", String(number), "-R", REPO, "--body", body, "--add-label", label, "--milestone", milestone);
+	await move(number, "Refine");
+}
+
+export type Progress = { comment?: number; branch?: string; build?: string; review?: string; problem?: string; last?: string };
+
+export const progressOf = (number: number): Progress => {
+	const file = path.join(logs, `${number}.json`);
+	return fs.existsSync(file) ? JSON.parse(fs.readFileSync(file, "utf8")) : {};
+};
+
+/** A ticket has one comment of the agents, which is edited. */
+export async function report(number: number, news: Progress): Promise<void> {
+	const progress = { ...progressOf(number), ...news };
+	const lines = [
+		progress.last,
+		progress.problem && `**Stopped:** ${progress.problem}`,
+		`Branch \`${progress.branch}\`, sessions ${[progress.build, progress.review].filter(Boolean).map((name) => `\`${name}\``).join(" and ")}`,
+	];
+	const body = lines.filter(Boolean).join("\n\n");
+	if (progress.comment) {
+		await gh("api", "-X", "PATCH", `repos/${REPO}/issues/comments/${progress.comment}`, "-f", `body=${body}`);
+	} else {
+		const id = await gh("api", `repos/${REPO}/issues/${number}/comments`, "-f", `body=${body}`, "--jq", ".id");
+		progress.comment = Number(id);
+	}
+	fs.mkdirSync(logs, { recursive: true });
+	fs.writeFileSync(path.join(logs, `${number}.json`), JSON.stringify(progress));
+}
+
+export async function openPullRequest(ticket: FullTicket, branch: string, base: string): Promise<string> {
+	const progress = progressOf(ticket.number);
+	const body = [progress.last ?? ticket.title, `Sessions \`${progress.build}\` and \`${progress.review}\`. Closes #${ticket.number}.`];
+	// GitHub does not let someone review their own pull request.
+	const ask = project.agent === project.reviewer ? "--assignee" : "--reviewer";
+	return gh(
+		...["pr", "create", "-R", REPO, "--head", branch, "--base", base],
+		...["--title", ticket.title, "--body", body.join("\n\n"), ask, project.reviewer],
+	);
+}
+
+type PullRequest = { number: number; state: string; headRefOid: string };
+
+export async function pullRequestOf(branch: string): Promise<PullRequest | undefined> {
+	const found = JSON.parse(
+		await gh("pr", "list", "-R", REPO, "--head", branch, "--state", "all", "--json", "number,state,headRefOid"),
+	);
+	return found[0];
+}
+
+/** Removes what the user has merged, and only that. Gives the numbers of the tickets. */
+export async function tidy(): Promise<number[]> {
+	const merged: number[] = [];
+	const folders = fs.existsSync(trees) ? fs.readdirSync(trees).filter((name) => /^\d+-/.test(name)) : [];
+	for (const folder of folders) {
+		const branch = `ticket/${folder}`;
+		const request = await pullRequestOf(branch);
+		if (request?.state !== "MERGED" || request.headRefOid !== (await git("rev-parse", branch))) continue;
+		const number = Number.parseInt(folder);
+		await move(number, "Done");
+		await git("worktree", "remove", path.join(trees, folder));
+		await git("branch", "-D", branch);
+		merged.push(number);
+	}
+	if (merged.length) {
+		await git("fetch", "--prune", "origin");
+		if ((await git("branch", "--show-current")) === "main") await git("merge", "--ff-only", "origin/main");
+	}
+	return merged;
+}

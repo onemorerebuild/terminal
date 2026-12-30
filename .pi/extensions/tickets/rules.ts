@@ -1,0 +1,49 @@
+export const STATUSES = ["Ideas", "Refine", "Approved", "Building", "Testing", "Done"] as const;
+export type Status = (typeof STATUSES)[number];
+
+export const LABELS = ["pty", "vt", "window", "settings", "core", "tools", "docs"] as const;
+
+export type Ticket = { number: number; title: string; status: string; label: string; author: string };
+
+const UPDATE_CHARACTERS = 280;
+const TITLE_CHARACTERS = 72;
+const TICKET_WORDS = 300;
+const HOME_FOLDER = /\/(home|Users)\/\w+/;
+
+/** Each check gives the reason to refuse a text, or nothing when it is good. */
+export function wrongUpdate(text: string): string | undefined {
+	if (!text.trim()) return "The text is empty.";
+	if (text.trim().includes("\n")) return "Write one paragraph, without line breaks.";
+	if (text.trim().length > UPDATE_CHARACTERS)
+		return `The text has ${text.trim().length} characters, at most ${UPDATE_CHARACTERS} are allowed.`;
+	return personal(text);
+}
+
+export function wrongTitle(title: string): string | undefined {
+	if (!title.trim()) return "The title is empty.";
+	if (title.includes("\n")) return "The title is one line.";
+	if (title.trim().length > TITLE_CHARACTERS)
+		return `The title has ${title.trim().length} characters, at most ${TITLE_CHARACTERS} are allowed.`;
+	return personal(title);
+}
+
+export function wrongBody(body: string): string | undefined {
+	const words = body.split(/\s+/).filter(Boolean).length;
+	if (!words) return "The ticket is empty.";
+	if (words > TICKET_WORDS) return `The ticket has ${words} words, at most ${TICKET_WORDS} are allowed.`;
+	return personal(body);
+}
+
+function personal(text: string): string | undefined {
+	return HOME_FOLDER.test(text) ? "Leave out the path in a home folder, everything is public." : undefined;
+}
+
+export function folderName(number: number, title: string): string {
+	const words = title.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
+	return `${number}-${words.slice(0, 40).replace(/-$/, "")}`;
+}
+
+export function line(ticket: Ticket, us: string): string {
+	const outsider = ticket.author === us ? "" : ` (by ${ticket.author})`;
+	return `#${ticket.number} ${ticket.status} ${ticket.label} ${ticket.title}${outsider}`;
+}
