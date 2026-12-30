@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { explain, fill, folderName, forMainAgent, isForAgent, labelOf, line, list, mayStart, orderChanges, readNews, readTemplate, toBuild, toRefine, type Ticket, wrongBody, wrongFound, wrongNew, wrongOrder, wrongParts, wrongTitle, wrongToBuild, wrongToFinish, wrongUpdate } from "./rules.ts";
+import { columnId, explain, fill, folderName, forMainAgent, isForAgent, labelOf, line, list, mayStart, orderChanges, readNews, readTemplate, toBuild, toRefine, type Ticket, wrongBody, wrongFound, wrongNew, wrongOrder, wrongParts, wrongTitle, wrongToBuild, wrongToFinish, wrongUpdate } from "./rules.ts";
 import { pullRequestTemplate, ticketTemplate } from "./templates.ts";
 
 test("a good text is not refused", () => {
@@ -151,6 +151,12 @@ test("a ticket never waits for itself", () => {
 test("only what changes in the order is sent to GitHub", () => {
 	assert.deepEqual(orderChanges([11, 12], [12, 13, 13]), { added: [13], removed: [11] });
 	assert.deepEqual(orderChanges([11, 12], []), { added: [], removed: [11, 12] });
+});
+
+test("a column is found by its name", () => {
+	const columns = [{ id: "a1", name: "Ideas" }, { id: "b2", name: "Next" }];
+	assert.equal(columnId(columns, "Next"), "b2");
+	assert.throws(() => columnId(columns, "Refined"), /no column Refined/);
 });
 
 test("a folder has the number and a short name", () => {

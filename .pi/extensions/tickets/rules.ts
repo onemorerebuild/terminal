@@ -173,6 +173,12 @@ export function orderChanges(now: number[], waitsFor: number[]): { added: number
 	};
 }
 
+export function columnId(columns: { id: string; name: string }[], name: string): string {
+	const column = columns.find((column) => column.name === name);
+	if (!column) throw new Error(`The board has no column ${name}.`);
+	return column.id;
+}
+
 export function folderName(number: number, title: string): string {
 	const words = title.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
 	return `${number}-${words.slice(0, 40).replace(/-$/, "")}`;

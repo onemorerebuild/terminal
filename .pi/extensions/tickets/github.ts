@@ -3,7 +3,7 @@ import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 import { promisify } from "node:util";
-import { fill, type Filled, folderName, labelOf, orderChanges, type Status, type Ticket } from "./rules.ts";
+import { columnId, fill, type Filled, folderName, labelOf, orderChanges, type Status, type Ticket } from "./rules.ts";
 import { pullRequestTemplate } from "./templates.ts";
 
 /** The only place that says who the agents are on GitHub. */
@@ -164,14 +164,15 @@ export async function move(number: number, status: Status): Promise<void> {
 	const url = `https://github.com/${REPO}/issues/${number}`;
 	const board = [String(project.board), "--owner", project.owner, "--format", "json"];
 	const item = await gh("project", "item-add", ...board, "--url", url, "--jq", ".id");
-	const id = await gh("project", "view", ...board, "--jq", ".id");
-	const field = JSON.parse(
-		await gh("project", "field-list", ...board, "--jq", '.fields[] | select(.name == "Status")'),
+	// `gh` can only list all fields, which costs 101 of the 5000 points for an hour.
+	const data = await query(
+		`{ organization(login: "${project.owner}") { projectV2(number: ${project.board}) {
+			id field(name: "Status") { ... on ProjectV2SingleSelectField { id options { id name } } } } } }`,
 	);
-	const option = field.options.find((option: any) => option.name === status).id;
+	const { id, field } = data.organization.projectV2;
 	await gh(
 		...["project", "item-edit", "--id", item, "--project-id", id],
-		...["--field-id", field.id, "--single-select-option-id", option],
+		...["--field-id", field.id, "--single-select-option-id", columnId(field.options, status)],
 	);
 }
 
