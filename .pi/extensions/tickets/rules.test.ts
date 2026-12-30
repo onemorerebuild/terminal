@@ -7,7 +7,7 @@ import { test, type TestContext } from "node:test";
 import { featureTree, keep, putIn, startOfTicket, takeOut } from "./branches.ts";
 import { command, commentOf } from "./github.ts";
 import { columnId, deliveryOf, nextJobs, explain, featureText, fill, folderName, line, list, mayStart, orderChanges, readNews, readTemplate, section, toApprove, toBuild, toDeliver, toRefine, type Ticket, wrongBody, wrongDelivery, wrongFound, wrongNew, wrongOrder, wrongParts, wrongTitle, wrongToBuild, wrongUpdate } from "./rules.ts";
-import { addLine, closedQuestions, linesOf, openQuestions, readLog, showLines, type Draft, type Source } from "./progress.ts";
+import { addLine, closedQuestions, gitStatus, linesOf, openQuestions, readLog, showLines, type Draft, type Source } from "./progress.ts";
 import { changeQueue, finish, offer, put, putNext, readQueue, settle, takeFirst, type Moment, type Queue } from "./queue.ts";
 import { keepBusy, oneAtATime } from "./schedule.ts";
 import { agentsAtOnce, featureReviewModel, featureTemplate, pullRequestTemplate, queueTimes, ticketTemplate } from "./templates.ts";
@@ -768,4 +768,22 @@ test("everything about one ticket has only the lines of that ticket", (context) 
 	for (const ticket of [1, 2, 1]) addLine(log, { ...draft, ticket }, source);
 	assert.deepEqual(linesOf(readLog(log), 1).map((line) => line.number), [1, 3]);
 	assert.doesNotMatch(showLines(linesOf(readLog(log), 1)), /#2/);
+});
+
+test("a question of a ticket shows that it is closed, also when a line of another ticket closed it", (context) => {
+	const log = newLog(context);
+	addLine(log, { ...draft, kind: "question" }, source);
+	assert.doesNotMatch(showLines(linesOf(readLog(log), 1)), /closed by/);
+	addLine(log, { ...draft, ticket: 2, closes: 1 }, source);
+	assert.match(showLines(linesOf(readLog(log), 1)), /\(closed by 2\)/);
+});
+
+test("git is asked where a ticket is, at that moment", async (context) => {
+	const { repo, git } = await repository(context);
+	assert.equal(await gitStatus(repo, 5), "No branch of its own. No commit of it.");
+	await git(repo, "checkout", "-q", "-b", "ticket/5-tabs");
+	await git(repo, "commit", "-q", "--allow-empty", "-m", "Ticket 5: tabs");
+	assert.match(await gitStatus(repo, 5), /^Branches: ticket\/5-tabs\. Its last commit \w{7} is in no main and no feature\.$/);
+	await git(repo, "branch", "feature/10-splits");
+	assert.match(await gitStatus(repo, 5), /is in feature\/10-splits\.$/);
 });

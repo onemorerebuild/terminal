@@ -28,11 +28,13 @@ export type Line = {
 	approvedIn?: number;
 	closes?: number;
 };
-export type NumberedLine = Line & { number: number };
+export type NumberedLine = Line & { number: number; closedBy?: number };
 
 export function readLog(file: string): NumberedLine[] {
 	if (!fs.existsSync(file)) return [];
-	return fs.readFileSync(file, "utf8").split("\n").filter(Boolean).map((line, index) => ({ ...JSON.parse(line), number: index + 1 }));
+	const lines: Line[] = fs.readFileSync(file, "utf8").split("\n").filter(Boolean).map((line) => JSON.parse(line));
+	const closers = new Map(lines.map((line, index) => [line.closes, index + 1]));
+	return lines.map((line, index) => ({ ...line, number: index + 1, closedBy: closers.get(index + 1) }));
 }
 
 export function addLine(file: string, { ticket, kind, words, quote, approved_in, closes }: Draft, source: Source): void {
@@ -67,28 +69,21 @@ export function addLine(file: string, { ticket, kind, words, quote, approved_in,
 	fs.appendFileSync(file, `${JSON.stringify(line)}\n`);
 }
 
-const closedNumbers = (lines: Line[]) => new Set(lines.flatMap((line) => line.closes ?? []));
-
-export function openQuestions(lines: NumberedLine[]): NumberedLine[] {
-	const closed = closedNumbers(lines);
-	return lines.filter((line) => line.kind === "question" && !closed.has(line.number));
-}
+export const openQuestions = (lines: NumberedLine[]) => lines.filter((line) => line.kind === "question" && line.closedBy === undefined);
 
 /** The questions that are closed, and the lines that closed them. */
-export function closedQuestions(lines: NumberedLine[]): NumberedLine[] {
-	const closed = closedNumbers(lines);
-	return lines.filter((line) => closed.has(line.number) || line.closes !== undefined);
-}
+export const closedQuestions = (lines: NumberedLine[]) => lines.filter((line) => line.closedBy !== undefined || line.closes !== undefined);
 
 export const linesOf = (lines: NumberedLine[], ticket: number) => lines.filter((line) => line.ticket === ticket);
 
 export function showLines(lines: NumberedLine[]): string {
-	const show = ({ number, at, profile, ticket, kind, words, message, sentence, approvedIn, closes }: NumberedLine) =>
+	const show = ({ number, at, profile, ticket, kind, words, message, sentence, approvedIn, closes, closedBy }: NumberedLine) =>
 		[
 			`${number}. ${at} ${profile} #${ticket} ${kind}: ${words}`,
 			sentence && `(the user said: "${sentence}")`,
 			approvedIn !== undefined && `(approved in #${approvedIn})`,
 			closes !== undefined && `(closes ${closes})`,
+			closedBy !== undefined && `(closed by ${closedBy})`,
 			`[message ${message.id} of ${message.session}]`,
 		]
 			.filter(Boolean)
