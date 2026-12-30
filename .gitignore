@@ -13,3 +13,6 @@ devenv.local.yaml
 
 # Rust
 /target
+
+# The ticket of a builder
+/TICKET.md

@@ -1,20 +1,31 @@
 # WORKFLOW
 
-1. **Talk:** we decide together what a function must do.
-2. **Refine:** the main agent fills in the ticket: do, settings, expected.
-3. **Approve:** the user reads the tickets. Only `Approved` tickets are built.
-4. **Build:** `chain <tickets>` builds them one after another in the background, each in its own worktree in `~/.worktrees/terminal`.
-   - Sonnet medium builds, with the unit tests.
-   - A fresh Opus medium reviews and fixes. A bug is first proven with a failing test.
-   - `devenv test` must pass, otherwise the chain stops.
-5. **Check:** the main agent gets a message when the chain is done or stops. It reads every commit, runs all tests and measures the speed.
-6. **Test:** the user gets one short list, with ready made files in `/tmp` when typing is a lot of work.
-7. **Finish:** only after the user approves. `finish <tickets>` merges them, moves them to `tickets/archive/` and removes their worktrees and branches. What we noticed goes to `tickets/FINDINGS.md`.
+Tickets are issues on GitHub. Their status is the column on the [board](https://github.com/orgs/onemorerebuild/projects/1).
 
-- Prompts are short: only the ticket and what to do with it.
-- Builders and reviewers only get `tools/builder.md`, the code, ARCHITECTURE.md and their own ticket. Their worktree does not show the rest.
-- End a round where the user has to feel how something works.
-- Only one agent works in a worktree.
-- Agents never open a window on the screen of the user, also the main agent. They use `hidden <command>` in devenv.
-- The user tests with one script. It asks for each function if it is good, and the main agent reads the answers.
-- The reports are in `~/.worktrees/terminal/logs`. The message comes from `.pi/extensions/chain-signal.ts`.
+| Column | Who | What |
+|---|---|---|
+| Ideas | anyone | Maybe, some day |
+| Refine | main agent | Writes the ticket: do, settings, expected. The user reads it |
+| Approved | user | Only these are built. Approve with `/ticket` or on the board |
+| Building | by itself | Sonnet builds, a fresh Opus reviews and fixes, `devenv test` must pass |
+| Testing | user | A pull request waits. Merge it with a merge commit |
+| Done | by itself | Worktree and branch are removed |
+
+**The main agent**
+
+- Uses the `ticket_` tools, never `gh`. What they accept is short on purpose.
+- Gets a message when tickets are ready to review, merged, or stopped. When they are ready it reads every commit, runs all tests and measures the speed.
+- Gives the user one short list to test, with one script when typing is a lot of work.
+- Ends a round where the user has to feel how something works.
+- Makes a ticket in Ideas for what it notices along the way.
+
+**Builders and reviewers**
+
+- Only see the code, ARCHITECTURE.md and TICKET.md, and follow `tools/builder.md`.
+- Only one agent works in a worktree. The worktrees and logs are in `~/.worktrees/terminal`.
+
+**Everyone**
+
+- Never opens a window on the screen of the user. `hidden <command>` in devenv runs it on an invisible screen.
+- Everything on GitHub is public.
+- Work for this project stays in its own folder, git uses another account elsewhere.
