@@ -9,6 +9,7 @@ import { addLine, closedQuestions, gitStatus, LINE_KINDS, linesOf, type Message,
 import { changeQueue, finish, listQueue, offer, put, putNext, putRefused, readQueue, settle, takeFirst, type Item } from "./queue.ts";
 import { approvedFeatures, commentsText, explain, fill, FOR_LATER, LABELS, line, list, type News, outsiderNote, readNews, refused, STATUSES, toApprove, toBuild, toDeliver, toRefine, wrongDelivery, wrongFound, wrongNew, wrongOrder, wrongParts, wrongTitle, wrongUpdate } from "./rules.ts";
 import { wrongTools } from "./profiles.ts";
+import { handoverTool, researchTool } from "./research.ts";
 import { difficultyNames, featureTemplate, pullRequestTemplate, queueTimes, ticketTemplate } from "./templates.ts";
 
 const LOOK_AT_BOARD = 60_000;
@@ -438,11 +439,16 @@ function messages(pi: ExtensionAPI): void {
 }
 
 export default function (pi: ExtensionAPI) {
+	if (process.env.TICKET_ROLE === "research") {
+		checkTools(pi, process.env.TICKET_TOOLS?.split(",") ?? []);
+		return handoverTool(pi, process.env.RESEARCH_HANDOVER!);
+	}
 	const number = Number(process.env.TICKET);
 	if (number) {
 		checkTools(pi, process.env.TICKET_TOOLS?.split(",") ?? []);
 		foundTool(pi, number);
 		logTools(pi);
+		researchTool(pi);
 		if (process.env.TICKET_ROLE === "build") return updateTool(pi, number);
 		if (process.env.TICKET_ROLE === "feature") followTool(pi, number);
 		return resultTool(pi, number);
@@ -451,6 +457,7 @@ export default function (pi: ExtensionAPI) {
 	if (path.dirname(root) === trees) return;
 	mainTools(pi);
 	logTools(pi);
+	researchTool(pi);
 	deliverTool(pi);
 	userCommand(pi);
 	queueTools(pi);

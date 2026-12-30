@@ -22,6 +22,11 @@ const listOf = (text: string) => text.split(",").map((one) => one.trim()).filter
 export function readProfile(root: string, step: Step): Profile {
 	const chosen = stepProfile(root, step);
 	if (!chosen) throw new Error(`The settings have no profile for the step ${step}.`);
+	return readNamedProfile(root, chosen);
+}
+
+/** Also for a profile that no step has. */
+export function readNamedProfile(root: string, chosen: string): Profile {
 	const [, top = "", own = ""] = readFile(root, chosen).match(/^---\n([\s\S]*?)\n---(?:\n([\s\S]*))?$/) ?? [];
 	const fields = new Map(top.split("\n").map((line) => [line.split(":")[0], line.slice(line.indexOf(":") + 1).trim()]));
 	const missing = (part: string) => new Error(`The profile ${chosen} has no ${part}.`);
@@ -52,7 +57,7 @@ export function agentArgs(root: string, { model, tools, skills, text }: Profile 
 const TOOL_PROBLEM = "The profile has a tool that does not exist:";
 
 export function wrongTools(wanted: string[], existing: string[]): string | undefined {
-	const unknown = wanted.filter((tool) => tool !== "mcp__*" && !TICKET_TOOLS.includes(tool) && !existing.includes(tool));
+	const unknown = wanted.filter((tool) => !(tool.startsWith("mcp__") && tool.endsWith("*")) && !TICKET_TOOLS.includes(tool) && !existing.includes(tool));
 	if (unknown.length) return `${TOOL_PROBLEM} ${unknown.join(", ")}.`;
 }
 

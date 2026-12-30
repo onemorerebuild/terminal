@@ -362,3 +362,16 @@ export function list(tickets: Ticket[], us: string, status?: string): string {
 	const count = FOR_LATER.map((column) => `${column}: ${tickets.filter((ticket) => ticket.status === column).length}`).join(", ");
 	return [...tree(tickets, us, (ticket) => !isForLater(ticket)), count].join("\n");
 }
+
+/** What a researcher gives back, each part with its heading. */
+const PARTS = { question: "Question", answer: "Answer", proof: "How it was seen", not_looked_at: "Not looked at" };
+
+export type Handover = Record<keyof typeof PARTS, string>;
+
+export function wrongHandover(handover: Partial<Handover>): string | undefined {
+	const missing = Object.entries(PARTS).filter(([key]) => !handover[key as keyof Handover]?.trim());
+	if (missing.length) return `The handover has no ${missing.map(([, name]) => `"${name}"`).join(", ")}.`;
+}
+
+export const handoverText = (handover: Handover) =>
+	Object.entries(PARTS).map(([key, name]) => `## ${name}\n\n${handover[key as keyof Handover].trim()}`).join("\n\n");
