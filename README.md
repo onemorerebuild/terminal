@@ -45,7 +45,7 @@ blink = false
 wheel_lines = 5
 ```
 
-The rest keeps its default. [`config.toml`](config.toml) shows every setting there is. [Keys and mouse](docs/keys.md) lists what you can press and click. A typing mistake is not ignored: the terminal says what is wrong, and on which line.
+The rest keeps its default. [`config.toml`](config.toml) shows every setting there is. [Settings](docs/settings.md) tells what each one does. [Keys and mouse](docs/keys.md) lists what you can press and click. A typing mistake is not ignored: the terminal says what is wrong, and on which line.
 
 ## Where it is going
 
