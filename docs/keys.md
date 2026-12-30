@@ -1,6 +1,6 @@
 # Keys and mouse
 
-To change one, write it in `~/.config/terminal/config.toml` and start the terminal again. `shortcuts.copy` means `copy` under `[shortcuts]`, and a key is a list: `copy = ["ctrl-shift-c"]`. All other keys go to the program in the terminal.
+To change one, write it in `~/.config/terminal/config.toml` and start the terminal again. `shortcuts.copy` means `copy` under `[shortcuts]`, and a key is a list: `copy = ["ctrl-shift-c"]`.
 
 ## Keys
 
@@ -16,8 +16,9 @@ To change one, write it in `~/.config/terminal/config.toml` and start the termin
 | Ctrl + Shift + F | Search; then type what to look for, Backspace erases | `shortcuts.search`, `search.ignore_case` |
 | Enter, while searching | Go to an older match | `shortcuts.search_previous` |
 | Shift + Enter, while searching | Go to a newer match | `shortcuts.search_next` |
-| Escape, while searching | Close the search | `search.bottom_on_close` |
+| Escape, while searching | Close the search and go to the newest line | `search.bottom_on_close` |
 | Enter / Escape, at the question about pasting | Paste / cancel | `paste.confirm` (when it asks) |
+| Any other key, when not searching | Goes to the program; typing removes the selection and goes to the newest line | `selection.clear_on_typing`, `scrollback.bottom_on_typing` |
 
 ## Mouse
 
@@ -32,6 +33,6 @@ To change one, write it in `~/.config/terminal/config.toml` and start the termin
 | Ctrl + point at a link | Underline it | `links.modifier` |
 | Ctrl + click a link | Open it | `links.modifier`, `links.open_with` |
 | Click, drag and wheel in a program that uses the mouse | Go to that program, the right button too | `mouse.programs` |
-| Shift + mouse in such a program | Select, paste and scroll as above | `mouse.select_modifier` |
+| Shift + drag, click or middle click in such a program | Select and paste as above | `mouse.select_modifier` |
 | Click an answer to the question about pasting | Give that answer | |
 | Typing | Hides the mouse pointer | `mouse.hide_while_typing` |
