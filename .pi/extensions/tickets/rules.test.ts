@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { columnId, explain, fill, folderName, forMainAgent, isForAgent, labelOf, line, list, mayStart, orderChanges, readNews, readTemplate, toBuild, toRefine, type Ticket, wrongBody, wrongFound, wrongNew, wrongOrder, wrongParts, wrongTitle, wrongToBuild, wrongToFinish, wrongUpdate } from "./rules.ts";
+import { columnId, explain, fill, folderName, isForAgent, line, list, mayStart, orderChanges, readNews, readTemplate, toBuild, toRefine, type Ticket, wrongBody, wrongFound, wrongNew, wrongOrder, wrongParts, wrongTitle, wrongToBuild, wrongUpdate } from "./rules.ts";
 import { pullRequestTemplate, ticketTemplate } from "./templates.ts";
 
 test("a good text is not refused", () => {
@@ -83,13 +83,6 @@ test("only our own approved tickets are built", () => {
 	assert.match(wrongToBuild({ ...ticket, author: "guest" }, "me")!, /written by guest/);
 });
 
-test("only a ticket that was started is finished", () => {
-	const ticket = { number: 94, status: "Building", author: "me" };
-	assert.equal(wrongToFinish(ticket, "me"), undefined);
-	assert.match(wrongToFinish({ ...ticket, status: "Approved" }, "me")!, /start it first/);
-	assert.match(wrongToFinish({ ...ticket, author: "guest" }, "me")!, /written by guest/);
-});
-
 const approved = (number: number, blockers: number[] = [], other: Partial<Ticket> = {}): Ticket =>
 	({ number, blockers, title: "", status: "Approved", label: "core", type: "Feature", author: "me", ...other });
 
@@ -104,15 +97,15 @@ test("a ticket waits for one that is not approved or merged", () => {
 	assert.deepEqual(toBuild([approved(1, [2]), approved(2, [1])], "me"), []);
 });
 
-test("a ticket for the ticket tools is for the main agent", () => {
-	const tickets = [approved(1, [], { label: "tools" }), approved(2, [1]), approved(3, [2], { label: "tools" })];
-	assert.deepEqual(toBuild(tickets, "me"), []);
-	assert.deepEqual(forMainAgent(tickets, "me"), [1]);
+test("a ticket for our own tools is built like every other", () => {
+	const tickets = [approved(1, [], { label: "tools" }), approved(2, [3]), approved(3, [], { label: "tools" })];
+	assert.deepEqual(toBuild(tickets, "me"), [1, 3, 2]);
 });
 
 test("what is in Next is worked out, what is in Backlog is not", () => {
 	const tickets = [approved(3, [], { status: "Next" }), approved(1, [], { status: "Backlog" }), approved(2, [], { status: "Next" }), approved(4)];
 	assert.deepEqual(toRefine(tickets), [3, 2]);
+	assert.deepEqual(toRefine([approved(1), approved(2, [], { label: "tools" })]), []);
 	assert.deepEqual(toBuild(tickets, "me"), [4]);
 });
 
@@ -121,12 +114,6 @@ test("a ticket starts when it is still approved and what it waits for is built",
 	assert.equal(mayStart(approved(1, [2]), [2], "me"), true);
 	assert.equal(mayStart(approved(1, [2]), [], "me"), false);
 	assert.equal(mayStart(approved(1, [], { status: "Refined" }), [], "me"), false);
-});
-
-test("the label tools counts, also next to another label", () => {
-	assert.equal(labelOf(["core", "tools"]), "tools");
-	assert.equal(labelOf(["core"]), "core");
-	assert.equal(labelOf([]), "-");
 });
 
 test("only a problem and new work are for the agent", () => {

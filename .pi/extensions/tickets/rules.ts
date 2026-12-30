@@ -8,9 +8,9 @@ export const LABELS = ["pty", "vt", "window", "settings", "core", "tools", "docs
 
 export type Ticket = { number: number; title: string; status: string; label: string; type: string; author: string; blockers: number[] };
 
-export type News = { kind: "ready" | "merged" | "stopped" | "approved" | "next"; text: string };
+export type News = { kind: "ready" | "merged" | "stopped" | "next"; text: string };
 
-/** The agent only works on problems, on what has to be worked out, and on what builders cannot build. The rest is a line on the screen of the user, and goes along with their next message. */
+/** The agent only works on problems, and on what has to be worked out. The rest is a line on the screen of the user, and goes along with their next message. */
 export const isForAgent = (news: News) => news.kind !== "ready" && news.kind !== "merged";
 
 /** A line that we do not know may be a problem, so it is not thrown away. */
@@ -129,16 +129,13 @@ const isOurs = (ticket: Ticket, us: string) => !wrongToBuild(ticket, us);
 export const mayStart = (ticket: { number: number; status: string; author: string; blockers: number[] }, ready: number[], us: string) =>
 	!wrongToBuild(ticket, us) && ticket.blockers.every((other) => ready.includes(other));
 
-/** A ticket can have more labels, and builders never get one with `tools`. */
-export const labelOf = (labels: string[]) => (labels.includes("tools") ? "tools" : (labels[0] ?? "-"));
-
 /** The tickets come in the order of the board. What another ticket waits for goes first. */
 export function toBuild(tickets: Ticket[], us: string): number[] {
 	const order: number[] = [];
 	const add = (number: number, waiting: number[]): boolean => {
 		if (order.includes(number)) return true;
 		const ticket = tickets.find((ticket) => ticket.number === number);
-		if (!ticket || !isOurs(ticket, us) || ticket.label === "tools" || waiting.includes(number)) return false;
+		if (!ticket || !isOurs(ticket, us) || waiting.includes(number)) return false;
 		if (!ticket.blockers.every((other) => add(other, [...waiting, number]))) return false;
 		order.push(number);
 		return true;
@@ -147,18 +144,8 @@ export function toBuild(tickets: Ticket[], us: string): number[] {
 	return order;
 }
 
-/** Builders cannot see the ticket tools. */
-export function forMainAgent(tickets: Ticket[], us: string): number[] {
-	return tickets.filter((ticket) => isOurs(ticket, us) && ticket.label === "tools" && !ticket.blockers.length).map(({ number }) => number);
-}
-
 /** The tickets come in the order of the board. */
 export const toRefine = (tickets: Ticket[]) => tickets.filter(({ status }) => status === "Next").map(({ number }) => number);
-
-export function wrongToFinish(ticket: { number: number; status: string; author: string }, us: string): string | undefined {
-	if (ticket.status !== "Building") return `#${ticket.number} is in ${ticket.status}, start it first.`;
-	if (ticket.author !== us) return `#${ticket.number} is written by ${ticket.author}, make our own ticket of it.`;
-}
 
 export function wrongOrder(number: number, waitsFor: number[], tickets: Pick<Ticket, "number" | "blockers">[]): string | undefined {
 	const seen = new Set(waitsFor);

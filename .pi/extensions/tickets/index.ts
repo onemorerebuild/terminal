@@ -4,8 +4,8 @@ import * as path from "node:path";
 import { StringEnum } from "@earendil-works/pi-ai";
 import { SessionManager, type ExtensionAPI, type ExtensionCommandContext } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
-import { checkAccount, git, isTaken, lock, logs, makeWorktree, move, newBug, newTicket, openTickets, project, readTicket, report, signal, take, tidy, waitingTickets, writeTicket, type FullTicket } from "./github.ts";
-import { explain, fill, FOR_LATER, forMainAgent, isForAgent, LABELS, line, list, type News, readNews, STATUSES, toBuild, toRefine, wrongFound, wrongNew, wrongOrder, wrongParts, wrongToBuild, wrongToFinish, wrongUpdate } from "./rules.ts";
+import { checkAccount, git, isTaken, lock, logs, move, newBug, newTicket, openTickets, project, readTicket, report, root, signal, take, tidy, trees, waitingTickets, writeTicket } from "./github.ts";
+import { explain, fill, FOR_LATER, isForAgent, LABELS, line, list, type News, readNews, STATUSES, toBuild, toRefine, wrongFound, wrongNew, wrongOrder, wrongParts, wrongUpdate } from "./rules.ts";
 import { pullRequestTemplate, ticketTemplate } from "./templates.ts";
 
 const LOOK_AT_BOARD = 60_000;
@@ -18,18 +18,11 @@ function refuse(reason: string | undefined): void {
 	if (reason) throw new Error(reason);
 }
 
-async function checkApproved(number: number): Promise<FullTicket> {
-	const ticket = await readTicket(number);
-	refuse(wrongToBuild(ticket, project.agent));
-	if (ticket.blockers.length) throw new Error(`#${number} waits for #${ticket.blockers[0]}.`);
-	return ticket;
-}
-
-function startChain(task: "build" | "finish", numbers: number[]): void {
+function startChain(numbers: number[]): void {
 	fs.mkdirSync(logs, { recursive: true });
 	const log = fs.openSync(path.join(logs, "chain.log"), "a");
 	const chain = path.join(import.meta.dirname, "chain.ts");
-	const child = spawn("node", [chain, task, ...numbers.map(String)], { detached: true, stdio: ["ignore", log, log] });
+	const child = spawn("node", [chain, ...numbers.map(String)], { detached: true, stdio: ["ignore", log, log] });
 	child.unref();
 }
 
@@ -120,7 +113,7 @@ function mainTools(pi: ExtensionAPI): void {
 	pi.registerTool({
 		name: "ticket_refine",
 		label: "Refine a ticket",
-		description: `Write the text of a ticket and move it to Refined, where the user reads it. Every part is required. Write None when there is nothing to say, but not where it says never None. The parts of a Feature or a Task: ${explain(ticketTemplate("Task"))} The parts of a Bug: ${explain(ticketTemplate("Bug"))} The text replaces the old one, so keep what was measured. waits_for has the tickets that must be built first, empty when there are none. The label tools is for what builders cannot see: .pi, tools and WORKFLOW.md. You build those yourself.`,
+		description: `Write the text of a ticket and move it to Refined, where the user reads it. Every part is required. Write None when there is nothing to say, but not where it says never None. The parts of a Feature or a Task: ${explain(ticketTemplate("Task"))} The parts of a Bug: ${explain(ticketTemplate("Bug"))} The text replaces the old one, so keep what was measured. waits_for has the tickets that must be built first, empty when there are none. The label tools is for .pi, tools and WORKFLOW.md.`,
 		promptSnippet: "Write a ticket for the user to read",
 		parameters: Type.Object({ number: Type.Integer(), label: StringEnum(LABELS), parts: Parts, waits_for: Type.Array(Type.Integer()) }),
 		async execute(_id, { number, label, parts, waits_for }) {
@@ -129,36 +122,6 @@ function mainTools(pi: ExtensionAPI): void {
 			await checkAccount();
 			await writeTicket(number, fill(template, parts), label, waits_for);
 			return answer(`#${number} is in Refined.`);
-		},
-	});
-
-	pi.registerTool({
-		name: "ticket_start",
-		label: "Start a ticket yourself",
-		description: "Only for what builders cannot see, such as the ticket tools. Makes a worktree for an approved ticket, where you build and commit it. End with ticket_finish.",
-		promptSnippet: "Make a worktree to build an approved ticket yourself",
-		parameters: Type.Object({ number: Type.Integer() }),
-		async execute(_id, { number }) {
-			const ticket = await checkApproved(number);
-			await checkAccount();
-			await git("fetch", "-q", "--prune", "origin");
-			const tree = await makeWorktree(ticket, "origin/main");
-			await move(number, "Building");
-			return answer(`Build #${number} in ${tree}.`);
-		},
-	});
-
-	pi.registerTool({
-		name: "ticket_finish",
-		label: "Finish a ticket you built",
-		description: "For a ticket from ticket_start, when everything is committed. In the background a fresh Opus reviews it, the tests run and the pull request opens, after what is being built now. You only get a message when it stops.",
-		promptSnippet: "Review, test and open the pull request of a ticket you built yourself",
-		parameters: Type.Object({ number: Type.Integer() }),
-		async execute(_id, { number }) {
-			await checkAccount();
-			refuse(wrongToFinish(await readTicket(number), project.agent));
-			startChain("finish", [number]);
-			return answer(`Finishing #${number}.`);
 		},
 	});
 }
@@ -242,10 +205,7 @@ function messages(pi: ExtensionAPI): void {
 			const tickets = await waitingTickets();
 			if (!watcher) return;
 			const toldOf = (number: number, kind: News["kind"], text: string) => ({ kind, text: `#${number} ${text}`, file: path.join(logs, `${number}.${kind}`) });
-			const work = [
-				...toRefine(tickets).map((number) => toldOf(number, "next", "is in Next, work it out with ticket_refine. Ask the user first when something is not clear.")),
-				...forMainAgent(tickets, project.agent).map((number) => toldOf(number, "approved", "is approved, build it with ticket_start.")),
-			];
+			const work = toRefine(tickets).map((number) => toldOf(number, "next", "is in Next, work it out with ticket_refine. Ask the user first when something is not clear."));
 			for (const file of told) if (!work.some((news) => news.file === file)) forget(file);
 			const news = work.filter(({ file }) => take(file));
 			news.forEach(({ file }) => told.add(file));
@@ -255,7 +215,7 @@ function messages(pi: ExtensionAPI): void {
 			if (!numbers.length) return;
 			await checkAccount();
 			await git("fetch", "-q", "--prune", "origin");
-			startChain("build", numbers);
+			startChain(numbers);
 		};
 		let lastProblem = "";
 		const lookAgain = () =>
@@ -298,6 +258,8 @@ export default function (pi: ExtensionAPI) {
 		foundTool(pi, number);
 		return process.env.TICKET_ROLE === "review" ? resultTool(pi, number) : updateTool(pi, number);
 	}
+	// The session of a builder opens in its worktree, and what is built there can be broken.
+	if (path.dirname(root) === trees) return;
 	mainTools(pi);
 	userCommand(pi);
 	messages(pi);

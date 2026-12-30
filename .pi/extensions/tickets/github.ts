@@ -3,7 +3,7 @@ import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 import { promisify } from "node:util";
-import { columnId, fill, type Filled, folderName, labelOf, orderChanges, type Status, type Ticket } from "./rules.ts";
+import { columnId, fill, type Filled, folderName, orderChanges, type Status, type Ticket } from "./rules.ts";
 import { pullRequestTemplate } from "./templates.ts";
 
 /** The only place that says who the agents are on GitHub. */
@@ -105,7 +105,7 @@ export async function openTickets(): Promise<Ticket[]> {
 		number: issue.number,
 		title: issue.title,
 		author: issue.author?.login ?? "unknown",
-		label: labelOf(issue.labels.nodes.map((label: any) => label.name)),
+		label: issue.labels.nodes[0]?.name ?? "-",
 		type: issue.issueType?.name ?? "-",
 		blockers: openBlockers(issue),
 		status: card(issue)?.fieldValueByName?.name ?? "-",
@@ -147,15 +147,10 @@ export async function readTicket(number: number): Promise<FullTicket> {
 export const branchOf = (ticket: FullTicket) => `ticket/${folderName(ticket.number, ticket.title)}`;
 export const treeOf = (ticket: FullTicket) => path.join(trees, folderName(ticket.number, ticket.title));
 
-export async function makeWorktree(ticket: FullTicket, base: string, hidden: string[] = []): Promise<string> {
+export async function makeWorktree(ticket: FullTicket, base: string): Promise<string> {
 	const tree = treeOf(ticket);
 	// After a problem the work goes on where it stopped.
-	if (!fs.existsSync(tree)) {
-		await git("worktree", "add", "-q", "--no-checkout", tree, "-b", branchOf(ticket), base);
-		if (hidden.length)
-			await command("git", ["sparse-checkout", "set", "--no-cone", "/*", ...hidden.map((name) => `!/${name}`)], tree);
-		await command("git", ["checkout", "-q"], tree);
-	}
+	if (!fs.existsSync(tree)) await git("worktree", "add", "-q", tree, "-b", branchOf(ticket), base);
 	fs.writeFileSync(path.join(tree, "TICKET.md"), `# Ticket ${ticket.number}: ${ticket.title}\n\n${ticket.body}\n`);
 	return tree;
 }
