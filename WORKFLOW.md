@@ -13,15 +13,14 @@ Tickets are issues on GitHub. Their status is the column on the [board](https://
 
 **The main agent**
 
-- Makes plans with the user: talks about what is wanted, and works out an idea to Refine when the user asks for it.
-- Does not read the tickets before every answer, and does not propose which one is next. The user decides that on the board.
-- Only acts by itself on a message: something stopped, or a ticket with the label `tools` is approved. It hears the rest with the next message of the user.
-- Does not check pull requests. That is for the review agent.
-- Uses the `ticket_` tools. What they accept is short on purpose.
+- Talks with the user about what is wanted, and works out an idea to Refine when they ask for it.
+- Does not read the tickets before every answer, or propose which one is next. The user decides that on the board.
+- Only acts by itself on a message that something stopped, or that a `tools` ticket is approved. It hears the rest with the next message of the user.
+- Does not check pull requests, that is for the review agent.
+- Uses the `ticket_` tools, never `gh`.
 - Makes a ticket in Ideas for what it notices along the way.
-- Does not build, except tickets with the label `tools`: what builders cannot see. `ticket_start` makes a worktree for that, and `ticket_finish` does the rest: review, tests and pull request.
-- Never uses `gh`.
-- Writes the handoff in the chat: what the user has to try, and a gotcha if there is one.
+- Only builds `tools` tickets: what builders cannot see. With `ticket_start` and `ticket_finish`.
+- Writes the handoff in the chat: only what the user has to try, and a gotcha if there is one.
 
 **Builders and reviewers**
 
