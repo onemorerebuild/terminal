@@ -64,6 +64,11 @@ export function wrongToBuild(ticket: { number: number; status: string; author: s
 	if (ticket.author !== us) return `#${ticket.number} is written by ${ticket.author}, make our own ticket of it.`;
 }
 
+export function wrongToFinish(ticket: { number: number; status: string; author: string }, us: string): string | undefined {
+	if (ticket.status !== "Building") return `#${ticket.number} is in ${ticket.status}, start it first.`;
+	if (ticket.author !== us) return `#${ticket.number} is written by ${ticket.author}, make our own ticket of it.`;
+}
+
 export function folderName(number: number, title: string): string {
 	const words = title.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
 	return `${number}-${words.slice(0, 40).replace(/-$/, "")}`;

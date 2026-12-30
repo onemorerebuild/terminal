@@ -4,13 +4,30 @@ import * as path from "node:path";
 import { StringEnum } from "@earendil-works/pi-ai";
 import { SessionManager, type ExtensionAPI, type ExtensionCommandContext } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
-import { checkAccount, isBuilding, lock, logs, move, newBug, newTicket, openTickets, project, readTicket, report, signal, tidy, writeTicket } from "./github.ts";
-import { isForAgent, LABELS, line, type News, readNews, STATUSES, wrongBody, wrongFound, wrongTitle, wrongToBuild, wrongUpdate } from "./rules.ts";
+import { checkAccount, git, isBuilding, lock, logs, makeWorktree, move, newBug, newTicket, openTickets, project, readTicket, report, signal, tidy, writeTicket, type FullTicket } from "./github.ts";
+import { isForAgent, LABELS, line, type News, readNews, STATUSES, wrongBody, wrongFound, wrongTitle, wrongToBuild, wrongToFinish, wrongUpdate } from "./rules.ts";
 
 const answer = (text: string) => ({ content: [{ type: "text" as const, text }], details: {} });
 
 function refuse(reason: string | undefined): void {
 	if (reason) throw new Error(reason);
+}
+
+async function checkApproved(number: number, before: number[] = []): Promise<FullTicket> {
+	const ticket = await readTicket(number);
+	refuse(wrongToBuild(ticket, project.agent));
+	const blocker = ticket.blockers.find((other) => !before.includes(other));
+	if (blocker) throw new Error(`#${number} waits for #${blocker}.`);
+	return ticket;
+}
+
+function startChain(task: "build" | "finish", numbers: number[]): void {
+	fs.mkdirSync(logs, { recursive: true });
+	const log = fs.openSync(path.join(logs, "chain.log"), "a");
+	const chain = path.join(import.meta.dirname, "chain.ts");
+	const process = spawn("node", [chain, task, ...numbers.map(String)], { detached: true, stdio: ["ignore", log, log] });
+	fs.writeFileSync(lock, String(process.pid));
+	process.unref();
 }
 
 function builderTools(pi: ExtensionAPI, number: number): void {
@@ -104,19 +121,40 @@ function mainTools(pi: ExtensionAPI): void {
 		async execute(_id, { numbers }) {
 			if (isBuilding()) throw new Error("Other tickets are being built, see ticket_list.");
 			await checkAccount();
-			for (const [index, number] of numbers.entries()) {
-				const ticket = await readTicket(number);
-				refuse(wrongToBuild(ticket, project.agent));
-				const blocker = ticket.blockers.find((other) => !numbers.slice(0, index).includes(other));
-				if (blocker) throw new Error(`#${number} waits for #${blocker}.`);
-			}
-			fs.mkdirSync(logs, { recursive: true });
-			const log = fs.openSync(path.join(logs, "chain.log"), "a");
-			const chain = path.join(import.meta.dirname, "chain.ts");
-			const process = spawn("node", [chain, ...numbers.map(String)], { detached: true, stdio: ["ignore", log, log] });
-			fs.writeFileSync(lock, String(process.pid));
-			process.unref();
+			for (const [index, number] of numbers.entries()) await checkApproved(number, numbers.slice(0, index));
+			startChain("build", numbers);
 			return answer(`Started: ${numbers.map((number) => `#${number}`).join(", ")}.`);
+		},
+	});
+
+	pi.registerTool({
+		name: "ticket_start",
+		label: "Start a ticket yourself",
+		description: "Only for what builders cannot see, such as the ticket tools. Makes a worktree for an approved ticket, where you build and commit it. End with ticket_finish.",
+		promptSnippet: "Make a worktree to build an approved ticket yourself",
+		parameters: Type.Object({ number: Type.Integer() }),
+		async execute(_id, { number }) {
+			const ticket = await checkApproved(number);
+			await checkAccount();
+			await git("fetch", "-q", "--prune", "origin");
+			const tree = await makeWorktree(ticket, "origin/main");
+			await move(number, "Building");
+			return answer(`Build #${number} in ${tree}.`);
+		},
+	});
+
+	pi.registerTool({
+		name: "ticket_finish",
+		label: "Finish a ticket you built",
+		description: "For a ticket from ticket_start, when everything is committed. In the background a fresh Opus reviews it, the tests run and the pull request opens. You only get a message when it stops.",
+		promptSnippet: "Review, test and open the pull request of a ticket you built yourself",
+		parameters: Type.Object({ number: Type.Integer() }),
+		async execute(_id, { number }) {
+			if (isBuilding()) throw new Error("Other tickets are being built, see ticket_list.");
+			await checkAccount();
+			refuse(wrongToFinish(await readTicket(number), project.agent));
+			startChain("finish", [number]);
+			return answer(`Finishing #${number}.`);
 		},
 	});
 }

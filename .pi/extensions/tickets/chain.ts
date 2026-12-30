@@ -1,11 +1,12 @@
-// Builds tickets one after another, see WORKFLOW.md. Runs on its own, `ticket_build` starts it.
+// Builds tickets one after another, or finishes one that the main agent built, see WORKFLOW.md.
+// Runs on its own, `ticket_build` and `ticket_finish` start it.
 import * as fs from "node:fs";
 import * as path from "node:path";
 import {
-	checkAccount, command, git, lock, logs, longCommand, move, openPullRequest, project, pullRequestOf,
-	readTicket, report, root, signal, tidy, trees, type FullTicket,
+	branchOf, checkAccount, command, git, lock, logs, longCommand, makeWorktree, move, openPullRequest, project,
+	pullRequestOf, readTicket, report, root, signal, tidy, treeOf, trees, type FullTicket,
 } from "./github.ts";
-import { folderName, personal, wrongToBuild, type News } from "./rules.ts";
+import { personal, wrongToBuild, wrongToFinish, type News } from "./rules.ts";
 
 const BUILDER = "anthropic/claude-sonnet-5-6:medium";
 const REVIEWER = "anthropic/claude-opus-5-6:medium";
@@ -25,44 +26,39 @@ async function attempt<T>(work: Promise<T>, problem: string): Promise<T> {
 	});
 }
 
-async function makeWorktree(ticket: FullTicket, folder: string, base: string): Promise<string> {
-	const tree = path.join(trees, folder);
-	// After a problem the work goes on where it stopped.
-	if (!fs.existsSync(tree)) {
-		await git("worktree", "add", "-q", "--no-checkout", tree, "-b", `ticket/${folder}`, base);
-		await command("git", ["sparse-checkout", "set", "--no-cone", "/*", ...HIDDEN.map((name) => `!/${name}`)], tree);
-		await command("git", ["checkout", "-q"], tree);
-	}
-	fs.writeFileSync(path.join(tree, "TICKET.md"), `# Ticket ${ticket.number}: ${ticket.title}\n\n${ticket.body}\n`);
-	return tree;
-}
-
 async function agent(tree: string, number: number, session: string, model: string, prompt: string): Promise<void> {
 	const args = [
-		...["-p", "-a", "--model", model, "--session-id", session],
+		// The worktree of the main agent also has AGENTS.md and the ticket tools, those are not for a reviewer.
+		...["-p", "-na", "-nc", "--model", model, "--session-id", session],
 		...["-e", path.join(import.meta.dirname, "index.ts")],
 		...["--append-system-prompt", path.join(root, "tools/builder.md"), prompt],
 	];
 	await longCommand("env", [`TICKET=${number}`, "pi", ...args], tree, path.join(logs, `${session}.log`), AGENT_MINUTES);
 }
 
+const startOf = (base: string) => (base === "main" ? "origin/main" : base);
+
 async function build(ticket: FullTicket, base: string): Promise<string> {
 	const { number } = ticket;
-	const folder = folderName(number, ticket.title);
-	const branch = `ticket/${folder}`;
-	const start = base === "main" ? "origin/main" : base;
-	const tree = await makeWorktree(ticket, folder, start);
-	const here = (...args: string[]) => command("git", args, tree);
-
+	const tree = await makeWorktree(ticket, startOf(base), HIDDEN);
 	await move(number, "Building");
-	await report(number, { branch, build: `${number}-build`, problem: undefined });
+	await report(number, { branch: branchOf(ticket), build: `${number}-build`, problem: undefined });
 	await attempt(
 		agent(tree, number, `${number}-build`, BUILDER, "Build TICKET.md."),
 		"the builder stopped",
 	);
-	if (!(await here("log", "--oneline", `${start}..HEAD`))) throw new Problem("the builder has no commit");
+	return finish(ticket, base);
+}
 
-	await report(number, { review: `${number}-review` });
+async function finish(ticket: FullTicket, base: string): Promise<string> {
+	const { number } = ticket;
+	const branch = branchOf(ticket);
+	const tree = treeOf(ticket);
+	const start = startOf(base);
+	const here = (...args: string[]) => command("git", args, tree);
+
+	if (!(await here("log", "--oneline", `${start}..HEAD`))) throw new Problem("there is no commit");
+	await report(number, { branch, review: `${number}-review`, problem: undefined });
 	await attempt(
 		agent(tree, number, `${number}-review`, REVIEWER, `Review TICKET.md, the commits in ${start}..HEAD. Fix what is wrong.`),
 		"the reviewer stopped",
@@ -96,6 +92,8 @@ async function waitForMerges(branches: string[]): Promise<void> {
 	}
 }
 
+const [task, ...numbers] = process.argv.slice(2);
+const [work, wrongTo] = task === "finish" ? [finish, wrongToFinish] : [build, wrongToBuild];
 const branches: string[] = [];
 const ready: number[] = [];
 let busy = 0;
@@ -103,13 +101,13 @@ try {
 	await checkAccount();
 	await git("fetch", "-q", "--prune", "origin");
 	// The text that is approved now is what is built.
-	const tickets = await Promise.all(process.argv.slice(2).map((number) => readTicket(Number(number))));
-	const wrong = tickets.map((ticket) => wrongToBuild(ticket, project.agent)).find(Boolean);
+	const tickets = await Promise.all(numbers.map((number) => readTicket(Number(number))));
+	const wrong = tickets.map((ticket) => wrongTo(ticket, project.agent)).find(Boolean);
 	if (wrong) throw new Problem(wrong);
 	let base = "main";
 	for (const ticket of tickets) {
 		busy = ticket.number;
-		base = await build(ticket, base);
+		base = await work(ticket, base);
 		branches.push(base);
 		ready.push(ticket.number);
 	}

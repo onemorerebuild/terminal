@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { folderName, isForAgent, line, readNews, wrongBody, wrongFound, wrongTitle, wrongToBuild, wrongUpdate } from "./rules.ts";
+import { folderName, isForAgent, line, readNews, wrongBody, wrongFound, wrongTitle, wrongToBuild, wrongToFinish, wrongUpdate } from "./rules.ts";
 
 test("a good text is not refused", () => {
 	assert.equal(wrongUpdate("Tabs open and close."), undefined);
@@ -34,6 +34,13 @@ test("only our own approved tickets are built", () => {
 	assert.equal(wrongToBuild(ticket, "me"), undefined);
 	assert.match(wrongToBuild({ ...ticket, status: "Refine" }, "me")!, /is in Refine/);
 	assert.match(wrongToBuild({ ...ticket, author: "guest" }, "me")!, /written by guest/);
+});
+
+test("only a ticket that was started is finished", () => {
+	const ticket = { number: 94, status: "Building", author: "me" };
+	assert.equal(wrongToFinish(ticket, "me"), undefined);
+	assert.match(wrongToFinish({ ...ticket, status: "Approved" }, "me")!, /start it first/);
+	assert.match(wrongToFinish({ ...ticket, author: "guest" }, "me")!, /written by guest/);
 });
 
 test("only a problem is for the agent", () => {
