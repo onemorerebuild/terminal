@@ -4,8 +4,10 @@ import * as path from "node:path";
 import { StringEnum } from "@earendil-works/pi-ai";
 import { SessionManager, type ExtensionAPI, type ExtensionCommandContext } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
-import { checkAccount, git, isBuilding, lock, logs, makeWorktree, move, newBug, newTicket, openTickets, project, readTicket, report, signal, tidy, writeTicket, type FullTicket } from "./github.ts";
-import { isForAgent, LABELS, line, type News, readNews, STATUSES, wrongBody, wrongFound, wrongOrder, wrongTitle, wrongToBuild, wrongToFinish, wrongUpdate } from "./rules.ts";
+import { approvedTickets, checkAccount, git, isTaken, lock, logs, makeWorktree, move, newBug, newTicket, openTickets, project, readTicket, report, signal, take, tidy, writeTicket, type FullTicket } from "./github.ts";
+import { forMainAgent, isForAgent, LABELS, line, type News, readNews, STATUSES, toBuild, wrongBody, wrongFound, wrongOrder, wrongTitle, wrongToBuild, wrongToFinish, wrongUpdate } from "./rules.ts";
+
+const LOOK_AT_BOARD = 60_000;
 
 const answer = (text: string) => ({ content: [{ type: "text" as const, text }], details: {} });
 
@@ -13,11 +15,10 @@ function refuse(reason: string | undefined): void {
 	if (reason) throw new Error(reason);
 }
 
-async function checkApproved(number: number, before: number[] = []): Promise<FullTicket> {
+async function checkApproved(number: number): Promise<FullTicket> {
 	const ticket = await readTicket(number);
 	refuse(wrongToBuild(ticket, project.agent));
-	const blocker = ticket.blockers.find((other) => !before.includes(other));
-	if (blocker) throw new Error(`#${number} waits for #${blocker}.`);
+	if (ticket.blockers.length) throw new Error(`#${number} waits for #${ticket.blockers[0]}.`);
 	return ticket;
 }
 
@@ -25,9 +26,8 @@ function startChain(task: "build" | "finish", numbers: number[]): void {
 	fs.mkdirSync(logs, { recursive: true });
 	const log = fs.openSync(path.join(logs, "chain.log"), "a");
 	const chain = path.join(import.meta.dirname, "chain.ts");
-	const process = spawn("node", [chain, task, ...numbers.map(String)], { detached: true, stdio: ["ignore", log, log] });
-	fs.writeFileSync(lock, String(process.pid));
-	process.unref();
+	const child = spawn("node", [chain, task, ...numbers.map(String)], { detached: true, stdio: ["ignore", log, log] });
+	child.unref();
 }
 
 function builderTools(pi: ExtensionAPI, number: number): void {
@@ -101,7 +101,7 @@ function mainTools(pi: ExtensionAPI): void {
 	pi.registerTool({
 		name: "ticket_refine",
 		label: "Refine a ticket",
-		description: "Write the text of a ticket and move it to Refine, where the user reads it. At most 300 words: what to do, the settings, what is expected. waits_for has the tickets that must be built first, empty when there are none.",
+		description: "Write the text of a ticket and move it to Refine, where the user reads it. At most 300 words: what to do, the settings, what is expected. waits_for has the tickets that must be built first, empty when there are none. The label tools is for what builders cannot see: .pi, tools and WORKFLOW.md. You build those yourself.",
 		promptSnippet: "Write a ticket for the user to read",
 		parameters: Type.Object({ number: Type.Integer(), label: StringEnum(LABELS), body: Type.String(), waits_for: Type.Array(Type.Integer()) }),
 		async execute(_id, { number, label, body, waits_for }) {
@@ -109,21 +109,6 @@ function mainTools(pi: ExtensionAPI): void {
 			await checkAccount();
 			await writeTicket(number, body.trim(), label, waits_for);
 			return answer(`#${number} is in Refine.`);
-		},
-	});
-
-	pi.registerTool({
-		name: "ticket_build",
-		label: "Build tickets",
-		description: "Build approved tickets in the background, in this order. You only get a message when it stops, the rest you hear with the next message of the user.",
-		promptSnippet: "Build approved tickets in the background",
-		parameters: Type.Object({ numbers: Type.Array(Type.Integer(), { minItems: 1 }) }),
-		async execute(_id, { numbers }) {
-			if (isBuilding()) throw new Error("Other tickets are being built, see ticket_list.");
-			await checkAccount();
-			for (const [index, number] of numbers.entries()) await checkApproved(number, numbers.slice(0, index));
-			startChain("build", numbers);
-			return answer(`Started: ${numbers.map((number) => `#${number}`).join(", ")}.`);
 		},
 	});
 
@@ -146,11 +131,10 @@ function mainTools(pi: ExtensionAPI): void {
 	pi.registerTool({
 		name: "ticket_finish",
 		label: "Finish a ticket you built",
-		description: "For a ticket from ticket_start, when everything is committed. In the background a fresh Opus reviews it, the tests run and the pull request opens. You only get a message when it stops.",
+		description: "For a ticket from ticket_start, when everything is committed. In the background a fresh Opus reviews it, the tests run and the pull request opens, after what is being built now. You only get a message when it stops.",
 		promptSnippet: "Review, test and open the pull request of a ticket you built yourself",
 		parameters: Type.Object({ number: Type.Integer() }),
 		async execute(_id, { number }) {
-			if (isBuilding()) throw new Error("Other tickets are being built, see ticket_list.");
 			await checkAccount();
 			refuse(wrongToFinish(await readTicket(number), project.agent));
 			startChain("finish", [number]);
@@ -195,16 +179,28 @@ function userCommand(pi: ExtensionAPI): void {
 
 function messages(pi: ExtensionAPI): void {
 	let watcher: fs.FSWatcher | undefined;
+	let clock: NodeJS.Timeout | undefined;
 	let untold: News[] = [];
+	const told = new Set<number>();
+	const toldFile = (number: number) => path.join(logs, `${number}.told`);
+	const forget = (number: number) => {
+		told.delete(number);
+		fs.rmSync(toldFile(number), { force: true });
+	};
 	const textOf = (news: News[]) => news.map(({ text }) => text).join("\n");
 	pi.on("session_start", async (_event, ctx) => {
 		if (!ctx.hasUI) return;
 		fs.mkdirSync(logs, { recursive: true });
 		const takeNews = (): News[] => {
 			// An empty file is still being written.
-			if (!fs.existsSync(signal) || !fs.statSync(signal).size) return [];
-			const taken = `${signal}.taken`;
-			fs.renameSync(signal, taken);
+			if (!fs.statSync(signal, { throwIfNoEntry: false })?.size) return [];
+			const taken = `${signal}.${process.pid}`;
+			try {
+				fs.renameSync(signal, taken);
+			} catch {
+				// Another window of pi was first.
+				return [];
+			}
 			const lines = fs.readFileSync(taken, "utf8").split("\n").filter(Boolean);
 			fs.rmSync(taken);
 			return lines.map(readNews);
@@ -223,10 +219,35 @@ function messages(pi: ExtensionAPI): void {
 			tell(news.filter((one) => !isForAgent(one)));
 			wake(news.filter(isForAgent));
 		};
+		const look = async () => {
+			if (isTaken(lock)) return;
+			const tickets = await approvedTickets();
+			if (!watcher) return;
+			const own = forMainAgent(tickets, project.agent);
+			for (const number of told) if (!own.includes(number)) forget(number);
+			const news = own.filter((number) => take(toldFile(number)));
+			news.forEach((number) => told.add(number));
+			wake(news.map((number) => ({ kind: "approved", text: `#${number} is approved, build it with ticket_start.` })));
+			const numbers = toBuild(tickets, project.agent);
+			if (!numbers.length) return;
+			await checkAccount();
+			await git("fetch", "-q", "--prune", "origin");
+			startChain("build", numbers);
+		};
+		let lastProblem = "";
+		const lookAgain = () =>
+			look()
+				.then(() => (lastProblem = ""))
+				.catch((error) => {
+					if (watcher && error.message !== lastProblem) ctx.ui.notify(`Tickets: ${error.message}`, "error");
+					lastProblem = error.message;
+				});
 		watcher = fs.watch(logs, (_kind, name) => {
 			if (name === path.basename(signal)) passOn(takeNews());
 		});
 		passOn(takeNews());
+		clock = setInterval(lookAgain, LOOK_AT_BOARD);
+		lookAgain();
 		tidy()
 			.then((merged) => merged.length && tell([{ kind: "merged", text: `Cleaned up ${merged.map((number) => `#${number}`).join(", ")}` }]))
 			.catch((error) => ctx.ui.notify(`Tickets: ${error.message}`, "error"));
@@ -240,6 +261,8 @@ function messages(pi: ExtensionAPI): void {
 	pi.on("session_shutdown", async () => {
 		watcher?.close();
 		watcher = undefined;
+		clearInterval(clock);
+		told.forEach(forget);
 		// The agent of the next session still has to hear it.
 		if (untold.length) fs.appendFileSync(signal, untold.map((news) => `${JSON.stringify(news)}\n`).join(""));
 		untold = [];

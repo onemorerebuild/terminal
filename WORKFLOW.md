@@ -6,7 +6,7 @@ Tickets are issues on GitHub. Their status is the column on the [board](https://
 |---|---|---|
 | Ideas | anyone | Maybe, some day |
 | Refine | main agent | Writes the ticket: do, settings, expected, and which tickets it waits for. The user reads it |
-| Approved | user | Only these are built. Approve with `/ticket` or on the board |
+| Approved | user | Only these are built, by themselves while pi is open. From top to bottom, but what others wait for goes first. Approve with `/ticket` or on the board |
 | Building | by itself | Sonnet builds, a fresh Opus reviews and fixes |
 | Testing | user | A pull request waits. It says what to try. Merge it with a merge commit |
 | Done | by itself | Worktree and branch are removed |
@@ -18,7 +18,7 @@ Tickets are issues on GitHub. Their status is the column on the [board](https://
 - Uses the `ticket_` tools. What they accept is short on purpose.
 - Makes a ticket in Ideas for what it notices along the way.
 - Ends a round where the user has to feel how something works.
-- Does not build, except what builders cannot see, such as the ticket tools. `ticket_start` makes a worktree for that, and `ticket_finish` does the rest: review, tests and pull request.
+- Does not build, except tickets with the label `tools`: what builders cannot see. It gets a message when one is approved. `ticket_start` makes a worktree for that, and `ticket_finish` does the rest: review, tests and pull request.
 - Never uses `gh`.
 - Writes the handoff in the chat, for the user.
 
