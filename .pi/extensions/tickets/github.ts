@@ -3,8 +3,9 @@ import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 import { promisify } from "node:util";
-import { AGENT_MARK, type Comment, columnId, type Delivery, type Filled, folderName, hasText, type News, orderChanges, section, type Status, type Ticket, ticketFile } from "./rules.ts";
+import { AGENT_MARK, type Comment, columnId, type Delivery, type Filled, type Finding, folderName, hasText, type News, orderChanges, section, type Status, type Ticket, ticketFile } from "./rules.ts";
 import { ticketTemplate } from "./templates.ts";
+import type { Loop } from "./loop.ts";
 
 /** The only place that says who the agents are on GitHub. */
 export const project = {
@@ -154,8 +155,8 @@ export async function openTickets(): Promise<Ticket[]> {
 }
 
 function deliveryStateOf(number: number, feature: number | undefined) {
-	const { holds, later, deliver, problem } = feature ? progressOf(feature) : ({} as Progress);
-	return { holds: !!holds?.includes(number), canWait: !!later?.includes(number), asked: !!deliver, featureStopped: !!problem };
+	const { holds, deliver, problem } = feature ? progressOf(feature) : ({} as Progress);
+	return { holds: !!holds?.includes(number), asked: !!deliver, featureStopped: !!problem };
 }
 
 /** What is in Next, Approved, Building or Testing, in the order of the board. What is built there is not waited for in its feature. */
@@ -170,7 +171,7 @@ export async function waitingTickets(): Promise<Ticket[]> {
 	return numbers.flatMap((number) => tickets.filter((ticket) => ticket.number === number));
 }
 
-export type FullTicket = { number: number; title: string; body: string; type: string; author: string; difficulty?: string; status: string; blockers: number[]; feature?: number; featureTitle?: string; featureBlockers: number[]; isFeature: boolean; comments: Comment[] };
+export type FullTicket = { number: number; title: string; body: string; type: string; author: string; difficulty?: string; status: string; label: string; blockers: number[]; feature?: number; featureTitle?: string; featureBlockers: number[]; isFeature: boolean; comments: Comment[] };
 
 export async function readTicket(number: number): Promise<FullTicket> {
 	const data = await query(
@@ -187,7 +188,7 @@ export async function readTicket(number: number): Promise<FullTicket> {
 		body: issue.body,
 		type: issue.issueType?.name ?? "-",
 		author: issue.author?.login ?? "unknown",
-		difficulty: labelsOf(issue).difficulty,
+		...labelsOf(issue),
 		status: card(issue)?.fieldValueByName?.name ?? "-",
 		blockers: openBlockers(issue),
 		...featureOf(issue),
@@ -299,7 +300,7 @@ export async function writeTicket(number: number, body: string, label: string, d
 	await move(number, "Refined");
 }
 
-export type Progress = { comment?: number; branch?: string; build?: string; review?: string; built?: boolean; order?: string; problem?: string; last?: string; result?: Filled[]; deliver?: boolean; holds?: number[]; later?: number[]; delivery?: Delivery };
+export type Progress = { comment?: number; branch?: string; build?: string; review?: string; built?: boolean; order?: string; problem?: string; last?: string; result?: Filled[]; found?: Finding[]; question?: string; loop?: Loop; deliver?: boolean; holds?: number[]; delivery?: Delivery };
 
 export const progressOf = (number: number): Progress => {
 	const file = path.join(logs, `${number}.json`);
