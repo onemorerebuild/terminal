@@ -285,7 +285,7 @@ async function stop(error: unknown, number?: number): Promise<void> {
 	// What is not written at the ticket can not be seen as solved later.
 	const written = number ? await report(number, { problem }).then(() => [number], (error) => (console.error(error), [])) : [];
 	if (error instanceof Choice)
-		return tell("question", `#${number} waits for you: ${problem}. Ask the user, and write what they choose in the ticket with ticket_refine. It goes on where it was when they approve it again.`, written);
+		return tell("question", `#${number} waits for you: ${problem}. Ask the user, and put what they choose in the ticket with ticket_answer. Then it goes on where it was.`, written);
 	tell("stopped", number ? `Stopped at #${number}: ${problem}` : `Stopped: ${problem}`, written);
 }
 
