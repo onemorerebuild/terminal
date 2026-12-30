@@ -7,7 +7,7 @@ export type Ticket = { number: number; title: string; status: string; label: str
 
 export type News = { kind: "ready" | "merged" | "stopped"; text: string };
 
-/** The agent only works on problems. The rest is a line on the screen of the user. */
+/** The agent only works on problems. The rest is a line on the screen of the user, and goes along with their next message. */
 export const isForAgent = (news: News) => news.kind === "stopped";
 
 /** A line that we do not know may be a problem, so it is not thrown away. */

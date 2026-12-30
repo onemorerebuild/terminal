@@ -13,7 +13,7 @@ Tickets are issues on GitHub. Their status is the column on the [board](https://
 
 **The main agent**
 
-- Refines tickets with the user, and solves problems. It gets a message when something stopped, and reads the rest from the board.
+- Refines tickets with the user, and solves problems. It gets a message when something stopped, and hears the rest with the next message of the user.
 - Does not check pull requests. That is for the review agent.
 - Uses the `ticket_` tools. What they accept is short on purpose.
 - Makes a ticket in Ideas for what it notices along the way.
