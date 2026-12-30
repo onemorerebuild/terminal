@@ -7,10 +7,10 @@ import {
 	pullRequestOf, readTicket, report, root, sessions, signal, take, tidy, tidyFeature, treeOf, trees, waitingTickets, type FullTicket,
 } from "./github.ts";
 import { featureTree, keep, putIn, startOfTicket, takeOut } from "./branches.ts";
-import { deliveryOf, featureText, fill, nextJobs, personal, type Job, type News } from "./rules.ts";
+import { deliveryOf, featureText, fill, nextJobs, personal, resultWithoutReview, type Job, type News } from "./rules.ts";
 import { agentArgs, readProfile, toolProblemIn, type Profile, type Step } from "./profiles.ts";
 import { keepBusy, oneAtATime } from "./schedule.ts";
-import { agentsAtOnce, featureReviewModel, pullRequestTemplate } from "./templates.ts";
+import { agentsAtOnce, difficultyModels, featureReviewModel, pullRequestTemplate } from "./templates.ts";
 
 const AGENT_MINUTES = 60;
 const TEST_MINUTES = 30;
@@ -31,16 +31,19 @@ async function attempt<T>(work: Promise<T>, problem: string): Promise<T> {
 	});
 }
 
-/** Read before the agent starts, so that what is wrong in a profile is told. */
-function profileOf(step: Step): Profile {
+/** Read before the agent starts, so that what is wrong in the team files is told. */
+function fromTeam<T>(read: () => T): T {
 	try {
-		return readProfile(root, step);
+		return read();
 	} catch (error) {
 		throw new Problem((error as Error).message);
 	}
 }
 
-async function agent(tree: string, number: number, role: "build" | "review" | "feature", profile: Profile, prompt: string, session = `${number}-${role}`): Promise<void> {
+const profileOf = (step: Step): Profile => fromTeam(() => readProfile(root, step));
+const modelsOf = ({ difficulty }: FullTicket) => fromTeam(() => difficultyModels(root, difficulty!));
+
+async function agent(tree: string, number: number, role: "build" | "review" | "feature", profile: Profile & { model: string }, prompt: string, session = `${number}-${role}`): Promise<void> {
 	const args = [
 		// The worktree has its own AGENTS.md and ticket tools. An agent gets those of the main folder, what it builds can be broken.
 		...["-p", "-na", "-nc", "--session-id", session],
@@ -58,7 +61,7 @@ async function agent(tree: string, number: number, role: "build" | "review" | "f
 }
 
 async function builder(ticket: FullTicket, prompt: string): Promise<void> {
-	const profile = profileOf("build");
+	const profile = { ...profileOf("build"), model: modelsOf(ticket).build };
 	await attempt(agent(treeOf(ticket), ticket.number, "build", profile, prompt), "the builder stopped");
 }
 
@@ -71,7 +74,7 @@ async function build(ticket: FullTicket): Promise<string | undefined> {
 		await makeWorktree(ticket, start);
 		return start;
 	});
-	await report(number, { branch: branchOf(ticket), build: `${number}-build`, built: undefined, order: undefined, problem: undefined });
+	await report(number, { branch: branchOf(ticket), build: `${number}-build`, review: undefined, last: undefined, built: undefined, order: undefined, problem: undefined });
 	await builder(ticket, "Build TICKET.md.");
 	return finish(ticket, start);
 }
@@ -83,13 +86,9 @@ async function finish(ticket: FullTicket, start: string): Promise<string | undef
 	const here = (...args: string[]) => command("git", args, tree);
 
 	if (!(await here("log", "--oneline", `${start}..HEAD`))) throw new Problem("there is no commit");
-	await report(number, { branch, review: `${number}-review`, problem: undefined, result: undefined });
-	const reviewer = profileOf("review");
-	await attempt(
-		agent(tree, number, "review", reviewer, `Review TICKET.md, the commits in ${start}..HEAD. Fix what is wrong.`),
-		"the reviewer stopped",
-	);
-	if (!progressOf(number).result) throw new Problem("the reviewer gave no result");
+	const model = modelsOf(ticket).review;
+	if (model) await review(ticket, start, model);
+	else await takeUpdateAsResult(number);
 	await check(tree, start, path.join(logs, `${number}-test.log`));
 	if (ticket.feature) return void (await putInFeature(ticket, start));
 	await attempt(alone("git", () => here("push", "-q", "origin", branch)), "the push was refused");
@@ -98,6 +97,21 @@ async function finish(ticket: FullTicket, start: string): Promise<string | undef
 	await attempt(openPullRequest(ticket.title, branch, body), "the pull request was refused");
 	await move(number, "Testing");
 	return branch;
+}
+
+async function review(ticket: FullTicket, start: string, model: string): Promise<void> {
+	const { number } = ticket;
+	await report(number, { branch: branchOf(ticket), review: `${number}-review`, problem: undefined, result: undefined });
+	const reviewer = { ...profileOf("review"), model };
+	const prompt = `Review TICKET.md, the commits in ${start}..HEAD. Fix what is wrong.`;
+	await attempt(agent(treeOf(ticket), number, "review", reviewer, prompt), "the reviewer stopped");
+	if (!progressOf(number).result) throw new Problem("the reviewer gave no result");
+}
+
+async function takeUpdateAsResult(number: number): Promise<void> {
+	const { last } = progressOf(number);
+	if (!last) throw new Problem("the builder gave no update");
+	await report(number, { problem: undefined, result: resultWithoutReview(last) });
 }
 
 /** What has to be true of every branch before it goes further. */

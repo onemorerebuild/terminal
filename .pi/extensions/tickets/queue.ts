@@ -15,9 +15,11 @@ export type Queue = {
 	talked?: { at: number; window: number };
 	/** The tickets in Next that are told already. */
 	inNext: number[];
+	/** The reasons why tickets are not built that are told already. */
+	refused: string[];
 };
 
-const empty = (): Queue => ({ items: [], lastId: 0, inNext: [] });
+const empty = (): Queue => ({ items: [], lastId: 0, inNext: [], refused: [] });
 
 export const inOrder = (items: Item[]) =>
 	[...items].sort((a, b) => KINDS.indexOf(a.kind) - KINDS.indexOf(b.kind) || a.since - b.since || a.id - b.id);
@@ -32,6 +34,12 @@ export function putNext(queue: Queue, inNext: number[], now: number): void {
 	for (const number of inNext.filter((number) => !queue.inNext.includes(number)))
 		put(queue, { kind: "refining", text: `#${number} is in Next, work it out with ticket_refine. Ask the user first when something is not clear.`, tickets: [number] }, now);
 	queue.inNext = inNext;
+}
+
+export function putRefused(queue: Queue, refused: { number: number; text: string }[], now: number): void {
+	for (const { number, text } of refused.filter(({ text }) => !queue.refused.includes(text)))
+		put(queue, { kind: "refused", text, tickets: [number] }, now);
+	queue.refused = refused.map(({ text }) => text);
 }
 
 function close(queue: Queue): Item | undefined {
@@ -104,6 +112,7 @@ function isSolved({ kind, tickets }: Item, all: Ticket[], hasProblem: (number: n
 		if (!status) return false;
 		if (kind === "stopped") return hasProblem(number);
 		if (kind === "refining") return status === "Next";
+		if (kind === "refused") return status === "Approved";
 		if (kind === "approve") return status === "Refined";
 		if (kind === "test") return status === "Testing";
 		return true;
@@ -122,7 +131,7 @@ export function listQueue(queue: Queue): string {
 	return lines.join("\n") || "Nothing waits.";
 }
 
-export const readQueue = (file: string): Queue => (fs.existsSync(file) ? JSON.parse(fs.readFileSync(file, "utf8")) : empty());
+export const readQueue = (file: string): Queue => ({ ...empty(), ...(fs.existsSync(file) && JSON.parse(fs.readFileSync(file, "utf8"))) });
 
 const pause = () => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 5);
 

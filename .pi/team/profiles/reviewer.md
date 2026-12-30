@@ -1,6 +1,5 @@
 ---
 name: reviewer
-model: anthropic/claude-opus-5-6:medium
 tools: read, bash, edit, write, ls, find, grep, codemode, mcp__*, ticket_result, ticket_follow, ticket_found, ticket_log, ticket_log_read
 skills:
 ---

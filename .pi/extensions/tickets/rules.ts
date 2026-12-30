@@ -6,13 +6,13 @@ export const FOR_LATER = ["Ideas", "Backlog"] as const;
 
 export const LABELS = ["pty", "vt", "window", "settings", "core", "tools", "docs"] as const;
 
-export type Ticket = { number: number; title: string; status: string; label: string; type: string; author: string; blockers: number[]; feature?: number; featureBlockers?: number[]; isFeature?: boolean; built?: boolean } & FeatureState;
+export type Ticket = { number: number; title: string; status: string; label: string; type: string; author: string; difficulty?: string; hasText: boolean; blockers: number[]; feature?: number; featureBlockers?: number[]; isFeature?: boolean; built?: boolean } & FeatureState;
 
 /** What the delivery of a feature knows about a ticket under it. */
 type FeatureState = { feel?: boolean; holds?: boolean; canWait?: boolean; asked?: boolean; featureStopped?: boolean };
 
 /** What needs the user, the most important first. */
-export const KINDS = ["stopped", "question", "refining", "approve", "test", "proposal"] as const;
+export const KINDS = ["stopped", "refused", "question", "refining", "approve", "test", "proposal"] as const;
 export type WaitingKind = (typeof KINDS)[number];
 
 /** What is merged needs nothing from the user, the rest waits in the queue. */
@@ -143,11 +143,32 @@ export function personal(text: string): string | undefined {
 	return HOME_FOLDER.test(text) ? "Leave out the path in a home folder, everything is public." : undefined;
 }
 
+type Buildable = Pick<Ticket, "number" | "status" | "author" | "difficulty" | "hasText" | "isFeature">;
+
+/** The parts of a template that are never None make the text. */
+export const hasText = ({ parts }: Template, body: string) => parts.filter((part) => part.neverNone).every(({ name }) => section(body, name));
+
+function whyNotBuilt({ author, difficulty, hasText }: Buildable, us: string): string | undefined {
+	if (author !== us) return `it is written by ${author}, make our own ticket of it`;
+	if (!hasText) return "it has no text in its template, refine it";
+	if (!difficulty) return "it has no difficulty, set it with ticket_difficulty";
+}
+
+/** The approved tickets that are not started, with why. */
+export const refused = (tickets: Ticket[], us: string) =>
+	tickets
+		.filter((ticket) => ticket.status === "Approved" && !ticket.isFeature)
+		.flatMap((ticket) => {
+			const why = whyNotBuilt(ticket, us);
+			return why ? [{ number: ticket.number, text: `#${ticket.number} is not built: ${why}.` }] : [];
+		});
+
 /** Only our own tickets, that the user approved. Someone from outside can still change a text after that. */
-export function wrongToBuild(ticket: Pick<Ticket, "number" | "status" | "author" | "isFeature">, us: string): string | undefined {
+export function wrongToBuild(ticket: Buildable, us: string): string | undefined {
 	if (ticket.isFeature) return `#${ticket.number} is a feature, only the tickets under it are built.`;
 	if (ticket.status !== "Approved") return `#${ticket.number} is in ${ticket.status}, the user has to approve it first.`;
-	if (ticket.author !== us) return `#${ticket.number} is written by ${ticket.author}, make our own ticket of it.`;
+	const why = whyNotBuilt(ticket, us);
+	if (why) return `#${ticket.number} is not built: ${why}.`;
 }
 
 const isOurs = (ticket: Ticket, us: string) => !wrongToBuild(ticket, us);
@@ -167,7 +188,7 @@ const waitsForFeeling = (ticket: Pick<Ticket, "number" | "feature">, tickets: Ti
 	tickets.some((other) => other.number !== ticket.number && sameFeature(ticket, other) && other.feel && isBuiltBeside(ticket, other));
 
 /** The user can change the board while other tickets are built. */
-export const mayStart = (ticket: Pick<Ticket, "number" | "status" | "author" | "blockers" | "feature" | "featureBlockers" | "isFeature">, tickets: Ticket[], us: string) =>
+export const mayStart = (ticket: Buildable & Pick<Ticket, "blockers" | "feature" | "featureBlockers">, tickets: Ticket[], us: string) =>
 	!wrongToBuild(ticket, us) && !waitsForFeeling(ticket, tickets) && waitsForFirst(ticket).every((number) => isBuiltBeside(ticket, tickets.find((other) => other.number === number)));
 
 /** The tickets come in the order of the board. What another ticket waits for goes first. */
@@ -246,6 +267,12 @@ export function section(body: string, name: string): string | undefined {
 	return text && !isNone(text) ? text : undefined;
 }
 
+export const resultWithoutReview = (update: string): Filled[] => [
+	{ part: "What works now", text: update },
+	{ part: "To try", text: "None" },
+	{ part: "Not solved", text: "None" },
+];
+
 /** What the feature says, with what the reviews of the tickets and of the whole add. */
 export function featureText(template: Template, feature: number, body: string, results: Filled[][], delivery: Delivery, sessions: string): string {
 	const parts = template.parts.filter((part) => !part.byItself).map(({ name, isList }) => {
@@ -314,7 +341,8 @@ export function line(ticket: Ticket, us: string): string {
 	const outsider = ticket.author === us ? "" : ` (by ${ticket.author})`;
 	const order = ticket.blockers.length ? ` (waits for ${ticket.blockers.map((other) => `#${other}`).join(", ")})` : "";
 	const built = ticket.built ? " (built)" : "";
-	return `#${ticket.number} ${ticket.status} ${ticket.type} ${ticket.label} ${ticket.title}${built}${order}${outsider}`;
+	const difficulty = ticket.difficulty ? ` ${ticket.difficulty}` : "";
+	return `#${ticket.number} ${ticket.status} ${ticket.type} ${ticket.label}${difficulty} ${ticket.title}${built}${order}${outsider}`;
 }
 
 /** A feature is also shown when only a ticket under it is. */
