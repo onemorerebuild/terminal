@@ -621,6 +621,11 @@ test("an agent is started with only the tools and skills of its profile", (conte
 	assert.match(args, /--model some\/model:low --tools read,bash --no-mcp --no-skills --skill \S+\/\.pi\/team\/skills\/tmux /);
 });
 
+test("the reviewer can not edit or write", () => {
+	const { tools } = readProfile(path.resolve(import.meta.dirname, "../../.."), "review");
+	assert.deepEqual(tools.filter((tool) => ["edit", "write"].includes(tool)), []);
+});
+
 test("the builder and the reviewer of this project are profiles", () => {
 	const root = path.resolve(import.meta.dirname, "../../..");
 	for (const [step, name] of [["build", "builder"], ["review", "reviewer"]] as const) {

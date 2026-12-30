@@ -102,6 +102,7 @@ async function finish(ticket: FullTicket, start: string, loop: Loop, comeBack?: 
 			if (comeBack) await attempt(here("merge-base", "--is-ancestor", comeBack.wanted, "HEAD"), "the branch of the feature is not merged in");
 			comeBack = undefined;
 			if (!(await here("log", "--oneline", `${start}..HEAD`))) throw new Problem("there is no commit");
+			await allCommitted(tree);
 			if (!reviewModel) await takeUpdateAsResult(number);
 		},
 		review: async () => (reviewModel ? review(ticket, start, reviewModel, loop.found) : []),
@@ -118,9 +119,13 @@ async function finish(ticket: FullTicket, start: string, loop: Loop, comeBack?: 
 	return branch;
 }
 
+async function allCommitted(tree: string): Promise<void> {
+	if (await command("git", ["status", "--porcelain"], tree)) throw new Problem("there are changes without a commit");
+}
+
 /** Gives what the reviewer found. */
 async function judge(tree: string, number: number, role: "review" | "feature", model: string, prompt: string): Promise<Finding[]> {
-	if (await command("git", ["status", "--porcelain"], tree)) throw new Problem("there are changes without a commit");
+	await allCommitted(tree);
 	const session = `${number}-review-${Date.now()}`;
 	await report(number, { review: session, problem: undefined, result: undefined, found: undefined });
 	const reviewer = { ...profileOf("review"), model };
@@ -151,7 +156,7 @@ async function takeUpdateAsResult(number: number): Promise<void> {
 /** What has to be true of every branch before it goes further. */
 async function check(tree: string, start: string, log: string): Promise<void> {
 	const here = (...args: string[]) => command("git", args, tree);
-	if (await here("status", "--porcelain")) throw new Problem("there are changes without a commit");
+	await allCommitted(tree);
 	await attempt(longCommand("devenv", ["test"], tree, log, TEST_MINUTES), "the tests fail");
 
 	const signers = await here("log", "--format=%G? %GS", `${start}..HEAD`);
