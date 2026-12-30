@@ -3,7 +3,7 @@ import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 import { promisify } from "node:util";
-import { folderName, type Status, type Ticket } from "./rules.ts";
+import { folderName, orderChanges, type Status, type Ticket } from "./rules.ts";
 
 /** The only place that says who the agents are on GitHub. */
 export const project = {
@@ -161,15 +161,23 @@ export async function newBug(title: string, text: string, label: string, foundIn
 	return number;
 }
 
+/** Also the closed ones, GitHub refuses to add those again. */
+async function allBlockers(number: number): Promise<number[]> {
+	const data = await query(
+		`query($number: Int!) { repository(owner: "${project.owner}", name: "${project.repo}") { issue(number: $number) { ${BLOCKERS} } } }`,
+		{ number },
+	);
+	return data.repository.issue.blockedBy.nodes.map((other: any) => other.number);
+}
+
 /** The milestone is the first one that is still open. */
 export async function writeTicket(number: number, body: string, label: string, waitsFor: number[]): Promise<void> {
-	const { blockers } = await readTicket(number);
-	const added = waitsFor.filter((other) => !blockers.includes(other)).map((other) => ["--add-blocked-by", String(other)]);
-	const removed = blockers.filter((other) => !waitsFor.includes(other)).map((other) => ["--remove-blocked-by", String(other)]);
+	const { added, removed } = orderChanges(await allBlockers(number), waitsFor);
 	const milestone = await gh("api", `repos/${REPO}/milestones`, "--jq", ".[0].title");
 	await gh(
 		...["issue", "edit", String(number), "-R", REPO, "--body", body, "--add-label", label, "--milestone", milestone],
-		...[...added, ...removed].flat(),
+		...added.flatMap((other) => ["--add-blocked-by", String(other)]),
+		...removed.flatMap((other) => ["--remove-blocked-by", String(other)]),
 	);
 	await move(number, "Refine");
 }

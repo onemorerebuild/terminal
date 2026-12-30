@@ -75,6 +75,13 @@ export function wrongOrder(number: number, waitsFor: number[], tickets: Pick<Tic
 	return seen.has(number) ? `#${number} would wait for itself.` : undefined;
 }
 
+export function orderChanges(now: number[], waitsFor: number[]): { added: number[]; removed: number[] } {
+	return {
+		added: [...new Set(waitsFor)].filter((other) => !now.includes(other)),
+		removed: now.filter((other) => !waitsFor.includes(other)),
+	};
+}
+
 export function folderName(number: number, title: string): string {
 	const words = title.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
 	return `${number}-${words.slice(0, 40).replace(/-$/, "")}`;

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { folderName, isForAgent, line, readNews, wrongBody, wrongFound, wrongOrder, wrongTitle, wrongToBuild, wrongToFinish, wrongUpdate } from "./rules.ts";
+import { folderName, isForAgent, line, orderChanges, readNews, wrongBody, wrongFound, wrongOrder, wrongTitle, wrongToBuild, wrongToFinish, wrongUpdate } from "./rules.ts";
 
 test("a good text is not refused", () => {
 	assert.equal(wrongUpdate("Tabs open and close."), undefined);
@@ -59,6 +59,11 @@ test("a ticket never waits for itself", () => {
 	assert.equal(wrongOrder(1, [2, 3], tickets), undefined);
 	assert.match(wrongOrder(3, [3], tickets)!, /wait for itself/);
 	assert.match(wrongOrder(3, [1], tickets)!, /wait for itself/);
+});
+
+test("only what changes in the order is sent to GitHub", () => {
+	assert.deepEqual(orderChanges([11, 12], [12, 13, 13]), { added: [13], removed: [11] });
+	assert.deepEqual(orderChanges([11, 12], []), { added: [], removed: [11, 12] });
 });
 
 test("a folder has the number and a short name", () => {
