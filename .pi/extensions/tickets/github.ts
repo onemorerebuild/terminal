@@ -3,7 +3,8 @@ import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 import { promisify } from "node:util";
-import { AGENT_MARK, type Comment, columnId, type Delivery, type Filled, folderName, orderChanges, section, type Status, type Ticket, ticketFile } from "./rules.ts";
+import { AGENT_MARK, type Comment, columnId, type Delivery, type Filled, folderName, hasText, orderChanges, section, type Status, type Ticket, ticketFile } from "./rules.ts";
+import { ticketTemplate } from "./templates.ts";
 
 /** The only place that says who the agents are on GitHub. */
 export const project = {
@@ -115,16 +116,29 @@ const featureOf = (issue: any) => ({
 	isFeature: issue.subIssues.totalCount > 0,
 });
 
+const DIFFICULTY_LABEL = "difficulty: ";
+const LABEL_NAMES = "labels(first: 20) { nodes { name } }";
+
+/** The difficulty is a label too, beside the one that says which part it is. */
+function labelsOf(issue: any): { label: string; difficulty?: string } {
+	const names: string[] = issue.labels.nodes.map((label: any) => label.name);
+	return {
+		label: names.find((name) => !name.startsWith(DIFFICULTY_LABEL)) ?? "-",
+		difficulty: names.find((name) => name.startsWith(DIFFICULTY_LABEL))?.slice(DIFFICULTY_LABEL.length),
+	};
+}
+
 export async function openTickets(): Promise<Ticket[]> {
 	const data = await query(
 		`{ repository(owner: "${project.owner}", name: "${project.repo}") { issues(states: OPEN, first: 100, orderBy: { field: CREATED_AT, direction: ASC }) {
-			nodes { number title body author { login } labels(first: 20) { nodes { name } } issueType { name } ${BLOCKERS} ${FEATURE} ${STATUS} } } } }`,
+			nodes { number title body author { login } ${LABEL_NAMES} issueType { name } ${BLOCKERS} ${FEATURE} ${STATUS} } } } }`,
 	);
 	return data.repository.issues.nodes.map((issue: any) => ({
 		number: issue.number,
 		title: issue.title,
 		author: issue.author?.login ?? "unknown",
-		label: issue.labels.nodes[0]?.name ?? "-",
+		...labelsOf(issue),
+		hasText: hasText(ticketTemplate(issue.issueType?.name), issue.body),
 		type: issue.issueType?.name ?? "-",
 		blockers: openBlockers(issue),
 		...featureOf(issue),
@@ -152,12 +166,13 @@ export async function waitingTickets(): Promise<Ticket[]> {
 	return numbers.flatMap((number) => tickets.filter((ticket) => ticket.number === number));
 }
 
-export type FullTicket = { number: number; title: string; body: string; type: string; author: string; status: string; blockers: number[]; feature?: number; featureTitle?: string; featureBlockers: number[]; isFeature: boolean; comments: Comment[] };
+export type FullTicket = { number: number; title: string; body: string; type: string; author: string; difficulty?: string; status: string; blockers: number[]; feature?: number; featureTitle?: string; featureBlockers: number[]; isFeature: boolean; comments: Comment[] };
 
 export async function readTicket(number: number): Promise<FullTicket> {
 	const data = await query(
 		`query($number: Int!) { repository(owner: "${project.owner}", name: "${project.repo}") { issue(number: $number) {
 			title body author { login } issueType { name } comments(last: 100) { nodes { author { login } body createdAt } }
+			${LABEL_NAMES}
 			${BLOCKERS} ${FEATURE} ${STATUS} } } }`,
 		{ number },
 	);
@@ -168,6 +183,7 @@ export async function readTicket(number: number): Promise<FullTicket> {
 		body: issue.body,
 		type: issue.issueType?.name ?? "-",
 		author: issue.author?.login ?? "unknown",
+		difficulty: labelsOf(issue).difficulty,
 		status: card(issue)?.fieldValueByName?.name ?? "-",
 		blockers: openBlockers(issue),
 		...featureOf(issue),
@@ -251,8 +267,17 @@ export async function putUnder(number: number, feature: number | undefined): Pro
 	}
 }
 
+export async function setDifficulty(number: number, difficulty: string): Promise<void> {
+	const wanted = `${DIFFICULTY_LABEL}${difficulty}`;
+	const names: string[] = JSON.parse(await gh("issue", "view", String(number), "-R", REPO, "--json", "labels")).labels.map((label: any) => label.name);
+	const old = names.filter((name) => name.startsWith(DIFFICULTY_LABEL) && name !== wanted);
+	// It fails when the label is there already.
+	await gh("label", "create", wanted, "-R", REPO).catch(() => {});
+	await gh("issue", "edit", String(number), "-R", REPO, "--add-label", wanted, ...old.flatMap((name) => ["--remove-label", name]));
+}
+
 /** The milestone is the first one that is still open. */
-export async function writeTicket(number: number, body: string, label: string, waitsFor: number[], partOf: number | undefined): Promise<void> {
+export async function writeTicket(number: number, body: string, label: string, difficulty: string, waitsFor: number[], partOf: number | undefined): Promise<void> {
 	const { added, removed } = orderChanges(await allBlockers(number), waitsFor);
 	const milestone = await gh("api", `repos/${REPO}/milestones`, "--jq", ".[0].title");
 	await gh(
@@ -260,6 +285,7 @@ export async function writeTicket(number: number, body: string, label: string, w
 		...added.flatMap((other) => ["--add-blocked-by", String(other)]),
 		...removed.flatMap((other) => ["--remove-blocked-by", String(other)]),
 	);
+	await setDifficulty(number, difficulty);
 	await putUnder(number, partOf);
 	await move(number, "Refined");
 }

@@ -4,12 +4,12 @@ import * as path from "node:path";
 import { StringEnum } from "@earendil-works/pi-ai";
 import { SessionManager, type ExtensionAPI, type ExtensionCommandContext, type SessionEntry } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
-import { checkAccount, git, isAlive, isTaken, lock, logs, move, newBug, newTicket, openTickets, progressOf, project, putUnder, readTicket, report, root, signal, tidy, trees, waitingTickets, writeTicket } from "./github.ts";
+import { checkAccount, git, isAlive, isTaken, lock, logs, move, newBug, newTicket, openTickets, progressOf, project, putUnder, readTicket, report, root, setDifficulty, signal, tidy, trees, waitingTickets, writeTicket } from "./github.ts";
 import { addLine, closedQuestions, gitStatus, LINE_KINDS, linesOf, type Message, openQuestions, readLog, showLines } from "./progress.ts";
-import { changeQueue, finish, listQueue, offer, put, putNext, readQueue, settle, takeFirst, type Item } from "./queue.ts";
-import { approvedFeatures, commentsText, explain, fill, FOR_LATER, LABELS, line, list, type News, outsiderNote, readNews, STATUSES, toApprove, toBuild, toDeliver, toRefine, wrongDelivery, wrongFound, wrongNew, wrongOrder, wrongParts, wrongTitle, wrongUpdate } from "./rules.ts";
+import { changeQueue, finish, listQueue, offer, put, putNext, putRefused, readQueue, settle, takeFirst, type Item } from "./queue.ts";
+import { approvedFeatures, commentsText, explain, fill, FOR_LATER, LABELS, line, list, type News, outsiderNote, readNews, refused, STATUSES, toApprove, toBuild, toDeliver, toRefine, wrongDelivery, wrongFound, wrongNew, wrongOrder, wrongParts, wrongTitle, wrongUpdate } from "./rules.ts";
 import { wrongTools } from "./profiles.ts";
-import { featureTemplate, pullRequestTemplate, queueTimes, ticketTemplate } from "./templates.ts";
+import { difficultyNames, featureTemplate, pullRequestTemplate, queueTimes, ticketTemplate } from "./templates.ts";
 
 const LOOK_AT_BOARD = 60_000;
 const queueFile = path.join(logs, "queue.json");
@@ -19,6 +19,8 @@ const progressLog = path.join(logs, "progress.jsonl");
 const answer = (text: string) => ({ content: [{ type: "text" as const, text }], details: {} });
 
 const Parts = Type.Array(Type.Object({ part: Type.String(), text: Type.String() }));
+const difficultyType = () => StringEnum(difficultyNames(root));
+const DIFFICULTIES = "Simple is searching, measuring and general work. Light is text or a small bug. Normal is a new setting. Heavy is more parts at once, such as splits.";
 
 function refuse(reason: string | undefined): void {
 	if (reason) throw new Error(reason);
@@ -96,15 +98,15 @@ function followTool(pi: ExtensionAPI, feature: number): void {
 	pi.registerTool({
 		name: "ticket_follow",
 		label: "Make a ticket in the feature",
-		description: `Make a ticket in this feature for what is too much to repair in your review. It lands in Refined, where the user approves it. holds_pull_request is true when the pull request has to wait for it. The title is at most 72 characters. The parts of a Task: ${explain(ticketTemplate("Task"))} The parts of a Bug: ${explain(ticketTemplate("Bug"))}`,
+		description: `Make a ticket in this feature for what is too much to repair in your review. It lands in Refined, where the user approves it. holds_pull_request is true when the pull request has to wait for it. The title is at most 72 characters. difficulty chooses who builds it. ${DIFFICULTIES} The parts of a Task: ${explain(ticketTemplate("Task"))} The parts of a Bug: ${explain(ticketTemplate("Bug"))}`,
 		promptSnippet: "Make a ticket for what is too much to repair",
-		parameters: Type.Object({ title: Type.String(), type: StringEnum(["Task", "Bug"] as const), label: StringEnum(LABELS), parts: Parts, holds_pull_request: Type.Boolean() }),
-		async execute(_id, { title, type, label, parts, holds_pull_request }) {
+		parameters: Type.Object({ title: Type.String(), type: StringEnum(["Task", "Bug"] as const), label: StringEnum(LABELS), difficulty: difficultyType(), parts: Parts, holds_pull_request: Type.Boolean() }),
+		async execute(_id, { title, type, label, difficulty, parts, holds_pull_request }) {
 			const template = ticketTemplate(type);
 			refuse(wrongTitle(title) ?? wrongParts(template, parts));
 			const body = fill(template, parts);
 			const number = await newTicket(title.trim(), type, body, "Ideas");
-			await writeTicket(number, body, label, [], feature);
+			await writeTicket(number, body, label, difficulty, [], feature);
 			const list = holds_pull_request ? "holds" : "later";
 			await report(feature, { [list]: [...(progressOf(feature)[list] ?? []), number] });
 			return answer(`#${number} is in Refined.`);
@@ -196,16 +198,29 @@ function mainTools(pi: ExtensionAPI): void {
 	pi.registerTool({
 		name: "ticket_refine",
 		label: "Refine a ticket",
-		description: `Write the text of a ticket and move it to Refined, where the user reads it. Every part is required. Write None when there is nothing to say, but not where it says never None. The parts of a Feature or a Task: ${explain(ticketTemplate("Task"))} The parts of a Bug: ${explain(ticketTemplate("Bug"))} The parts of a ticket that has tickets under it, of any type: ${explain(featureTemplate())} Put the tickets under it before you write it. The text replaces the old one, so keep what was measured. Read the ticket first and put what matters in its comments in the text, builders and reviewers only get the text. waits_for has the tickets that must be built first, empty when there are none. part_of is the number of the feature that the ticket belongs to, leaving it out takes the ticket out of its feature. The label tools is for .pi and WORKFLOW.md.`,
+		description: `Write the text of a ticket and move it to Refined, where the user reads it. Every part is required. Write None when there is nothing to say, but not where it says never None. The parts of a Feature or a Task: ${explain(ticketTemplate("Task"))} The parts of a Bug: ${explain(ticketTemplate("Bug"))} The parts of a ticket that has tickets under it, of any type: ${explain(featureTemplate())} Put the tickets under it before you write it. The text replaces the old one, so keep what was measured. Read the ticket first and put what matters in its comments in the text, builders and reviewers only get the text. waits_for has the tickets that must be built first, empty when there are none. part_of is the number of the feature that the ticket belongs to, leaving it out takes the ticket out of its feature. The label tools is for .pi and WORKFLOW.md. difficulty chooses who builds it. ${DIFFICULTIES}`,
 		promptSnippet: "Write a ticket for the user to read",
-		parameters: Type.Object({ number: Type.Integer(), label: StringEnum(LABELS), parts: Parts, waits_for: Type.Array(Type.Integer()), part_of: Type.Optional(Type.Integer()) }),
-		async execute(_id, { number, label, parts, waits_for, part_of }) {
+		parameters: Type.Object({ number: Type.Integer(), label: StringEnum(LABELS), difficulty: difficultyType(), parts: Parts, waits_for: Type.Array(Type.Integer()), part_of: Type.Optional(Type.Integer()) }),
+		async execute(_id, { number, label, difficulty, parts, waits_for, part_of }) {
 			const { type, isFeature } = await readTicket(number);
 			const template = isFeature ? featureTemplate() : ticketTemplate(type);
 			refuse(wrongParts(template, parts) ?? wrongOrder(number, waits_for, part_of, await openTickets()));
 			await checkAccount();
-			await writeTicket(number, fill(template, parts), label, waits_for, part_of);
+			await writeTicket(number, fill(template, parts), label, difficulty, waits_for, part_of);
 			return answer(`#${number} is in Refined.`);
+		},
+	});
+
+	pi.registerTool({
+		name: "ticket_difficulty",
+		label: "Change the difficulty of a ticket",
+		description: `Change only the difficulty of a ticket, which chooses who builds it. The text and the column stay. ${DIFFICULTIES}`,
+		promptSnippet: "Change the difficulty of a ticket",
+		parameters: Type.Object({ number: Type.Integer(), difficulty: difficultyType() }),
+		async execute(_id, { number, difficulty }) {
+			await checkAccount();
+			await setDifficulty(number, difficulty);
+			return answer(`#${number} is ${difficulty}.`);
 		},
 	});
 
@@ -369,6 +384,7 @@ function messages(pi: ExtensionAPI): void {
 			changeQueue(queueFile, (queue) => {
 				settle(queue, all, (number) => !!progressOf(number).problem, asked);
 				putNext(queue, toRefine(tickets), Date.now());
+				putRefused(queue, refused(tickets, project.agent), Date.now());
 			});
 			for (const number of toApprove(all)) await move(number, "Approved");
 			// The feature leaves Approved, so what is refined later is not approved with it.

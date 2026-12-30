@@ -6,12 +6,12 @@ import * as path from "node:path";
 import { test, type TestContext } from "node:test";
 import { featureTree, keep, putIn, startOfTicket, takeOut } from "./branches.ts";
 import { command, commentOf } from "./github.ts";
-import { columnId, commentsText, ticketFile, deliveryOf, nextJobs, explain, featureText, fill, folderName, line, list, mayStart, orderChanges, readNews, readTemplate, section, toApprove, toBuild, toDeliver, toRefine, type Ticket, wrongBody, wrongDelivery, wrongFound, wrongNew, wrongOrder, wrongParts, wrongTitle, wrongToBuild, wrongUpdate } from "./rules.ts";
+import { columnId, commentsText, ticketFile, deliveryOf, nextJobs, explain, featureText, fill, folderName, line, list, mayStart, orderChanges, readNews, readTemplate, section, toApprove, toBuild, toDeliver, toRefine, type Ticket, wrongBody, wrongDelivery, wrongFound, wrongNew, wrongOrder, wrongParts, wrongTitle, wrongToBuild, wrongUpdate, hasText, refused, resultWithoutReview } from "./rules.ts";
 import { addLine, closedQuestions, gitStatus, linesOf, openQuestions, readLog, showLines, type Draft, type Source } from "./progress.ts";
 import { agentArgs, readProfile, toolProblemIn, wrongTools } from "./profiles.ts";
-import { changeQueue, finish, offer, put, putNext, readQueue, settle, takeFirst, type Moment, type Queue } from "./queue.ts";
+import { changeQueue, finish, offer, put, putNext, putRefused, readQueue, settle, takeFirst, type Moment, type Queue } from "./queue.ts";
 import { keepBusy, oneAtATime } from "./schedule.ts";
-import { agentsAtOnce, featureReviewModel, featureTemplate, pullRequestTemplate, queueTimes, ticketTemplate } from "./templates.ts";
+import { agentsAtOnce, difficultyModels, difficultyNames, featureReviewModel, featureTemplate, pullRequestTemplate, queueTimes, ticketTemplate } from "./templates.ts";
 
 test("a good text is not refused", () => {
 	assert.equal(wrongUpdate("Tabs open and close."), undefined);
@@ -87,14 +87,14 @@ test("only words count for the limit of a template", () => {
 });
 
 test("only our own approved tickets are built", () => {
-	const ticket = { number: 74, status: "Approved", author: "me" };
+	const ticket = { number: 74, status: "Approved", author: "me", difficulty: "Normal", hasText: true };
 	assert.equal(wrongToBuild(ticket, "me"), undefined);
 	assert.match(wrongToBuild({ ...ticket, status: "Refined" }, "me")!, /is in Refined/);
 	assert.match(wrongToBuild({ ...ticket, author: "guest" }, "me")!, /written by guest/);
 });
 
 const approved = (number: number, blockers: number[] = [], other: Partial<Ticket> = {}): Ticket =>
-	({ number, blockers, title: "", status: "Approved", label: "core", type: "Feature", author: "me", ...other });
+	({ number, blockers, title: "", status: "Approved", label: "core", type: "Feature", author: "me", difficulty: "Normal", hasText: true, ...other });
 
 test("approved tickets are built in the order of the board, and what others wait for goes first", () => {
 	assert.deepEqual(toBuild([approved(3), approved(1), approved(2)], "me"), [3, 1, 2]);
@@ -211,13 +211,15 @@ test("an approved feature is not given to a builder", () => {
 	assert.match(wrongToBuild(tickets[0], "me")!, /is a feature/);
 });
 
+const plain = (number: number, blockers: number[] = [], other: Partial<Ticket> = {}) => approved(number, blockers, { difficulty: undefined, ...other });
+
 test("the list shows tickets under their feature", () => {
 	const tickets = [
-		approved(1, [], { feature: 10 }),
-		approved(2),
-		approved(10, [], { isFeature: true, status: "Backlog" }),
-		approved(3, [1, 2], { feature: 10 }),
-		approved(4, [], { feature: 10, status: "Ideas" }),
+		plain(1, [], { feature: 10 }),
+		plain(2),
+		plain(10, [], { isFeature: true, status: "Backlog" }),
+		plain(3, [1, 2], { feature: 10 }),
+		plain(4, [], { feature: 10, status: "Ideas" }),
 	];
 	const under = "#10 Backlog Feature core  (waits for #2)\n  #1 Approved Feature core \n  #3 Approved Feature core  (waits for #1, #2)";
 	assert.equal(list(tickets, "me"), `#2 Approved Feature core \n${under}\nIdeas: 1, Backlog: 1`);
@@ -241,7 +243,7 @@ test("a folder has the number and a short name", () => {
 });
 
 test("a ticket is one line, and tells when it is from someone else", () => {
-	const ticket = { number: 74, title: "Splits", status: "Refined", label: "core", type: "Feature", author: "me", blockers: [] };
+	const ticket = { number: 74, title: "Splits", status: "Refined", label: "core", type: "Feature", author: "me", hasText: true, blockers: [] };
 	assert.equal(line(ticket, "me"), "#74 Refined Feature core Splits");
 	assert.equal(line({ ...ticket, type: "Bug" }, "me"), "#74 Refined Bug core Splits");
 	assert.equal(line({ ...ticket, blockers: [72, 73] }, "me"), "#74 Refined Feature core Splits (waits for #72, #73)");
@@ -249,7 +251,7 @@ test("a ticket is one line, and tells when it is from someone else", () => {
 });
 
 test("the line of a ticket that is built has (built)", () => {
-	assert.equal(line(built(1, 10), "me"), "#1 Building Feature core  (built)");
+	assert.equal(line({ ...built(1, 10), difficulty: undefined }, "me"), "#1 Building Feature core  (built)");
 });
 
 async function repository(context: TestContext) {
@@ -338,7 +340,7 @@ test("a full test that was cut off leaves nothing in the feature", async (contex
 });
 
 test("the list only counts what is for later", () => {
-	const tickets = [approved(1, [], { status: "Ideas" }), approved(2, [], { status: "Backlog" }), approved(3, [], { status: "Ideas" }), approved(4)];
+	const tickets = [plain(1, [], { status: "Ideas" }), plain(2, [], { status: "Backlog" }), plain(3, [], { status: "Ideas" }), plain(4)];
 	assert.equal(list(tickets, "me"), "#4 Approved Feature core \nIdeas: 2, Backlog: 1");
 	assert.equal(list(tickets, "me", "Backlog"), "#2 Backlog Feature core ");
 	assert.equal(list(tickets, "me", "Next"), "No tickets.");
@@ -564,7 +566,7 @@ test("work with the same name runs one after another, also after one that fails"
 	assert.deepEqual(order, ["start a", "start c", "end c", "end a", "start b", "end b"]);
 });
 
-const profileText = (name: string) => `---\nname: ${name}\nmodel: some/model:low\ntools: read, bash\nskills:\n---\nI am the ${name}.\n`;
+const profileText = (name: string) => `---\nname: ${name}\ntools: read, bash\nskills:\n---\nI am the ${name}.\n`;
 
 function team(context: TestContext, files: Record<string, string> = {}) {
 	const root = fs.mkdtempSync(path.join(os.tmpdir(), "tickets-"));
@@ -585,7 +587,7 @@ function team(context: TestContext, files: Record<string, string> = {}) {
 
 test("a profile is read, and the text for everyone comes first", (context) => {
 	assert.deepEqual(readProfile(team(context), "build"), {
-		name: "builder", model: "some/model:low", tools: ["read", "bash"], skills: [], text: "For everyone.\n\nI am the builder.",
+		name: "builder", tools: ["read", "bash"], skills: [], text: "For everyone.\n\nI am the builder.",
 	});
 });
 
@@ -596,7 +598,7 @@ test("another profile in the settings does the step", (context) => {
 
 test("a missing part, and an unknown skill, are an error that names it", (context) => {
 	const refused = (file: string, reason: RegExp) => assert.throws(() => readProfile(team(context, { "profiles/builder.md": file }), "build"), reason);
-	for (const part of ["name", "model", "tools", "skills"]) refused(profileText("builder").replace(new RegExp(`^${part}:.*\n`, "m"), ""), new RegExp(`has no ${part}`));
+	for (const part of ["name", "tools", "skills"]) refused(profileText("builder").replace(new RegExp(`^${part}:.*\n`, "m"), ""), new RegExp(`has no ${part}`));
 	refused(profileText("builder").replace("I am the builder.", ""), /has no text/);
 	refused(profileText("builder").replace("skills:", "skills: tmux"), /the skill tmux/);
 	assert.throws(() => readProfile(team(context), "review"), /step review/);
@@ -616,8 +618,8 @@ test("an agent is started with only the tools and skills of its profile", (conte
 		"profiles/builder.md": profileText("builder").replace("skills:", "skills: tmux"),
 		"skills/tmux/SKILL.md": "---\nname: tmux\n---\n",
 	});
-	const args = agentArgs(root, readProfile(root, "build")).join(" ");
-	assert.match(args, /--tools read,bash --no-mcp --no-skills --skill \S+\/\.pi\/team\/skills\/tmux /);
+	const args = agentArgs(root, { ...readProfile(root, "build"), model: "some/model:low" }).join(" ");
+	assert.match(args, /--model some\/model:low --tools read,bash --no-mcp --no-skills --skill \S+\/\.pi\/team\/skills\/tmux /);
 });
 
 test("the builder and the reviewer of this project are profiles", () => {
@@ -631,7 +633,7 @@ test("the builder and the reviewer of this project are profiles", () => {
 
 const MINUTE = 60_000;
 const queueWith = (...news: [Parameters<typeof put>[1]["kind"], string, number, number[]?][]) => {
-	const queue: Queue = { items: [], lastId: 0, inNext: [] };
+	const queue: Queue = { items: [], lastId: 0, inNext: [], refused: [] };
 	for (const [kind, text, minute, tickets] of news) put(queue, { kind, text, tickets }, minute * MINUTE);
 	return queue;
 };
@@ -883,4 +885,71 @@ test("git is asked where a ticket is, at that moment", async (context) => {
 	assert.match(await gitStatus(repo, 5), /^Branches: ticket\/5-tabs\. Its last commit \w{7} is in no main and no feature\.$/);
 	await git(repo, "branch", "feature/10-splits");
 	assert.match(await gitStatus(repo, 5), /is in feature\/10-splits\.$/);
+});
+
+const project = path.resolve(import.meta.dirname, "../../..");
+
+test("each difficulty gives the model that builds and the one that reviews", () => {
+	const sonnet = "anthropic/claude-sonnet-5-6";
+	const opus = "anthropic/claude-opus-5-6";
+	assert.deepEqual(difficultyNames(project), ["Simple", "Light", "Normal", "Heavy"]);
+	assert.deepEqual(difficultyModels(project, "Simple"), { build: "anthropic/claude-haiku-5-5:medium", review: undefined });
+	assert.deepEqual(difficultyModels(project, "Light"), { build: `${sonnet}:low`, review: `${sonnet}:medium` });
+	assert.deepEqual(difficultyModels(project, "Normal"), { build: `${sonnet}:medium`, review: `${opus}:medium` });
+	assert.deepEqual(difficultyModels(project, "Heavy"), { build: `${opus}:high`, review: `${opus}:high` });
+	assert.throws(() => difficultyModels(project, "Huge"), /no difficulty Huge/);
+});
+
+test("without a review the update of the builder is the text of the pull request", () => {
+	assert.equal(wrongParts(pullRequestTemplate(), resultWithoutReview("It is measured.")), undefined);
+});
+
+test("a ticket has a text when the parts that are never None are filled", () => {
+	const template = ticketTemplate("Task");
+	assert.equal(hasText(template, fill(template, parts(ticketParts))), true);
+	assert.equal(hasText(template, ""), false);
+	assert.equal(hasText(template, "Make it fast."), false);
+	assert.equal(hasText(template, fill(template, parts({ ...ticketParts, Do: "None" }))), false);
+});
+
+test("a ticket with only a title, without a difficulty or from outside is refused with its reason", () => {
+	const tickets = [approved(1, [], { hasText: false }), approved(2, [], { difficulty: undefined }), approved(3, [], { author: "guest" }), approved(4)];
+	const reasons = refused(tickets, "me");
+	assert.deepEqual(reasons.map(({ number }) => number), [1, 2, 3]);
+	assert.match(reasons[0].text, /#1 is not built: it has no text/);
+	assert.match(reasons[1].text, /#2 is not built: it has no difficulty/);
+	assert.match(reasons[2].text, /#3 is not built: it is written by guest/);
+	assert.deepEqual(refused([approved(1, [], { hasText: false, status: "Refined" }), approved(2, [], { isFeature: true, hasText: false })], "me"), []);
+});
+
+test("a ticket that is refused does not stop the next one", () => {
+	const tickets = [approved(1, [], { hasText: false }), approved(2, [], { difficulty: undefined }), approved(3)];
+	assert.deepEqual(starts(tickets, [], 1), [3]);
+});
+
+test("a refused ticket is told once, and is gone from the queue when it leaves Approved", () => {
+	const queue = queueWith();
+	const ticket = approved(1, [], { hasText: false });
+	putRefused(queue, refused([ticket], "me"), 0);
+	assert.equal(tellAll(queue).length, 1);
+	putRefused(queue, refused([ticket], "me"), MINUTE);
+	assert.equal(queue.items.length, 0);
+	putRefused(queue, [], 2 * MINUTE);
+	putRefused(queue, refused([ticket], "me"), 3 * MINUTE);
+	assert.equal(queue.items.length, 1);
+	putRefused(queue, refused([{ ...ticket, status: "Refined" }], "me"), 4 * MINUTE);
+	assert.equal(queue.items.length, 0);
+});
+
+test("a reason that is solved or replaced is gone from the queue, also when the ticket stays in Approved", () => {
+	const queue = queueWith();
+	putRefused(queue, refused([approved(1, [], { hasText: false, difficulty: undefined })], "me"), 0);
+	putRefused(queue, refused([approved(1, [], { difficulty: undefined })], "me"), MINUTE);
+	assert.deepEqual(queue.items.map(({ text }) => text), ["#1 is not built: it has no difficulty, set it with ticket_difficulty."]);
+	putRefused(queue, refused([approved(1)], "me"), 2 * MINUTE);
+	assert.deepEqual(queue.items, []);
+});
+
+test("the line of a ticket has its difficulty", () => {
+	assert.equal(line(approved(1, [], { title: "Splits" }), "me"), "#1 Approved Feature core Normal Splits");
 });
