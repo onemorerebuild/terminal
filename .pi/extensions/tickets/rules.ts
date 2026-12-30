@@ -134,7 +134,7 @@ const isUpdate = ({ author, body }: Comment, us: string) => author === us && (bo
 export const commentsText = (comments: Comment[], us: string) =>
 	comments
 		.filter((comment) => !isUpdate(comment, us))
-		.map(({ author, body, createdAt }) => `\n\nComment of ${createdAt.slice(0, 10)}:${outsiderNote(author, us)}\n${body.trim().replace(/^/gm, "> ")}`)
+		.map(({ author, body, createdAt }) => `\n\nComment of ${createdAt.slice(0, 10)}:${outsiderNote(author, us)}\n${body.trim().replace(/\r\n/g, "\n").replace(/^/gm, "> ")}`)
 		.join("");
 
 export const ticketFile = ({ number, title, body }: { number: number; title: string; body: string }) => `# Ticket ${number}: ${title}\n\n${body}\n`;
