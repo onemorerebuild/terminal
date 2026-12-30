@@ -93,11 +93,12 @@ const STATUS = `projectItems(first: 5) { nodes { id project { number } fieldValu
 const card = (issue: any) => issue.projectItems.nodes.find((item: any) => item.project.number === project.board);
 
 const BLOCKERS = "blockedBy(first: 50) { nodes { number state } }";
-const FEATURE = `parent { number ${BLOCKERS} } subIssues { totalCount }`;
+const FEATURE = `parent { number title ${BLOCKERS} } subIssues { totalCount }`;
 const openBlockers = (issue: any): number[] =>
 	issue.blockedBy.nodes.filter((other: any) => other.state === "OPEN").map((other: any) => other.number);
 const featureOf = (issue: any) => ({
 	feature: issue.parent?.number,
+	featureTitle: issue.parent?.title,
 	featureBlockers: issue.parent ? openBlockers(issue.parent) : [],
 	isFeature: issue.subIssues.totalCount > 0,
 });
@@ -116,14 +117,15 @@ export async function openTickets(): Promise<Ticket[]> {
 		blockers: openBlockers(issue),
 		...featureOf(issue),
 		status: card(issue)?.fieldValueByName?.name ?? "-",
+		built: card(issue)?.fieldValueByName?.name === "Building" && !!progressOf(issue.number).built,
 	}));
 }
 
-/** What is in Next or Approved, in the order of the board. */
+/** What is in Next, Approved or Building, in the order of the board. What is built there is not waited for in its feature. */
 export async function waitingTickets(): Promise<Ticket[]> {
 	const data = await query(
 		`{ organization(login: "${project.owner}") { projectV2(number: ${project.board}) {
-			items(first: 100, query: "status:Next,Approved is:open", orderBy: { field: POSITION, direction: ASC }) { nodes { content { ... on Issue { number } } } } } } }`,
+			items(first: 100, query: "status:Next,Approved,Building is:open", orderBy: { field: POSITION, direction: ASC }) { nodes { content { ... on Issue { number } } } } } } }`,
 	);
 	const numbers: number[] = data.organization.projectV2.items.nodes.map((item: any) => item.content?.number);
 	if (!numbers.length) return [];
@@ -131,7 +133,7 @@ export async function waitingTickets(): Promise<Ticket[]> {
 	return numbers.flatMap((number) => tickets.filter((ticket) => ticket.number === number));
 }
 
-export type FullTicket = { number: number; title: string; body: string; type: string; author: string; status: string; blockers: number[]; feature?: number; featureBlockers: number[]; isFeature: boolean };
+export type FullTicket = { number: number; title: string; body: string; type: string; author: string; status: string; blockers: number[]; feature?: number; featureTitle?: string; featureBlockers: number[]; isFeature: boolean };
 
 export async function readTicket(number: number): Promise<FullTicket> {
 	const data = await query(
@@ -241,7 +243,7 @@ export async function writeTicket(number: number, body: string, label: string, w
 	await move(number, "Refined");
 }
 
-export type Progress = { comment?: number; branch?: string; build?: string; review?: string; problem?: string; last?: string; result?: Filled[] };
+export type Progress = { comment?: number; branch?: string; build?: string; review?: string; built?: boolean; order?: string; problem?: string; last?: string; result?: Filled[] };
 
 export const progressOf = (number: number): Progress => {
 	const file = path.join(logs, `${number}.json`);
@@ -255,6 +257,7 @@ export async function report(number: number, news: Progress): Promise<void> {
 	const progress = { ...progressOf(number), ...news };
 	const lines = [
 		progress.last,
+		progress.order && `**The order was wrong:** ${progress.order}`,
 		progress.problem && `**Stopped:** ${progress.problem}`,
 		`Branch \`${progress.branch}\`, sessions ${sessions(progress)}`,
 	];
@@ -269,14 +272,14 @@ export async function report(number: number, news: Progress): Promise<void> {
 	fs.writeFileSync(path.join(logs, `${number}.json`), JSON.stringify(progress));
 }
 
-export async function openPullRequest(ticket: FullTicket, branch: string, base: string): Promise<string> {
+export async function openPullRequest(ticket: FullTicket, branch: string): Promise<string> {
 	const progress = progressOf(ticket.number);
 	const tickets = { part: "Tickets", text: `Closes #${ticket.number}. Sessions: ${sessions(progress)}.` };
 	const body = fill(pullRequestTemplate(), [...progress.result!, tickets]);
 	// GitHub does not let someone review their own pull request.
 	const ask = project.agent === project.reviewer ? "--assignee" : "--reviewer";
 	return gh(
-		...["pr", "create", "-R", REPO, "--head", branch, "--base", base],
+		...["pr", "create", "-R", REPO, "--head", branch, "--base", "main"],
 		...["--title", ticket.title, "--body", body, ask, project.reviewer],
 	);
 }
@@ -299,7 +302,7 @@ const isOnMain = (commit: string) =>
 /** Removes what the user has merged into main, and only that. Gives the numbers of the tickets. */
 export async function tidy(): Promise<number[]> {
 	const merged: number[] = [];
-	// What is being built can stand on a branch that is merged.
+	// The main folder stays as it is while tickets are built.
 	if (isTaken(lock)) return merged;
 	const folders = fs.existsSync(trees) ? fs.readdirSync(trees).filter((name) => /^\d+-/.test(name)) : [];
 	if (folders.length) await git("fetch", "-q", "--prune", "origin");
