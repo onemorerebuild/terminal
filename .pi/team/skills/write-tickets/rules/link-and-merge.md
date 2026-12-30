@@ -3,6 +3,7 @@
 Tickets that are written apart from each other overlap, contradict each other, or wait for each other without saying it. Two builders then build the same thing in two ways. So give every ticket a place first: the feature or the ticket it belongs to.
 
 - Double ones become one. The one that stays keeps what both said, in the words used. Close the other with `ticket_close`; when you do not have that tool, tell the user which number can be closed.
+- A ticket in Building or Testing is not changed any more. When it is the double, the other one stays too, with only what it asks more.
 - When a group belongs together and no feature holds it, make the feature yourself (`ticket_new` with type Feature), put the tickets under it with `part_of`, and say in its "Why" why you made it. It goes to Refined with the rest, so the user approves it first. Refine the tickets under it before the feature itself.
 - What must be built first goes in `waits_for`.
 

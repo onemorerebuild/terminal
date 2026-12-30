@@ -12,7 +12,7 @@ export type Ticket = { number: number; title: string; status: string; label: str
 type FeatureState = { feel?: boolean; holds?: boolean; asked?: boolean; featureStopped?: boolean };
 
 /** What needs the user, the most important first. */
-export const KINDS = ["stopped", "refused", "question", "approve", "test", "proposal"] as const;
+export const KINDS = ["stopped", "refused", "question", "refining", "approve", "test", "proposal"] as const;
 export type WaitingKind = (typeof KINDS)[number];
 
 /** What is merged needs nothing from the user, the rest waits in the queue. */
@@ -332,7 +332,7 @@ export function section(body: string, name: string): string | undefined {
 export const resultWithoutReview = (update: string): Filled[] => [
 	{ part: "What works now", text: update },
 	{ part: "To try", text: "None" },
-	{ part: "Not solved", text: "See what the builder says under What works now, nobody reviewed it." },
+	{ part: "Not solved", text: "See what the builder says under What works now, this ticket had no review of its own." },
 ];
 
 /** What the feature says, with what the reviews of the tickets and of the whole add. */
@@ -384,7 +384,7 @@ export function wrongOrder(number: number, waitsFor: number[], partOf: number | 
 const BEING_BUILT: string[] = ["Building", "Testing"];
 const CAN_GO_BACK: string[] = ["Refined", "Approved"];
 
-/** The planner leaves alone what is being built. */
+/** The refiner and the planner leave alone what is being built. */
 export function wrongToPlan(number: number, tickets: Pick<Ticket, "number" | "status">[]): string | undefined {
 	const ticket = tickets.find((ticket) => ticket.number === number);
 	if (!ticket) return `#${number} is not open.`;

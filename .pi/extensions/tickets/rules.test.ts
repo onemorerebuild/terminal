@@ -1141,8 +1141,8 @@ test("when the queue lets something come is a setting", () => {
 });
 
 test("the most important comes first, the oldest when it is equal", () => {
-	const queue = queueWith(["proposal", "f", 0], ["test", "e", 0], ["approve", "d", 0], ["question", "b", 0], ["stopped", "a2", 2], ["stopped", "a1", 1]);
-	assert.deepEqual(tellAll(queue), ["a1", "a2", "b", "d", "e", "f"]);
+	const queue = queueWith(["proposal", "f", 0], ["test", "e", 0], ["approve", "d", 0], ["refining", "c", 0], ["question", "b", 0], ["stopped", "a2", 2], ["stopped", "a1", 1]);
+	assert.deepEqual(tellAll(queue), ["a1", "a2", "b", "c", "d", "e", "f"]);
 });
 
 test("nothing comes within 3 minutes, or while something is open", () => {
@@ -1188,10 +1188,10 @@ test("the user can take something else first", () => {
 });
 
 test("what is solved is gone from the queue", () => {
-	const queue = queueWith(["approve", "approved", 0, [1]], ["approve", "half", 0, [1, 2]], ["test", "merged", 0, [3]], ["stopped", "again", 0, [4]], ["stopped", "still", 0, [5]], ["question", "answered", 0, [1]], ["proposal", "free", 0]);
+	const queue = queueWith(["approve", "approved", 0, [1]], ["approve", "half", 0, [1, 2]], ["test", "merged", 0, [3]], ["stopped", "again", 0, [4]], ["stopped", "still", 0, [5]], ["question", "answered", 0, [2]], ["refining", "asks", 0, [2]], ["refining", "approved too", 0, [1]], ["proposal", "free", 0]);
 	const all = [approved(1), approved(2, [], { status: "Refined" }), approved(4), approved(5)];
 	settle(queue, all, (number) => number === 5, MINUTE);
-	assert.deepEqual(queue.items.map(({ text }) => text), ["half", "still", "free"]);
+	assert.deepEqual(queue.items.map(({ text }) => text), ["half", "still", "asks", "free"]);
 	settle(queue, [], () => false, MINUTE);
 	assert.deepEqual(queue.items.map(({ text }) => text), ["free"]);
 });

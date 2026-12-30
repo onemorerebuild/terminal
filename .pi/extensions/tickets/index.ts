@@ -55,7 +55,7 @@ function logTools(pi: ExtensionAPI): void {
 		async execute(_id, draft, _signal, _onUpdate, ctx) {
 			const approvedStatus = draft.approved_in === undefined ? undefined : (await readTicket(draft.approved_in)).status;
 			addLine(progressLog, draft, {
-				profile: process.env.TICKET_ROLE ?? "main",
+				profile: process.env.TICKET_PROFILE ?? "host",
 				session: ctx.sessionManager.getSessionId(),
 				messages: messagesOf(ctx.sessionManager.getEntries()),
 				hasUser: ctx.hasUI,
@@ -161,6 +161,9 @@ function checkTools(pi: ExtensionAPI, wanted: string[]): void {
 }
 
 const isPlanner = () => process.env.TICKET_ROLE === "plan";
+const isRefiner = () => process.env.TICKET_ROLE === "refine";
+/** They work by themselves, so nobody sees it when they change what is being built. */
+const worksByItself = () => isPlanner() || isRefiner();
 
 function readingTools(pi: ExtensionAPI): void {
 	pi.registerTool({
@@ -214,15 +217,16 @@ function refiningTools(pi: ExtensionAPI): void {
 		promptSnippet: "Write a ticket for the user to read",
 		parameters: Type.Object({ number: Type.Integer(), label: StringEnum(LABELS), difficulty: difficultyType(), parts: Parts, waits_for: Type.Array(Type.Integer()), part_of: Type.Optional(Type.Integer()) }),
 		async execute(_id, { number, label, difficulty, parts, waits_for, part_of }) {
-			const { type, isFeature } = await readTicket(number);
+			const { type, isFeature, status } = await readTicket(number);
+			if (worksByItself()) refuse(wrongToPlan(number, [{ number, status }]));
 			const template = isFeature ? featureTemplate() : ticketTemplate(type);
 			refuse(wrongParts(template, parts) ?? wrongOrder(number, waits_for, part_of, await openTickets()));
 			await checkAccount();
 			const body = fill(template, parts);
 			await writeTicket(number, body, label, difficulty, waits_for, part_of);
 			// The main agent asks in the chat, the refiner has nobody to ask.
-			if (process.env.TICKET_ROLE === "refine" && hasQuestion(body))
-				tell("question", `#${number} has a question for you in its text. Ask it, and put the answer in the ticket with ticket_refine.`, [number]);
+			if (isRefiner() && hasQuestion(body))
+				tell("refining", `#${number} has a question for you in its text. Ask it, and put the answer in the ticket with ticket_refine.`, [number]);
 			return answer(`#${number} is in Refined.`);
 		},
 	});
@@ -237,7 +241,7 @@ function placingTools(pi: ExtensionAPI): void {
 		promptSnippet: "Change the difficulty of a ticket",
 		parameters: Type.Object({ number: Type.Integer(), difficulty: difficultyType() }),
 		async execute(_id, { number, difficulty }) {
-			if (isPlanner()) refuse(wrongToPlan(number, await openTickets()));
+			if (worksByItself()) refuse(wrongToPlan(number, await openTickets()));
 			await checkAccount();
 			await setDifficulty(number, difficulty);
 			return answer(`#${number} is ${difficulty}.`);
@@ -253,7 +257,7 @@ function placingTools(pi: ExtensionAPI): void {
 		async execute(_id, { number, part_of }) {
 			const tickets = await openTickets();
 			const { blockers } = await readTicket(number);
-			refuse((isPlanner() ? wrongToPlan(number, tickets) : undefined) ?? wrongOrder(number, blockers, part_of, tickets));
+			refuse((worksByItself() ? wrongToPlan(number, tickets) : undefined) ?? wrongOrder(number, blockers, part_of, tickets));
 			await checkAccount();
 			await putUnder(number, part_of);
 			return answer(part_of === undefined ? `#${number} is in no feature.` : `#${number} is under #${part_of}.`);

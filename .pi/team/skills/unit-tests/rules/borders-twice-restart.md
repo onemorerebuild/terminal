@@ -25,7 +25,7 @@ assert.match(wrongUpdate("a".repeat(281))!, /281 characters/);
 assert.match(wrongUpdate(" ")!, /empty/);
 ```
 
-Twice, at the same time and after a restart have their examples there too: `a ticket in Next is told once`, `two processes that look at the same time start a ticket once`, `with two windows and after a restart nothing is lost or told twice`.
+Twice, at the same time and after a restart have their examples there too: `a refused ticket is told once, and is gone from the queue when it leaves Approved`, `two processes that look at the same time start a ticket once`, `with two windows and after a restart nothing is lost or told twice`.
 
 ## Check yourself
 

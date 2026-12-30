@@ -9,8 +9,8 @@ A ticket should be clear. When it is not, the easy way is to pick what seems sen
 Look for this before you build. When it is open:
 
 1. Do not build it, also not the clear part, and do not commit. A commit is reviewed and delivered as if the ticket was done.
-2. Write it in the ticket as a mistake in the ticket, with `ticket_update`: what is open, and the question with the choices. It holds 280 characters. Without that tool, say the same in your answer.
-3. Stop. Your last answer is the same question.
+2. Ask it with `ticket_question`, as a mistake in the ticket: what is open, and the choices. It holds 280 characters. Without that tool, say the same in your answer.
+3. Stop. You get the ticket back with the answer in it, under "Answer of the user".
 
 The words "Mistake in the ticket" are how the one who writes tickets finds it and gets better.
 
@@ -22,7 +22,7 @@ The words "Mistake in the ticket" are how the one who writes tickets finds it an
 
 ## Right
 
-> `ticket_update`: "Mistake in the ticket: two choices are open. 1. Which key opens a new window (`ctrl-shift-n`?). 2. Does it start in the folder of this shell, or in home? Nothing is built."
+> `ticket_question`: "Mistake in the ticket: two choices are open. 1. Which key opens a new window (`ctrl-shift-n`?). 2. Does it start in the folder of this shell, or in home? Nothing is built."
 
 ## Check yourself
 

@@ -13,6 +13,8 @@ Or: Not found.
 **Not looked at:** what you left out, and why.
 ```
 
+`research_handover` has a field for each, only how sure it is goes with the answer.
+
 No story of the search. What you tried only belongs in it when the answer is "not found".
 
 ## Wrong

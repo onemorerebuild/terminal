@@ -22,7 +22,13 @@ const wait = (milliseconds: number) => new Promise((done) => setTimeout(done, mi
 
 class Problem extends Error {}
 /** A stop that only the user can end, by choosing. */
-class Choice extends Problem {}
+class Choice extends Problem {
+	kind: "stopped" | "question";
+	constructor(kind: "stopped" | "question", message: string) {
+		super(message);
+		this.kind = kind;
+	}
+}
 
 /** "git" is for the branches and worktrees of the main folder, a feature for its branch and worktree. */
 const alone = oneAtATime();
@@ -55,7 +61,7 @@ async function agent(tree: string, number: number, role: "build" | "review" | "f
 	];
 	const log = path.join(logs, `${session}.log`);
 	try {
-		await longCommand("env", [`TICKET=${number}`, `TICKET_ROLE=${role}`, `TICKET_TOOLS=${profile.tools.join(",")}`, "pi", ...args], tree, log, AGENT_MINUTES);
+		await longCommand("env", [`TICKET=${number}`, `TICKET_ROLE=${role}`, `TICKET_PROFILE=${profile.name}`, `TICKET_TOOLS=${profile.tools.join(",")}`, "pi", ...args], tree, log, AGENT_MINUTES);
 	} catch (error) {
 		const reason = toolProblemIn(fs.readFileSync(log, "utf8"));
 		throw reason ? new Problem(reason) : error;
@@ -69,7 +75,7 @@ async function builder(ticket: FullTicket, { harder }: Loop, prompt: string): Pr
 	await report(number, { build: session, question: undefined, problem: undefined });
 	await attempt(agent(treeOf(ticket), number, "build", { ...profileOf("build"), model }, prompt, session), "the builder stopped");
 	const { question } = progressOf(number);
-	if (question) throw new Choice(`the builder asks: ${question}`);
+	if (question) throw new Choice("question", `the builder asks: ${question}`);
 }
 
 /** Gives the branch of the pull request, a ticket of a feature has none. */
@@ -107,7 +113,7 @@ async function finish(ticket: FullTicket, start: string, loop: Loop, comeBack?: 
 		review: async () => (reviewModel ? review(ticket, start, reviewModel, loop.found) : []),
 		save: () => report(number, { loop }),
 	});
-	if (outcome === "choose") throw new Choice(`after ${loop.failed} reviews it is still not right: ${loop.open.map(({ wrong }) => wrong).join("; ")}`);
+	if (outcome === "choose") throw new Choice("stopped", `after ${loop.failed} reviews it is still not right: ${loop.open.map(({ wrong }) => wrong).join("; ")}`);
 	await check(tree, start, path.join(logs, `${number}-test.log`));
 	if (ticket.feature) return void (await putInFeature(ticket, start));
 	await attempt(alone("git", () => here("push", "-q", "origin", branch)), "the push was refused");
@@ -285,7 +291,7 @@ async function stop(error: unknown, number?: number): Promise<void> {
 	// What is not written at the ticket can not be seen as solved later.
 	const written = number ? await report(number, { problem }).then(() => [number], (error) => (console.error(error), [])) : [];
 	if (error instanceof Choice)
-		return tell("question", `#${number} waits for you: ${problem}. Ask the user, and put what they choose in the ticket with ticket_answer. Then it goes on where it was.`, written);
+		return tell(error.kind, `#${number} waits for you: ${problem}. Ask the user, and put what they choose in the ticket with ticket_answer. Then it goes on where it was.`, written);
 	tell("stopped", number ? `Stopped at #${number}: ${problem}` : `Stopped: ${problem}`, written);
 }
 

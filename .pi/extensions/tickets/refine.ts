@@ -15,7 +15,7 @@ async function agent(step: "refine" | "plan", session: string, task: string): Pr
 	const skills = profile.skills.map((skill) => `/skill:${skill} `).join("");
 	const args = ["-p", "-na", "-nc", "--session-id", session, "-e", path.join(import.meta.dirname, "index.ts"), ...agentArgs(root, { ...profile, model }), `${skills}${task}`];
 	const log = path.join(logs, `${session}.log`);
-	const env = ["-u", "TICKET", `TICKET_ROLE=${step}`, `TICKET_TOOLS=${profile.tools.join(",")}`];
+	const env = ["-u", "TICKET", `TICKET_ROLE=${step}`, `TICKET_PROFILE=${profile.name}`, `TICKET_TOOLS=${profile.tools.join(",")}`];
 	try {
 		await longCommand("env", [...env, "pi", ...args], root, log, AGENT_MINUTES);
 	} catch (error) {

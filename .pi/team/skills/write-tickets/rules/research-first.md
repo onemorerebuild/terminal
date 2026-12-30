@@ -2,10 +2,10 @@
 
 "Find out whether it is possible, and build it" gives the builder a ticket with an unknown result: the work may be an hour or a week, and the choice that follows from the answer is made without the user. So what has to be found out becomes **one question with an end**: it has an answer you can write down, and you know when you have it.
 
-Hand it to a researcher on Haiku, and several questions to several researchers at the same time. When you have no tool that starts one, run it yourself:
+Hand it to a researcher on Haiku with `research`, and several questions to several researchers at the same time. When you do not have that tool, run it yourself:
 
 ```sh
-pi -p --model anthropic/claude-haiku-5-5 "Read the code in crates/vt. Does it tell the window when the title changes? Answer yes or no, with the file and line."
+pi --plain -p --model anthropic/claude-haiku-5-5 "Read the code in crates/vt. Does it tell the window when the title changes? Answer yes or no, with the file and line."
 ```
 
 Put the answer in the ticket, with how it was found out. Check an answer that the whole ticket hangs on. What the user has to decide is not research: that is a question to them.
