@@ -7,6 +7,7 @@ import { test, type TestContext } from "node:test";
 import { featureTree, keep, putIn, startOfTicket, takeOut } from "./branches.ts";
 import { command, commentOf } from "./github.ts";
 import { columnId, deliveryOf, nextJobs, explain, featureText, fill, folderName, line, list, mayStart, orderChanges, readNews, readTemplate, section, toApprove, toBuild, toDeliver, toRefine, type Ticket, wrongBody, wrongDelivery, wrongFound, wrongNew, wrongOrder, wrongParts, wrongTitle, wrongToBuild, wrongUpdate } from "./rules.ts";
+import { addLine, closedQuestions, linesOf, openQuestions, readLog, showLines, type Draft, type Source } from "./progress.ts";
 import { changeQueue, finish, offer, put, putNext, readQueue, settle, takeFirst, type Moment, type Queue } from "./queue.ts";
 import { keepBusy, oneAtATime } from "./schedule.ts";
 import { agentsAtOnce, featureReviewModel, featureTemplate, pullRequestTemplate, queueTimes, ticketTemplate } from "./templates.ts";
@@ -688,4 +689,83 @@ test("what waits comes in the window where the user talked last", () => {
 	queue.talked = { at: 0, window: 2 };
 	assert.equal(offer(queue, moment(5)), undefined);
 	assert.equal(offer(queue, moment(5, { window: 2 }))?.text, "one");
+});
+
+const source: Source = {
+	profile: "main",
+	session: "s1",
+	hasUser: true,
+	messages: [
+		{ id: "a", role: "user", text: "Use tabs, not spaces." },
+		{ id: "b", role: "assistant", text: "I measured 4 ms." },
+	],
+};
+const draft: Draft = { ticket: 1, kind: "found", words: "Takes 4 ms", quote: "measured 4 ms" };
+
+function newLog(context: TestContext): string {
+	const folder = fs.mkdtempSync(path.join(os.tmpdir(), "tickets-"));
+	context.after(() => fs.rmSync(folder, { recursive: true }));
+	return path.join(folder, "progress.jsonl");
+}
+
+test("processes that write in the log at the same time lose and break nothing", async (context) => {
+	const log = newLog(context);
+	const script = `import { addLine } from ${JSON.stringify(path.join(import.meta.dirname, "progress.ts"))};
+		const source = ${JSON.stringify(source)};
+		for (let i = 0; i < 1000; i++) addLine(${JSON.stringify(log)}, { ...${JSON.stringify(draft)}, ticket: Number(process.argv[1]), words: String(i) }, source);`;
+	const writers = Array.from({ length: 20 }, (_, ticket) => spawn("node", ["--input-type=module", "-e", script, String(ticket)], { stdio: "inherit" }));
+	const codes = await Promise.all(writers.map((writer) => new Promise((resolve) => writer.on("exit", resolve))));
+	assert.deepEqual(codes, Array(20).fill(0));
+	const lines = readLog(log);
+	assert.equal(lines.length, 20_000);
+	assert.equal(new Set(lines.map((line) => `${line.ticket} ${line.words}`)).size, 20_000);
+});
+
+test("every reason to refuse a line is told, and nothing is written", (context) => {
+	const log = newLog(context);
+	const refused = (change: Partial<Draft>, from: Partial<Source>, reason: RegExp) =>
+		assert.throws(() => addLine(log, { ...draft, ...change }, { ...source, ...from }), reason);
+	refused({ quote: "never said" }, {}, /no such message/);
+	refused({ quote: " " }, {}, /no such message/);
+	refused({ kind: "status" }, {}, /no kind "status"/);
+	refused({ kind: "decided" }, {}, /sentence of the user/);
+	refused({ kind: "decided", quote: "Use tabs" }, { hasUser: false }, /sentence of the user/);
+	refused({ kind: "decided", approved_in: 2 }, { approvedStatus: "Refined" }, /#2 is not a ticket that the user approved/);
+	refused({ closes: 1 }, {}, /not an open question/);
+	assert.deepEqual(readLog(log), []);
+});
+
+test("decided has the sentence of the user or the approved ticket", (context) => {
+	const log = newLog(context);
+	addLine(log, { ...draft, kind: "decided", quote: "Use tabs" }, source);
+	addLine(log, { ...draft, kind: "decided", approved_in: 2 }, { ...source, approvedStatus: "Done" });
+	const [said, approved] = readLog(log);
+	assert.deepEqual([said.sentence, said.message], ["Use tabs", { session: "s1", id: "a" }]);
+	assert.deepEqual([approved.sentence, approved.approvedIn], [undefined, 2]);
+});
+
+test("the tool sets the time, not the one that adds the line", (context) => {
+	const log = newLog(context);
+	const before = new Date().toISOString();
+	addLine(log, { ...draft, at: "2001-01-01T00:00:00.000Z" } as Draft, source);
+	const [{ at }] = readLog(log);
+	assert.ok(at >= before && at <= new Date().toISOString(), at);
+});
+
+test("a closed question is not open any more, and both lines stay", (context) => {
+	const log = newLog(context);
+	addLine(log, { ...draft, kind: "question", words: "Tabs?" }, source);
+	assert.equal(openQuestions(readLog(log)).length, 1);
+	addLine(log, { ...draft, kind: "decided", words: "Tabs", quote: "Use tabs", closes: 1 }, source);
+	assert.deepEqual(openQuestions(readLog(log)), []);
+	assert.deepEqual(closedQuestions(readLog(log)).map((line) => line.words), ["Tabs?", "Tabs"]);
+	assert.equal(readLog(log).length, 2);
+	assert.throws(() => addLine(log, { ...draft, closes: 1 }, source), /not an open question/);
+});
+
+test("everything about one ticket has only the lines of that ticket", (context) => {
+	const log = newLog(context);
+	for (const ticket of [1, 2, 1]) addLine(log, { ...draft, ticket }, source);
+	assert.deepEqual(linesOf(readLog(log), 1).map((line) => line.number), [1, 3]);
+	assert.doesNotMatch(showLines(linesOf(readLog(log), 1)), /#2/);
 });
