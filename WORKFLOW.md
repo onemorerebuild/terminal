@@ -13,16 +13,17 @@ Tickets are issues on GitHub. Their status is the column on the [board](https://
 
 **The main agent**
 
-- Only refines tickets with the user, and solves problems. It gets a message when something stopped, and reads the rest from the board.
+- Refines tickets with the user, and solves problems. It gets a message when something stopped, and reads the rest from the board.
 - Does not check pull requests. That is for the review agent.
-- Uses the `ticket_` tools, never `gh`. What they accept is short on purpose.
+- Uses the `ticket_` tools. What they accept is short on purpose.
 - Makes a ticket in Ideas for what it notices along the way.
 - Ends a round where the user has to feel how something works.
-- Builds what builders cannot see, such as the ticket tools. A fresh Opus reviews that before the pull request.
+- Does not build, except what builders cannot see, such as the ticket tools. A fresh Opus reviews that. Then it opens the pull request itself, the only time it uses `gh`.
+- Writes the handoff in the chat, for the user.
 
 **Builders and reviewers**
 
-- Only see the code, ARCHITECTURE.md, README.md and TICKET.md, and follow `tools/builder.md`.
+- Follow `tools/builder.md`, and only see the code, README.md, ARCHITECTURE.md and TICKET.md. AGENTS.md and this file are not for them.
 - Test what the ticket touches. The full test is for CI. Until CI is there, the chain runs it.
 - The reviewer does the last check, and says what works now and what the user has to try.
 - Only one agent works in a worktree. The worktrees and logs are in `~/.worktrees/terminal`.
