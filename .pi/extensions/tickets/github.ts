@@ -46,10 +46,22 @@ export function longCommand(program: string, args: string[], cwd: string, log: s
 	});
 }
 
-export function isBuilding(): boolean {
-	if (!fs.existsSync(lock)) return false;
+export function isTaken(file: string): boolean {
+	if (!fs.existsSync(file)) return false;
 	try {
-		return process.kill(Number(fs.readFileSync(lock, "utf8")), 0);
+		return process.kill(Number(fs.readFileSync(file, "utf8")), 0);
+	} catch {
+		return false;
+	}
+}
+
+/** Only one process that is alive can have the file. */
+export function take(file: string): boolean {
+	if (isTaken(file)) return false;
+	fs.rmSync(file, { force: true });
+	try {
+		fs.writeFileSync(file, String(process.pid), { flag: "wx" });
+		return true;
 	} catch {
 		return false;
 	}
@@ -94,6 +106,18 @@ export async function openTickets(): Promise<Ticket[]> {
 		blockers: openBlockers(issue),
 		status: card(issue)?.fieldValueByName?.name ?? "-",
 	}));
+}
+
+/** In the order of the board. */
+export async function approvedTickets(): Promise<Ticket[]> {
+	const data = await query(
+		`{ organization(login: "${project.owner}") { projectV2(number: ${project.board}) {
+			items(first: 100, query: "status:Approved is:open", orderBy: { field: POSITION, direction: ASC }) { nodes { content { ... on Issue { number } } } } } } }`,
+	);
+	const numbers: number[] = data.organization.projectV2.items.nodes.map((item: any) => item.content?.number);
+	if (!numbers.length) return [];
+	const tickets = await openTickets();
+	return numbers.flatMap((number) => tickets.filter((ticket) => ticket.number === number));
 }
 
 export type FullTicket = { number: number; title: string; body: string; author: string; status: string; blockers: number[] };
