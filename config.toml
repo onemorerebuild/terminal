@@ -55,6 +55,9 @@ middle_click = true    # paste the selected text
 programs_write = true  # programs can copy, also over ssh
 programs_read = false  # programs can see what you copied
 
+[keyboard]
+ctrl_bracket_is_escape = false # ctrl-[ is escape, as in older terminals
+
 [mouse]
 programs = true           # pass the mouse on to programs that ask for it
 select_modifier = "shift" # held down, the mouse selects: shift, ctrl, alt or super
