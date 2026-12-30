@@ -207,21 +207,25 @@ function messages(pi: ExtensionAPI): void {
 			fs.rmSync(taken);
 			return lines.map(readNews);
 		};
+		const tell = (text: string) => {
+			ctx.ui.notify(text, "info");
+			pi.sendMessage({ customType: "tickets", content: `Tickets: ${text}`, display: false }, { deliverAs: "nextTurn" });
+		};
 		const wake = (news: News[]) => {
 			if (!news.length) return;
 			const content = `Tickets: ${news.map(({ text }) => text).join("\n")}`;
 			pi.sendMessage({ customType: "tickets", content, display: true }, { triggerTurn: true, deliverAs: "followUp" });
 		};
-		watcher = fs.watch(logs, (_kind, name) => {
-			if (name !== path.basename(signal)) return;
-			const news = takeNews();
-			for (const { text } of news.filter((one) => !isForAgent(one))) ctx.ui.notify(text, "info");
+		const passOn = (news: News[]) => {
+			for (const { text } of news.filter((one) => !isForAgent(one))) tell(text);
 			wake(news.filter(isForAgent));
+		};
+		watcher = fs.watch(logs, (_kind, name) => {
+			if (name === path.basename(signal)) passOn(takeNews());
 		});
-		// What the user missed is on the board, a problem still has to be solved.
-		wake(takeNews().filter(isForAgent));
+		passOn(takeNews());
 		tidy()
-			.then((merged) => merged.length && ctx.ui.notify(`Cleaned up ${merged.map((number) => `#${number}`).join(", ")}`, "info"))
+			.then((merged) => merged.length && tell(`Cleaned up ${merged.map((number) => `#${number}`).join(", ")}`))
 			.catch((error) => ctx.ui.notify(`Tickets: ${error.message}`, "error"));
 	});
 	pi.on("session_shutdown", async () => {
