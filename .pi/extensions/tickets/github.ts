@@ -112,11 +112,11 @@ export async function openTickets(): Promise<Ticket[]> {
 	}));
 }
 
-/** In the order of the board. */
-export async function approvedTickets(): Promise<Ticket[]> {
+/** What is in Next or Approved, in the order of the board. */
+export async function waitingTickets(): Promise<Ticket[]> {
 	const data = await query(
 		`{ organization(login: "${project.owner}") { projectV2(number: ${project.board}) {
-			items(first: 100, query: "status:Approved is:open", orderBy: { field: POSITION, direction: ASC }) { nodes { content { ... on Issue { number } } } } } } }`,
+			items(first: 100, query: "status:Next,Approved is:open", orderBy: { field: POSITION, direction: ASC }) { nodes { content { ... on Issue { number } } } } } } }`,
 	);
 	const numbers: number[] = data.organization.projectV2.items.nodes.map((item: any) => item.content?.number);
 	if (!numbers.length) return [];
@@ -175,10 +175,10 @@ export async function move(number: number, status: Status): Promise<void> {
 	);
 }
 
-export async function newTicket(title: string, type: string, text: string): Promise<number> {
+export async function newTicket(title: string, type: string, text: string, column: Status): Promise<number> {
 	const url = await gh("issue", "create", "-R", REPO, "--title", title, "--body", text, "--type", type);
 	const number = Number(url.split("/").pop());
-	await move(number, "Ideas");
+	await move(number, column);
 	return number;
 }
 
@@ -208,7 +208,7 @@ export async function writeTicket(number: number, body: string, label: string, w
 		...added.flatMap((other) => ["--add-blocked-by", String(other)]),
 		...removed.flatMap((other) => ["--remove-blocked-by", String(other)]),
 	);
-	await move(number, "Refine");
+	await move(number, "Refined");
 }
 
 export type Progress = { comment?: number; branch?: string; build?: string; review?: string; problem?: string; last?: string; result?: Filled[] };

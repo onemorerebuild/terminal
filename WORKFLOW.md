@@ -4,8 +4,10 @@ Tickets are issues on GitHub. Their status is the column on the [board](https://
 
 | Column | Who | What |
 |---|---|---|
-| Ideas | anyone | Maybe, some day |
-| Refine | main agent | Writes the ticket in the template of its kind, and which tickets it waits for. The user reads it |
+| Ideas | anyone | Maybe, some day. Also what agents find |
+| Backlog | user, or main agent when the user says so | We want this, but not now |
+| Next | user | Start here: the main agent works it out, from top to bottom |
+| Refined | main agent | Writes the ticket in the template of its kind, and which tickets it waits for. The user reads it |
 | Approved | user | Only these are built, by themselves while pi is open. From top to bottom, but what others wait for goes first. Approve with `/ticket` or on the board |
 | Building | by itself | Sonnet builds, a fresh Opus reviews and fixes |
 | Testing | user | A pull request waits. It says what to try. Merge it with a merge commit |
@@ -13,9 +15,9 @@ Tickets are issues on GitHub. Their status is the column on the [board](https://
 
 **The main agent**
 
-- Talks with the user about what is wanted, and works out an idea to Refine when they ask for it.
+- Talks with the user about what is wanted, and works out an idea when they ask for it or put it in Next. When something is not clear, it asks first.
 - Does not read the tickets before every answer, or propose which one is next. The user decides that on the board.
-- Only acts by itself on a message that something stopped, or that a `tools` ticket is approved. It hears the rest with the next message of the user.
+- Only acts by itself on a message that something stopped, that a ticket is in Next, or that a `tools` ticket is approved. It hears the rest with the next message of the user.
 - Does not check pull requests, that is for the review agent.
 - Uses the `ticket_` tools, never `gh`. The templates are in `.pi/extensions/tickets/templates`, with their limits. The user can change them.
 - Makes a ticket in Ideas for what it notices along the way. What it finds or measures goes in the ticket right away, not only in the chat.
