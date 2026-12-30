@@ -7,7 +7,7 @@ import { test, type TestContext } from "node:test";
 import { featureTree, keep, putIn, startOfTicket, takeOut } from "./branches.ts";
 import { command, commentOf } from "./github.ts";
 import { columnId, deliveryOf, nextJobs, explain, featureText, fill, folderName, isForAgent, line, list, mayStart, orderChanges, readNews, readTemplate, section, toApprove, toBuild, toDeliver, toRefine, type Ticket, wrongBody, wrongDelivery, wrongFound, wrongNew, wrongOrder, wrongParts, wrongTitle, wrongToBuild, wrongUpdate } from "./rules.ts";
-import { agentArgs, readProfile, wrongTools } from "./profiles.ts";
+import { agentArgs, readProfile, toolProblemIn, wrongTools } from "./profiles.ts";
 import { keepBusy, oneAtATime } from "./schedule.ts";
 import { agentsAtOnce, featureReviewModel, featureTemplate, pullRequestTemplate, ticketTemplate } from "./templates.ts";
 
@@ -578,7 +578,10 @@ test("a missing part, and an unknown skill, are an error that names it", (contex
 
 test("an unknown tool is an error that names it", () => {
 	assert.equal(wrongTools(["read", "mcp__*", "ticket_follow"], ["read"]), undefined);
-	assert.match(wrongTools(["read", "fly"], ["read"])!, /fly/);
+	const problem = wrongTools(["read", "fly"], ["read"])!;
+	assert.match(problem, /fly/);
+	assert.equal(toolProblemIn(`Starting.\n${problem}\n`), problem);
+	assert.equal(toolProblemIn("The model is busy.\n"), undefined);
 });
 
 test("an agent is started with only the tools and skills of its profile", (context) => {

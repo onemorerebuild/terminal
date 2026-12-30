@@ -49,7 +49,12 @@ export function agentArgs(root: string, { model, tools, skills, text }: Profile)
 	];
 }
 
+const TOOL_PROBLEM = "The profile has a tool that does not exist:";
+
 export function wrongTools(wanted: string[], existing: string[]): string | undefined {
 	const unknown = wanted.filter((tool) => tool !== "mcp__*" && !TICKET_TOOLS.includes(tool) && !existing.includes(tool));
-	if (unknown.length) return `The profile has a tool that does not exist: ${unknown.join(", ")}.`;
+	if (unknown.length) return `${TOOL_PROBLEM} ${unknown.join(", ")}.`;
 }
+
+/** Only the agent knows which tools exist, so the chain finds the problem in its log. */
+export const toolProblemIn = (log: string): string | undefined => log.split("\n").find((line) => line.startsWith(TOOL_PROBLEM));

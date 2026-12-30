@@ -8,7 +8,7 @@ import {
 } from "./github.ts";
 import { featureTree, keep, putIn, startOfTicket, takeOut } from "./branches.ts";
 import { deliveryOf, featureText, fill, nextJobs, personal, type Job, type News } from "./rules.ts";
-import { agentArgs, readProfile, type Profile, type Step } from "./profiles.ts";
+import { agentArgs, readProfile, toolProblemIn, type Profile, type Step } from "./profiles.ts";
 import { keepBusy, oneAtATime } from "./schedule.ts";
 import { agentsAtOnce, featureReviewModel, pullRequestTemplate } from "./templates.ts";
 
@@ -26,8 +26,8 @@ class Problem extends Error {}
 const alone = oneAtATime();
 
 async function attempt<T>(work: Promise<T>, problem: string): Promise<T> {
-	return work.catch(() => {
-		throw new Problem(problem);
+	return work.catch((error) => {
+		throw error instanceof Problem ? error : new Problem(problem);
 	});
 }
 
@@ -48,7 +48,13 @@ async function agent(tree: string, number: number, role: "build" | "review" | "f
 		...agentArgs(root, profile),
 		prompt,
 	];
-	await longCommand("env", [`TICKET=${number}`, `TICKET_ROLE=${role}`, `TICKET_TOOLS=${profile.tools.join(",")}`, "pi", ...args], tree, path.join(logs, `${session}.log`), AGENT_MINUTES);
+	const log = path.join(logs, `${session}.log`);
+	try {
+		await longCommand("env", [`TICKET=${number}`, `TICKET_ROLE=${role}`, `TICKET_TOOLS=${profile.tools.join(",")}`, "pi", ...args], tree, log, AGENT_MINUTES);
+	} catch (error) {
+		const reason = toolProblemIn(fs.readFileSync(log, "utf8"));
+		throw reason ? new Problem(reason) : error;
+	}
 }
 
 async function builder(ticket: FullTicket, prompt: string): Promise<void> {
