@@ -4,11 +4,14 @@ import * as path from "node:path";
 import { StringEnum } from "@earendil-works/pi-ai";
 import { SessionManager, type ExtensionAPI, type ExtensionCommandContext } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
-import { checkAccount, git, isTaken, lock, logs, move, newBug, newTicket, openTickets, progressOf, project, putUnder, readTicket, report, root, signal, take, tidy, trees, waitingTickets, writeTicket } from "./github.ts";
-import { approvedFeatures, explain, fill, FOR_LATER, isForAgent, LABELS, line, list, type News, readNews, STATUSES, toApprove, toBuild, toDeliver, toRefine, wrongDelivery, wrongFound, wrongNew, wrongOrder, wrongParts, wrongTitle, wrongUpdate } from "./rules.ts";
-import { featureTemplate, pullRequestTemplate, ticketTemplate } from "./templates.ts";
+import { checkAccount, git, isAlive, isTaken, lock, logs, move, newBug, newTicket, openTickets, progressOf, project, putUnder, readTicket, report, root, signal, tidy, trees, waitingTickets, writeTicket } from "./github.ts";
+import { changeQueue, finish, listQueue, offer, put, putNext, readQueue, settle, takeFirst, type Item } from "./queue.ts";
+import { approvedFeatures, explain, fill, FOR_LATER, LABELS, line, list, type News, readNews, STATUSES, toApprove, toBuild, toDeliver, toRefine, wrongDelivery, wrongFound, wrongNew, wrongOrder, wrongParts, wrongTitle, wrongUpdate } from "./rules.ts";
+import { featureTemplate, pullRequestTemplate, queueTimes, ticketTemplate } from "./templates.ts";
 
 const LOOK_AT_BOARD = 60_000;
+const queueFile = path.join(logs, "queue.json");
+const saidLog = path.join(logs, "queue.log");
 
 const answer = (text: string) => ({ content: [{ type: "text" as const, text }], details: {} });
 
@@ -179,6 +182,41 @@ function deliverTool(pi: ExtensionAPI): void {
 	});
 }
 
+const toTell = ({ id, text }: Item) =>
+	`From the queue, ${id}: ${text}\nThis is the only thing now. When it is finished, or has to wait, say so with ticket_finish.`;
+
+function queueTools(pi: ExtensionAPI): void {
+	pi.registerTool({
+		name: "ticket_queue",
+		label: "What waits for the user",
+		description: "What waits for the user, the most important first. With take, the number of one in the queue, when the user wants that one first: what is open goes back.",
+		promptSnippet: "See what waits for the user, or take something first",
+		parameters: Type.Object({ take: Type.Optional(Type.Integer()) }),
+		async execute(_id, { take }, _signal, _onUpdate, ctx) {
+			if (take === undefined) return answer(listQueue(readQueue(queueFile)));
+			const here = { window: process.pid, session: ctx.sessionManager.getSessionId() };
+			const item = changeQueue(queueFile, (queue) => takeFirst(queue, take, here));
+			if (!item) throw new Error(`There is no ${take} in the queue.`);
+			return answer(toTell(item));
+		},
+	});
+
+	pi.registerTool({
+		name: "ticket_finish",
+		label: "Finish what is open",
+		description: "End what came from the queue, so that the next one can come. said is what the user said about it, or why it waits, it is written in the log. back is true when it goes back in the queue.",
+		promptSnippet: "Finish what came from the queue, or put it back",
+		parameters: Type.Object({ said: Type.String(), back: Type.Boolean() }),
+		async execute(_id, { said, back }, _signal, _onUpdate, ctx) {
+			const item = changeQueue(queueFile, (queue) => finish(queue, ctx.sessionManager.getSessionId(), back, Date.now()));
+			if (!item) throw new Error("Nothing is open in this session.");
+			const { id, kind, text, tickets } = item;
+			fs.appendFileSync(saidLog, `${JSON.stringify({ at: new Date().toISOString(), id, kind, tickets, text, said, back })}\n`);
+			return answer(back ? `${id} is back in the queue.` : `${id} is finished.`);
+		},
+	});
+}
+
 async function openSession(name: string, ctx: ExtensionCommandContext): Promise<void> {
 	const session = (await SessionManager.listAll()).find((session) => session.id === name);
 	if (session) await ctx.switchSession(session.path);
@@ -217,15 +255,18 @@ function messages(pi: ExtensionAPI): void {
 	let watcher: fs.FSWatcher | undefined;
 	let clock: NodeJS.Timeout | undefined;
 	let untold: News[] = [];
-	const told = new Set<string>();
-	const forget = (file: string) => {
-		told.delete(file);
-		fs.rmSync(file, { force: true });
-	};
+	let written = 0;
 	const textOf = (news: News[]) => news.map(({ text }) => text).join("\n");
+	const talked = () => {
+		// Every key comes here, the file does not have to know each one.
+		if (Date.now() - written < 1000) return;
+		written = Date.now();
+		changeQueue(queueFile, (queue) => (queue.talked = { at: written, window: process.pid }));
+	};
 	pi.on("session_start", async (_event, ctx) => {
 		if (!ctx.hasUI) return;
 		fs.mkdirSync(logs, { recursive: true });
+		const opened = Date.now();
 		const takeNews = (): News[] => {
 			// An empty file is still being written.
 			if (!fs.statSync(signal, { throwIfNoEntry: false })?.size) return [];
@@ -246,25 +287,29 @@ function messages(pi: ExtensionAPI): void {
 			// A new line replaces the last one on the screen, so it has everything.
 			ctx.ui.notify(textOf(untold), "info");
 		};
-		const wake = (news: News[]) => {
-			if (!news.length) return;
-			pi.sendMessage({ customType: "tickets", content: `Tickets: ${textOf(news)}`, display: true }, { triggerTurn: true, deliverAs: "followUp" });
-		};
 		const passOn = (news: News[]) => {
-			tell(news.filter((one) => !isForAgent(one)));
-			wake(news.filter(isForAgent));
+			if (!news.length) return;
+			tell(news.filter((one) => one.kind === "merged"));
+			changeQueue(queueFile, (queue) => news.forEach((one) => put(queue, one, Date.now())));
+		};
+		const offerNext = () => {
+			if (!watcher) return;
+			const here = { window: process.pid, session: ctx.sessionManager.getSessionId() };
+			const moment = { ...here, ...queueTimes(root), now: Date.now(), opened, idle: ctx.isIdle(), isAlive };
+			const item = changeQueue(queueFile, (queue) => offer(queue, moment));
+			if (item) pi.sendMessage({ customType: "tickets", content: toTell(item), display: true }, { triggerTurn: true, deliverAs: "followUp" });
 		};
 		const look = async () => {
+			const asked = Date.now();
 			const tickets = await waitingTickets();
 			if (!watcher) return;
-			const toldOf = (number: number, kind: News["kind"], text: string) => ({ kind, text: `#${number} ${text}`, file: path.join(logs, `${number}.${kind}`) });
-			const work = toRefine(tickets).map((number) => toldOf(number, "next", "is in Next, work it out with ticket_refine. Ask the user first when something is not clear."));
-			for (const file of told) if (!work.some((news) => news.file === file)) forget(file);
-			const news = work.filter(({ file }) => take(file));
-			news.forEach(({ file }) => told.add(file));
-			wake(news);
-			const hasWork = tickets.some((ticket) => ticket.built) || approvedFeatures(tickets).length;
+			const waits = readQueue(queueFile).items.some((item) => item.tickets.length);
+			const hasWork = waits || tickets.some((ticket) => ticket.built) || approvedFeatures(tickets).length;
 			const all = hasWork ? await openTickets() : [];
+			changeQueue(queueFile, (queue) => {
+				settle(queue, all, (number) => !!progressOf(number).problem, asked);
+				putNext(queue, toRefine(tickets), Date.now());
+			});
 			for (const number of toApprove(all)) await move(number, "Approved");
 			// The feature leaves Approved, so what is refined later is not approved with it.
 			for (const number of approvedFeatures(all)) await move(number, "Building");
@@ -277,6 +322,7 @@ function messages(pi: ExtensionAPI): void {
 		let lastProblem = "";
 		const lookAgain = () =>
 			look()
+				.finally(offerNext)
 				.then(() => (lastProblem = ""))
 				.catch((error) => {
 					if (watcher && error.message !== lastProblem) ctx.ui.notify(`Tickets: ${error.message}`, "error");
@@ -285,12 +331,19 @@ function messages(pi: ExtensionAPI): void {
 		watcher = fs.watch(logs, (_kind, name) => {
 			if (name === path.basename(signal)) passOn(takeNews());
 		});
+		ctx.ui.onTerminalInput(() => {
+			talked();
+			return undefined;
+		});
 		passOn(takeNews());
 		clock = setInterval(lookAgain, LOOK_AT_BOARD);
 		lookAgain();
 		tidy()
 			.then((merged) => merged.length && tell([{ kind: "merged", text: `Cleaned up ${merged.map((number) => `#${number}`).join(", ")}` }]))
 			.catch((error) => ctx.ui.notify(`Tickets: ${error.message}`, "error"));
+	});
+	pi.on("input", async (event, ctx) => {
+		if (ctx.hasUI && event.source !== "extension") talked();
 	});
 	pi.on("before_agent_start", async () => {
 		if (!untold.length) return;
@@ -302,7 +355,6 @@ function messages(pi: ExtensionAPI): void {
 		watcher?.close();
 		watcher = undefined;
 		clearInterval(clock);
-		told.forEach(forget);
 		// The agent of the next session still has to hear it.
 		if (untold.length) fs.appendFileSync(signal, untold.map((news) => `${JSON.stringify(news)}\n`).join(""));
 		untold = [];
@@ -322,5 +374,6 @@ export default function (pi: ExtensionAPI) {
 	mainTools(pi);
 	deliverTool(pi);
 	userCommand(pi);
+	queueTools(pi);
 	messages(pi);
 }

@@ -11,16 +11,18 @@ export type Ticket = { number: number; title: string; status: string; label: str
 /** What the delivery of a feature knows about a ticket under it. */
 type FeatureState = { feel?: boolean; holds?: boolean; canWait?: boolean; asked?: boolean; featureStopped?: boolean };
 
-export type News = { kind: "ready" | "merged" | "stopped" | "next"; text: string };
+/** What needs the user, the most important first. */
+export const KINDS = ["stopped", "question", "refining", "approve", "test", "proposal"] as const;
+export type WaitingKind = (typeof KINDS)[number];
 
-/** The agent only works on problems, and on what has to be worked out. The rest is a line on the screen of the user, and goes along with their next message. */
-export const isForAgent = (news: News) => news.kind !== "ready" && news.kind !== "merged";
+/** What is merged needs nothing from the user, the rest waits in the queue. */
+export type News = { kind: WaitingKind | "merged"; text: string; tickets?: number[] };
 
 /** A line that we do not know may be a problem, so it is not thrown away. */
 export function readNews(line: string): News {
 	try {
 		const news = JSON.parse(line);
-		if (news.kind && news.text) return news;
+		if ([...KINDS, "merged"].includes(news.kind) && news.text) return news;
 	} catch {}
 	return { kind: "stopped", text: line };
 }

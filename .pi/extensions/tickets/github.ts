@@ -46,20 +46,33 @@ export function longCommand(program: string, args: string[], cwd: string, log: s
 	});
 }
 
-export function isTaken(file: string): boolean {
-	if (!fs.existsSync(file)) return false;
+export function isAlive(pid: number): boolean {
 	try {
-		return process.kill(Number(fs.readFileSync(file, "utf8")), 0);
+		return process.kill(pid, 0);
 	} catch {
 		return false;
 	}
 }
 
+function holderOf(file: string): number | undefined {
+	try {
+		return Number(fs.readFileSync(file, "utf8"));
+	} catch {
+		// It can be given free at any moment.
+		return undefined;
+	}
+}
+
+export function isTaken(file: string): boolean {
+	const holder = holderOf(file);
+	return holder !== undefined && isAlive(holder);
+}
+
 /** Only one process that is alive can have the file. What a dead one left is only removed, the next try can take it. */
 export function take(file: string): boolean {
-	if (isTaken(file)) return false;
-	if (fs.existsSync(file)) {
-		fs.rmSync(file, { force: true });
+	const holder = holderOf(file);
+	if (holder !== undefined) {
+		if (!isAlive(holder)) fs.rmSync(file, { force: true });
 		return false;
 	}
 	try {
