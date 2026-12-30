@@ -1,6 +1,6 @@
 # Difficulty is what the builder has to figure out
 
-Every ticket gets a difficulty: **easy**, **normal** or **hard**. A long text is often an easy ticket, because everything is spelled out, and one line such as "no flicker while resizing" can be the hardest. Judge by what is left to figure out: how many crates it touches, whether threads, timing or the lock in `ARCHITECTURE.md` are involved, whether there is an example in the code to follow, and whether it can be tested without the real screen.
+Every ticket that is built gets a difficulty: **easy**, **normal** or **hard**. A feature is not built itself and gets none. A long text is often an easy ticket, because everything is spelled out, and one line such as "no flicker while resizing" can be the hardest. Judge by what is left to figure out: how many crates it touches, whether threads, timing or the lock in `ARCHITECTURE.md` are involved, whether there is an example in the code to follow, and whether it can be tested without the real screen.
 
 The templates have no part for it: write it as the last line of "Do", with the reason.
 
