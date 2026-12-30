@@ -20,8 +20,8 @@ When most of it exists, use it and add only what is missing. When all of it exis
 
 ## Right
 
-> `rg -i "click|word|primary" config.toml crates/` finds `selection.word_separators` and `paste.middle_click`. Two clicks already select a word; `selection.copy_on_select` already puts a selection where the middle button takes it, and is `false`.
-> Nothing to build. Said so, with the setting to turn on.
+> `rg -i "click|word|primary" config.toml crates/` finds `selection.word_separators`, `paste.middle_click` and `write_to_primary`. Two clicks already select a word, and letting go of the button already puts it where the middle button takes it.
+> Nothing to build. Said so, with the lines that do it and how to try it.
 
 ## Check yourself
 

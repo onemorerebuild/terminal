@@ -22,7 +22,7 @@ What is asked is in the ticket. What is left to think out is **how it has to hap
 
 Read the rules of a step before you do it.
 
-1. **Read the ticket to the end,** also "Not included", "Settings" and "Expected". For each line of "Do": would two good builders make something the user sees differently? Then it is open, and it goes back now.
+1. **Read the ticket to the end,** also "Not included", "Settings" and "Expected". For each line of "Do": would two good builders make something the user sees differently? Look whether the code, the settings or the docs decide it. When they do not, it is open, and the ticket goes back now.
    - [rules/give-it-back.md](rules/give-it-back.md)
 2. **Find where it happens now.** For a bug: make it happen, and follow it back to the line that is wrong.
    - [rules/cause-not-symptom.md](rules/cause-not-symptom.md)
