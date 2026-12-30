@@ -13,13 +13,16 @@ export type Queue = {
 	/** Put back just now, so the next one goes first. */
 	putBack?: number;
 	talked?: { at: number; window: number };
-	/** The tickets in Next that are told already. */
 	inNext: number[];
+	/** When the last ticket was added to Next. */
+	addedAt: number;
+	/** The tickets in Next that a round of refining had. */
+	given: number[];
 	/** The reasons why tickets are not built that are told already. */
 	refused: string[];
 };
 
-const empty = (): Queue => ({ items: [], lastId: 0, inNext: [], refused: [] });
+const empty = (): Queue => ({ items: [], lastId: 0, inNext: [], addedAt: 0, given: [], refused: [] });
 
 export const inOrder = (items: Item[]) =>
 	[...items].sort((a, b) => KINDS.indexOf(a.kind) - KINDS.indexOf(b.kind) || a.since - b.since || a.id - b.id);
@@ -30,10 +33,15 @@ export function put(queue: Queue, { kind, text, tickets = [] }: News, now: numbe
 	queue.items.push({ id: ++queue.lastId, kind, text, tickets, since: now, waitsSince: now });
 }
 
-export function putNext(queue: Queue, inNext: number[], now: number): void {
-	for (const number of inNext.filter((number) => !queue.inNext.includes(number)))
-		put(queue, { kind: "refining", text: `#${number} is in Next, work it out with ticket_refine. Ask the user first when something is not clear.`, tickets: [number] }, now);
+/** Gives all of Next when a round of refining has to start now. What no round had yet starts one, once. */
+export function startRound(queue: Queue, inNext: number[], now: number, afterMinutes: number, isRunning: boolean): number[] | undefined {
+	if (inNext.some((number) => !queue.inNext.includes(number))) queue.addedAt = now;
 	queue.inNext = inNext;
+	queue.given = queue.given.filter((number) => inNext.includes(number));
+	const hasNew = inNext.some((number) => !queue.given.includes(number));
+	if (isRunning || !hasNew || now - queue.addedAt < afterMinutes * 60_000) return;
+	queue.given = inNext;
+	return inNext;
 }
 
 export function putRefused(queue: Queue, refused: { number: number; text: string }[], now: number): void {
@@ -112,7 +120,8 @@ function isSolved({ kind, tickets }: Item, all: Ticket[], hasProblem: (number: n
 		const status = all.find((ticket) => ticket.number === number)?.status;
 		if (!status) return false;
 		if (kind === "stopped") return hasProblem(number);
-		if (kind === "refining") return status === "Next";
+		// A refiner asks about a refined ticket, a builder or a review stops to ask.
+		if (kind === "question") return status === "Refined" || hasProblem(number);
 		if (kind === "approve") return status === "Refined";
 		if (kind === "test") return status === "Testing";
 		return true;

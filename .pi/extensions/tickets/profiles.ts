@@ -3,11 +3,12 @@ import * as fs from "node:fs";
 import * as path from "node:path";
 import { stepProfile } from "./templates.ts";
 
-export type Step = "build" | "review";
+export type Step = "build" | "review" | "refine";
+/** A step without a model in its profile gets the one of the difficulty of its ticket. */
 export type Profile = { name: string; model?: string; tools: string[]; skills: string[]; text: string };
 
 /** The ticket tools come with the role of the agent, so a profile can name one that this agent does not have. */
-const TICKET_TOOLS = ["ticket_update", "ticket_result", "ticket_follow", "ticket_found"];
+const TICKET_TOOLS = ["ticket_update", "ticket_result", "ticket_question", "ticket_found"];
 
 /** pi puts the text of the skill in front, so a builder has it for every ticket. */
 export const BUILD_PROMPT = "/skill:think-out-the-work Build TICKET.md.";

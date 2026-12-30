@@ -9,10 +9,10 @@ export const LABELS = ["pty", "vt", "window", "settings", "core", "tools", "docs
 export type Ticket = { number: number; title: string; status: string; label: string; type: string; author: string; difficulty?: string; hasText: boolean; blockers: number[]; feature?: number; featureBlockers?: number[]; isFeature?: boolean; built?: boolean } & FeatureState;
 
 /** What the delivery of a feature knows about a ticket under it. */
-type FeatureState = { feel?: boolean; holds?: boolean; canWait?: boolean; asked?: boolean; featureStopped?: boolean };
+type FeatureState = { feel?: boolean; holds?: boolean; asked?: boolean; featureStopped?: boolean };
 
 /** What needs the user, the most important first. */
-export const KINDS = ["stopped", "refused", "question", "refining", "approve", "test", "proposal"] as const;
+export const KINDS = ["stopped", "refused", "question", "approve", "test", "proposal"] as const;
 export type WaitingKind = (typeof KINDS)[number];
 
 /** What is merged needs nothing from the user, the rest waits in the queue. */
@@ -110,6 +110,43 @@ export function wrongParts({ words, parts }: Template, filled: Filled[]): string
 
 export const fill = ({ parts }: Template, filled: Filled[]) =>
 	parts.map(({ name }) => `## ${name}\n\n${filled.find(({ part }) => part === name)!.text.trim()}`).join("\n\n");
+
+export const WEIGHTS = ["breaking", "high", "medium", "low"] as const;
+
+/** `wrong` is also the title of a ticket. */
+export type Finding = { weight: (typeof WEIGHTS)[number]; wrong: string; where: string; seen: string; should: string; pitfall: string };
+
+/** What goes back to the builder, the rest becomes a ticket. */
+export const isSerious = ({ weight }: Finding) => weight === "breaking" || weight === "high";
+
+function wrongFinding(finding: Finding): string | undefined {
+	const empty = (["where", "seen", "should", "pitfall"] as const).find((name) => !finding[name].trim());
+	if (empty) return `"${empty}" of "${finding.wrong}" is empty.`;
+	return wrongTitle(finding.wrong) ?? personal([finding.where, finding.seen, finding.should, finding.pitfall].join("\n"));
+}
+
+/** Without something serious the ticket goes on, so it needs the text of its pull request. */
+export function wrongResult(template: Template, found: Finding[], parts: Filled[] | undefined): string | undefined {
+	const wrong = found.map(wrongFinding).find(Boolean);
+	if (wrong) return wrong;
+	if (!found.some(isSerious)) return wrongParts(template, parts ?? []);
+}
+
+export const findingsText = (found: Finding[]) =>
+	found
+		.map(({ weight, wrong, where, seen, should, pitfall }) => `${weight} · ${pitfall} · ${wrong}\nWhere: ${where}\nSeen: ${seen}\nShould: ${should}`)
+		.join("\n\n");
+
+export const ticketOfFinding = (template: Template, { weight, wrong, where, seen, should, pitfall }: Finding) =>
+	fill(template, [
+		{ part: "What goes wrong", text: wrong },
+		{ part: "Steps", text: "None" },
+		{ part: "Should happen", text: should },
+		{ part: "Measured", text: `${seen}\n\nWhere: ${where}\nA review found it, weight ${weight}, pitfall ${pitfall}.` },
+		{ part: "Do", text: should },
+		{ part: "Feel first", text: "None" },
+		{ part: "Expected", text: `- ${should}` },
+	]);
 
 /** Tells an agent what to write. */
 export const explain = ({ words, parts }: Template) =>
@@ -214,6 +251,21 @@ export function toBuild(tickets: Ticket[], us: string): number[] {
 /** The tickets come in the order of the board. */
 export const toRefine = (tickets: Ticket[]) => tickets.filter(({ status }) => status === "Next").map(({ number }) => number);
 
+const QUESTION = "**Question for you:**";
+
+export const hasQuestion = (body: string) => body.includes(QUESTION);
+
+const CAN_CLOSE: string[] = ["Ideas", "Backlog", "Next", "Refined"];
+
+/** Of two tickets that are the same, one is closed. */
+export function wrongClose(number: number, sameAs: number, tickets: Pick<Ticket, "number" | "status">[]): string | undefined {
+	if (number === sameAs) return `#${number} can not be closed for itself.`;
+	const closed = tickets.find((ticket) => ticket.number === number);
+	if (!closed) return `#${number} is not open.`;
+	if (!CAN_CLOSE.includes(closed.status)) return `#${number} is in ${closed.status}, it can not be closed anymore.`;
+	if (!tickets.some((ticket) => ticket.number === sameAs)) return `#${sameAs} is not open.`;
+}
+
 /** Dragging a feature to Approved approves what is worked out under it. */
 export const toApprove = (tickets: Ticket[]) =>
 	tickets
@@ -248,7 +300,7 @@ export function toDeliver(tickets: Ticket[]): number[] {
 	return features.filter((feature) => {
 		const all = under(feature, tickets);
 		if (wrongDelivery(feature, tickets) || all.some((ticket) => ticket.featureStopped)) return false;
-		return all.some((ticket) => ticket.asked || (ticket.built && ticket.feel)) || all.every((ticket) => ticket.built || ticket.canWait);
+		return all.some((ticket) => ticket.asked || (ticket.built && ticket.feel)) || all.every((ticket) => ticket.built);
 	});
 }
 
