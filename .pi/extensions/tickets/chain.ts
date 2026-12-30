@@ -8,7 +8,7 @@ import {
 } from "./github.ts";
 import { featureTree, keep, putIn, startOfTicket, takeOut } from "./branches.ts";
 import { deliveryOf, featureText, fill, nextJobs, personal, resultWithoutReview, type Job } from "./rules.ts";
-import { agentArgs, readProfile, toolProblemIn, type Profile, type Step } from "./profiles.ts";
+import { agentArgs, BUILD_PROMPT, readProfile, toolProblemIn, type Profile, type Step } from "./profiles.ts";
 import { keepBusy, oneAtATime } from "./schedule.ts";
 import { agentsAtOnce, difficultyModels, featureReviewModel, pullRequestTemplate } from "./templates.ts";
 
@@ -74,7 +74,7 @@ async function build(ticket: FullTicket): Promise<string | undefined> {
 		return start;
 	});
 	await report(number, { branch: branchOf(ticket), build: `${number}-build`, review: undefined, last: undefined, built: undefined, order: undefined, problem: undefined });
-	await builder(ticket, "Build TICKET.md.");
+	await builder(ticket, BUILD_PROMPT);
 	return finish(ticket, start);
 }
 
