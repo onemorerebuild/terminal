@@ -59,6 +59,9 @@ export function agentArgs(root: string, { model, tools, skills, text }: Profile 
 	];
 }
 
+/** Named in the prompt, a skill is surely read. pi does not list every skill to the agent. */
+export const withSkills = ({ skills }: Pick<Profile, "skills">, task: string) => [...skills.map((skill) => `/skill:${skill}`), task].join(" ");
+
 const TOOL_PROBLEM = "The profile has a tool that does not exist:";
 
 export function wrongTools(wanted: string[], existing: string[]): string | undefined {

@@ -7,7 +7,7 @@ import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
 import { logs, longCommand, root } from "./github.ts";
 import { handoverText, wrongHandover } from "./rules.ts";
-import { agentArgs, readNamedProfile } from "./profiles.ts";
+import { agentArgs, readNamedProfile, withSkills } from "./profiles.ts";
 import { difficultyModels, difficultyNames } from "./templates.ts";
 
 const RESEARCH_MINUTES = 60;
@@ -35,7 +35,7 @@ async function research(question: string, difficulty: string, folder: string): P
 	const handover = `${name}.md`;
 	const log = `${name}.log`;
 	const env = ["-u", "TICKET", "TICKET_ROLE=research", `TICKET_TOOLS=${profile.tools.join(",")}`, `RESEARCH_HANDOVER=${handover}`];
-	const args = ["-p", "-na", "-nc", "-e", path.join(import.meta.dirname, "index.ts"), ...agentArgs(root, profile), `Your question: ${question}`];
+	const args = ["-p", "-na", "-nc", "-e", path.join(import.meta.dirname, "index.ts"), ...agentArgs(root, profile), withSkills(profile, `Your question: ${question}`)];
 	fs.mkdirSync(logs, { recursive: true });
 	// What it left behind tells whether there is an answer, not how it ended.
 	await longCommand("env", [...env, "pi", ...args], folder, log, RESEARCH_MINUTES).catch(() => {});

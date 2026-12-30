@@ -2,7 +2,7 @@
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { checkAccount, logs, longCommand, openTickets, refineLock, root, take, tell } from "./github.ts";
-import { agentArgs, readProfile, toolProblemIn } from "./profiles.ts";
+import { agentArgs, readProfile, toolProblemIn, withSkills } from "./profiles.ts";
 import { runRound } from "./schedule.ts";
 
 const AGENT_MINUTES = 60;
@@ -11,9 +11,7 @@ async function agent(step: "refine" | "plan", session: string, task: string): Pr
 	const profile = readProfile(root, step);
 	const { model } = profile;
 	if (!model) throw new Error(`The profile ${profile.name} has no model.`);
-	// Named in the prompt, a skill is surely read. pi does not list every skill to the agent.
-	const skills = profile.skills.map((skill) => `/skill:${skill} `).join("");
-	const args = ["-p", "-na", "-nc", "--session-id", session, "-e", path.join(import.meta.dirname, "index.ts"), ...agentArgs(root, { ...profile, model }), `${skills}${task}`];
+	const args = ["-p", "-na", "-nc", "--session-id", session, "-e", path.join(import.meta.dirname, "index.ts"), ...agentArgs(root, { ...profile, model }), withSkills(profile, task)];
 	const log = path.join(logs, `${session}.log`);
 	const env = ["-u", "TICKET", `TICKET_ROLE=${step}`, `TICKET_PROFILE=${profile.name}`, `TICKET_TOOLS=${profile.tools.join(",")}`];
 	try {

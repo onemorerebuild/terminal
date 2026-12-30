@@ -11,7 +11,7 @@ import { handoverText, wrongHandover, columnId, commentsText, ticketFile, delive
 import { startHost } from "./host.ts";
 import { buildAndReview, builderPrompt, featureReviewPrompt, newLoop, reviewPrompt, type Loop } from "./loop.ts";
 import { addLine, closedQuestions, gitStatus, linesOf, openQuestions, readLog, showLines, type Draft, type Source } from "./progress.ts";
-import { agentArgs, BUILD_PROMPT, readNamedProfile, readProfile, toolProblemIn, wrongTools } from "./profiles.ts";
+import { agentArgs, BUILD_PROMPT, readNamedProfile, readProfile, toolProblemIn, withSkills, wrongTools } from "./profiles.ts";
 import { addAgain, changeQueue, finish, offer, put, putRefused, readQueue, settle, startRound, takeFirst, type Moment, type Queue } from "./queue.ts";
 import { keepBusy, oneAtATime, runRound } from "./schedule.ts";
 import { agentsAtOnce, difficultyModels, difficultyNames, featureReviewModel, featureTemplate, pullRequestTemplate, queueTimes, refineAfterMinutes, ticketTemplate, oneHigher } from "./templates.ts";
@@ -637,6 +637,12 @@ test("an agent is started with only the tools and skills of its profile", (conte
 	});
 	const args = agentArgs(root, { ...readProfile(root, "build"), model: "some/model:low" }).join(" ");
 	assert.match(args, /--model some\/model:low --tools read,bash --no-mcp --no-skills --skill \S+\/\.pi\/team\/skills\/tmux /);
+});
+
+test("the prompt of an agent names the skills of its profile", () => {
+	const root = path.resolve(import.meta.dirname, "../../..");
+	assert.equal(withSkills(readNamedProfile(root, "researcher"), "Your question: which port?"), "/skill:research Your question: which port?");
+	assert.equal(withSkills(readNamedProfile(root, "host"), "Hello"), "Hello");
 });
 
 test("the reviewer can not edit or write", () => {
