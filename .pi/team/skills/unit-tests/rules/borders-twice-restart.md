@@ -9,25 +9,20 @@ You test the call you had in mind while building: one, in order, with a usual va
 
 ## Wrong
 
-Ticket: a title has at most 72 characters.
+Ticket: an update has at most 280 characters.
 
 ```ts
-assert.equal(wrongTitle("Splits"), undefined);
+assert.equal(wrongUpdate("Tabs open and close."), undefined);
 ```
 
 ## Right
 
-From `rules.test.ts`: one over the limit, and empty.
-
-```ts
-assert.match(wrongTitle("")!, /empty/);
-assert.match(wrongTitle("a".repeat(73))!, /73 characters/);
-```
-
-And for a limit that is met exactly:
+From `rules.test.ts`: exactly the limit, one over it, and empty.
 
 ```ts
 assert.equal(wrongUpdate("a".repeat(280)), undefined);
+assert.match(wrongUpdate("a".repeat(281))!, /281 characters/);
+assert.match(wrongUpdate(" ")!, /empty/);
 ```
 
 Twice, at the same time and after a restart have their examples there too: `a ticket in Next is told once`, `two processes that look at the same time start a ticket once`, `with two windows and after a restart nothing is lost or told twice`.

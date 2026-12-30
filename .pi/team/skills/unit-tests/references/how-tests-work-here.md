@@ -50,9 +50,9 @@ A real PTY and real programs: `open()`, `spawn` with `sh -c`, and the shell itse
 
 ## settings
 
-`parse(text)` with `VALID`, a complete file, and `VALID.replace(..)` to change one line. A wrong value is expected to be refused with a message that names it. `load` takes paths, and `installed_font` asks the real fontconfig of devenv.
+`parse(text)` with `VALID`, a file with nearly every setting, and `VALID.replace(..)` to change one line. What is left out of a text comes from the defaults, so a test that a setting is read uses another value than `config.toml` has. A wrong value is expected to be refused with a message that names it. `load` takes paths, and `installed_font` asks the real fontconfig of devenv.
 
-A new setting is read by a test, is in `VALID`, and has its row in `docs/settings.md` (`every_setting_is_on_the_page`).
+A new setting is read by a test and has its row in `docs/settings.md` (`every_setting_is_on_the_page`).
 
 ## Ticket tools
 
