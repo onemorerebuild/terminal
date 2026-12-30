@@ -15,6 +15,8 @@ export const featureReviewModel = (root: string): string => settings(root).featu
 
 export const agentsAtOnce = (root: string): number => settings(root).agents_at_once;
 
+export const stepProfile = (root: string, step: string): string | undefined => settings(root).steps?.[step];
+
 /** When what waits for the user may come. */
 export const queueTimes = (root: string): { quietMinutes: number; interruptAfterMinutes: number } => {
 	const { quiet_minutes, interrupt_after_minutes } = settings(root);
