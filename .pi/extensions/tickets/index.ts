@@ -4,7 +4,7 @@ import * as path from "node:path";
 import { StringEnum } from "@earendil-works/pi-ai";
 import { SessionManager, type ExtensionAPI, type ExtensionCommandContext } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
-import { checkAccount, git, isTaken, lock, logs, move, newBug, newTicket, openTickets, project, readTicket, report, signal, take, tidy, waitingTickets, writeTicket } from "./github.ts";
+import { checkAccount, git, isTaken, lock, logs, move, newBug, newTicket, openTickets, project, readTicket, report, root, signal, take, tidy, trees, waitingTickets, writeTicket } from "./github.ts";
 import { explain, fill, FOR_LATER, isForAgent, LABELS, line, list, type News, readNews, STATUSES, toBuild, toRefine, wrongFound, wrongNew, wrongOrder, wrongParts, wrongUpdate } from "./rules.ts";
 import { pullRequestTemplate, ticketTemplate } from "./templates.ts";
 
@@ -258,6 +258,8 @@ export default function (pi: ExtensionAPI) {
 		foundTool(pi, number);
 		return process.env.TICKET_ROLE === "review" ? resultTool(pi, number) : updateTool(pi, number);
 	}
+	// The session of a builder opens in its worktree, and what is built there can be broken.
+	if (path.dirname(root) === trees) return;
 	mainTools(pi);
 	userCommand(pi);
 	messages(pi);

@@ -150,9 +150,7 @@ export const treeOf = (ticket: FullTicket) => path.join(trees, folderName(ticket
 export async function makeWorktree(ticket: FullTicket, base: string): Promise<string> {
 	const tree = treeOf(ticket);
 	// After a problem the work goes on where it stopped.
-	if (!fs.existsSync(tree)) {
-		await git("worktree", "add", "-q", tree, "-b", branchOf(ticket), base);
-	}
+	if (!fs.existsSync(tree)) await git("worktree", "add", "-q", tree, "-b", branchOf(ticket), base);
 	fs.writeFileSync(path.join(tree, "TICKET.md"), `# Ticket ${ticket.number}: ${ticket.title}\n\n${ticket.body}\n`);
 	return tree;
 }
