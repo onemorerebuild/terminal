@@ -6,9 +6,10 @@ import * as path from "node:path";
 import { test, type TestContext } from "node:test";
 import { featureTree, keep, putIn, startOfTicket, takeOut } from "./branches.ts";
 import { command, commentOf } from "./github.ts";
-import { columnId, deliveryOf, nextJobs, explain, featureText, fill, folderName, isForAgent, line, list, mayStart, orderChanges, readNews, readTemplate, section, toApprove, toBuild, toDeliver, toRefine, type Ticket, wrongBody, wrongDelivery, wrongFound, wrongNew, wrongOrder, wrongParts, wrongTitle, wrongToBuild, wrongUpdate } from "./rules.ts";
+import { columnId, deliveryOf, nextJobs, explain, featureText, fill, folderName, line, list, mayStart, orderChanges, readNews, readTemplate, section, toApprove, toBuild, toDeliver, toRefine, type Ticket, wrongBody, wrongDelivery, wrongFound, wrongNew, wrongOrder, wrongParts, wrongTitle, wrongToBuild, wrongUpdate } from "./rules.ts";
+import { changeQueue, finish, offer, put, putNext, readQueue, settle, takeFirst, type Moment, type Queue } from "./queue.ts";
 import { keepBusy, oneAtATime } from "./schedule.ts";
-import { agentsAtOnce, featureReviewModel, featureTemplate, pullRequestTemplate, ticketTemplate } from "./templates.ts";
+import { agentsAtOnce, featureReviewModel, featureTemplate, pullRequestTemplate, queueTimes, ticketTemplate } from "./templates.ts";
 
 test("a good text is not refused", () => {
 	assert.equal(wrongUpdate("Tabs open and close."), undefined);
@@ -148,16 +149,10 @@ test("a ticket that stopped is not built, so what waits for it does not start", 
 	assert.deepEqual(toBuild([waiting, stopped], "me"), []);
 });
 
-test("only a problem and new work are for the agent", () => {
-	assert.equal(isForAgent({ kind: "stopped", text: "" }), true);
-	assert.equal(isForAgent({ kind: "next", text: "" }), true);
-	assert.equal(isForAgent({ kind: "ready", text: "" }), false);
-	assert.equal(isForAgent({ kind: "merged", text: "" }), false);
-});
-
 test("news that is not understood is not lost", () => {
-	assert.deepEqual(readNews('{"kind":"ready","text":"#75"}'), { kind: "ready", text: "#75" });
+	assert.deepEqual(readNews('{"kind":"test","text":"#75"}'), { kind: "test", text: "#75" });
 	assert.deepEqual(readNews("half a li"), { kind: "stopped", text: "half a li" });
+	assert.deepEqual(readNews('{"kind":"odd","text":"x"}'), { kind: "stopped", text: '{"kind":"odd","text":"x"}' });
 });
 
 test("a ticket never waits for itself", () => {
@@ -534,4 +529,126 @@ test("work with the same name runs one after another, also after one that fails"
 	const all = await Promise.allSettled([alone("feature", work("a", 20)), alone("feature", work("b", 1)), alone("other", work("c", 1))]);
 	assert.deepEqual(all.map(({ status }) => status), ["rejected", "fulfilled", "fulfilled"]);
 	assert.deepEqual(order, ["start a", "start c", "end c", "end a", "start b", "end b"]);
+});
+
+const MINUTE = 60_000;
+const queueWith = (...news: [Parameters<typeof put>[1]["kind"], string, number, number[]?][]) => {
+	const queue: Queue = { items: [], lastId: 0, inNext: [] };
+	for (const [kind, text, minute, tickets] of news) put(queue, { kind, text, tickets }, minute * MINUTE);
+	return queue;
+};
+const moment = (minute: number, other: Partial<Moment> = {}): Moment =>
+	({ window: 1, session: "a", now: minute * MINUTE, opened: 0, idle: true, isAlive: () => true, quietMinutes: 3, interruptAfterMinutes: 15, ...other });
+const tellAll = (queue: Queue) => {
+	const told: string[] = [];
+	for (let item; (item = offer(queue, moment(100))); finish(queue, false, 100 * MINUTE)) told.push(item.text);
+	return told;
+};
+
+test("when the queue lets something come is a setting", () => {
+	assert.deepEqual(queueTimes(path.resolve(import.meta.dirname, "../../..")), { quietMinutes: 3, interruptAfterMinutes: 15 });
+});
+
+test("the most important comes first, the oldest when it is equal", () => {
+	const queue = queueWith(["proposal", "f", 0], ["test", "e", 0], ["approve", "d", 0], ["refining", "c", 0], ["question", "b", 0], ["stopped", "a2", 2], ["stopped", "a1", 1]);
+	assert.deepEqual(tellAll(queue), ["a1", "a2", "b", "c", "d", "e", "f"]);
+});
+
+test("nothing comes within 3 minutes, or while something is open", () => {
+	const queue = queueWith(["test", "one", 0], ["test", "two", 0]);
+	queue.talked = { at: 10 * MINUTE, window: 1 };
+	assert.equal(offer(queue, moment(12)), undefined);
+	assert.equal(offer(queue, moment(13, { idle: false })), undefined);
+	assert.equal(offer(queue, moment(13, { opened: 12 * MINUTE })), undefined);
+	assert.equal(offer(queue, moment(13))?.text, "one");
+	assert.equal(offer(queue, moment(60)), undefined);
+	finish(queue, false, 60 * MINUTE);
+	assert.equal(offer(queue, moment(60))?.text, "two");
+});
+
+test("what goes back lets the next one come first", () => {
+	const queue = queueWith(["stopped", "one", 0], ["test", "two", 0]);
+	offer(queue, moment(5));
+	finish(queue, true, 6 * MINUTE);
+	assert.equal(offer(queue, moment(30))?.text, "two");
+	finish(queue, false, 30 * MINUTE);
+	assert.equal(offer(queue, moment(40))?.text, "one");
+});
+
+test("only what stopped comes in between, and only after 15 minutes", () => {
+	const queue = queueWith(["question", "question", 0], ["stopped", "stopped", 0]);
+	const talking = (minute: number) => {
+		queue.talked = { at: minute * MINUTE, window: 1 };
+		return offer(queue, moment(minute, { idle: false }))?.text;
+	};
+	assert.equal(talking(15), undefined);
+	assert.equal(talking(16), "stopped");
+	finish(queue, false, 16 * MINUTE);
+	assert.equal(talking(600), undefined);
+});
+
+test("the user can take something else first", () => {
+	const queue = queueWith(["stopped", "one", 0], ["proposal", "two", 0]);
+	offer(queue, moment(5));
+	assert.equal(takeFirst(queue, 2, { window: 1, session: "a" })?.text, "two");
+	assert.equal(queue.open?.text, "two");
+	assert.deepEqual(queue.items.map(({ text }) => text), ["one"]);
+	assert.equal(takeFirst(queue, 9, { window: 1, session: "a" }), undefined);
+});
+
+test("what is solved is gone from the queue", () => {
+	const queue = queueWith(["approve", "approved", 0, [1]], ["approve", "half", 0, [1, 2]], ["test", "merged", 0, [3]], ["stopped", "again", 0, [4]], ["stopped", "still", 0, [5]], ["refining", "refined", 0, [1]], ["proposal", "free", 0]);
+	takeFirst(queue, 1, { window: 1, session: "a" });
+	const all = [approved(1), approved(2, [], { status: "Refined" }), approved(4), approved(5)];
+	settle(queue, all, (number) => number === 5, MINUTE);
+	assert.equal(queue.open, undefined);
+	assert.deepEqual(queue.items.map(({ text }) => text), ["half", "still", "free"]);
+	settle(queue, [], () => false, MINUTE);
+	assert.deepEqual(queue.items.map(({ text }) => text), ["free"]);
+});
+
+test("what came after the tickets were read is not solved by them", () => {
+	const queue = queueWith(["test", "new", 2, [1]]);
+	settle(queue, [], () => false, MINUTE);
+	assert.equal(queue.items.length, 1);
+});
+
+test("a ticket in Next is told once", () => {
+	const queue = queueWith();
+	putNext(queue, [7], 0);
+	assert.deepEqual(tellAll(queue), ["#7 is in Next, work it out with ticket_refine. Ask the user first when something is not clear."]);
+	putNext(queue, [7], MINUTE);
+	assert.equal(queue.items.length, 0);
+});
+
+test("with two windows and after a restart nothing is lost or told twice", (context) => {
+	const folder = fs.mkdtempSync(path.join(os.tmpdir(), "tickets-"));
+	context.after(() => fs.rmSync(folder, { recursive: true }));
+	const file = path.join(folder, "queue.json");
+	const alive = new Set([1, 2]);
+	const look = (window: number, session: string, minute: number) =>
+		changeQueue(file, (queue) => offer(queue, moment(minute, { window, session, isAlive: (other) => alive.has(other) }))?.text);
+	changeQueue(file, (queue) => ["one", "two"].forEach((text) => put(queue, { kind: "test", text }, 0)));
+	assert.equal(look(1, "a", 5), "one");
+	assert.equal(look(2, "b", 5), undefined);
+
+	alive.delete(1);
+	alive.add(3);
+	assert.equal(look(3, "a", 6), undefined);
+	assert.equal(readQueue(file).open?.window, 3);
+
+	alive.clear();
+	alive.add(4);
+	assert.equal(look(4, "c", 7), "one");
+	changeQueue(file, (queue) => finish(queue, false, 7 * MINUTE));
+	assert.equal(look(4, "c", 8), "two");
+	changeQueue(file, (queue) => finish(queue, false, 8 * MINUTE));
+	assert.equal(look(4, "c", 9), undefined);
+});
+
+test("what waits comes in the window where the user talked last", () => {
+	const queue = queueWith(["test", "one", 0]);
+	queue.talked = { at: 0, window: 2 };
+	assert.equal(offer(queue, moment(5)), undefined);
+	assert.equal(offer(queue, moment(5, { window: 2 }))?.text, "one");
 });

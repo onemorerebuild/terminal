@@ -46,14 +46,15 @@ export function longCommand(program: string, args: string[], cwd: string, log: s
 	});
 }
 
-export function isTaken(file: string): boolean {
-	if (!fs.existsSync(file)) return false;
+export function isAlive(pid: number): boolean {
 	try {
-		return process.kill(Number(fs.readFileSync(file, "utf8")), 0);
+		return process.kill(pid, 0);
 	} catch {
 		return false;
 	}
 }
+
+export const isTaken = (file: string) => fs.existsSync(file) && isAlive(Number(fs.readFileSync(file, "utf8")));
 
 /** Only one process that is alive can have the file. What a dead one left is only removed, the next try can take it. */
 export function take(file: string): boolean {

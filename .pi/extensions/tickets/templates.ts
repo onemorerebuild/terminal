@@ -14,3 +14,9 @@ const settings = (root: string) => JSON.parse(fs.readFileSync(path.join(root, ".
 export const featureReviewModel = (root: string): string => settings(root).feature_review;
 
 export const agentsAtOnce = (root: string): number => settings(root).agents_at_once;
+
+/** When what waits for the user may come. */
+export const queueTimes = (root: string): { quietMinutes: number; interruptAfterMinutes: number } => {
+	const { quiet_minutes, interrupt_after_minutes } = settings(root);
+	return { quietMinutes: quiet_minutes, interruptAfterMinutes: interrupt_after_minutes };
+};
