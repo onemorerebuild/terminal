@@ -53,14 +53,12 @@ Documentation should not grow bigger or older unless a new function is added.
 
 - After a ticket is done you write a small handoff which contains:
 
-1. What ticket is next.
+1. What the user has to try.
 2. Any real gotcha's, but only if really necesary.
 
 Nothing about other history, or tips and tricks for the next agent. 
 
 # FIRST PLAN IS IN PLAN.md
-
-Start with ticket_list.
 
 # COMMUNICATION:
 
