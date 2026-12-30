@@ -33,6 +33,8 @@ Read the rules of a step before you do it.
 
 ## Where you go wrong by yourself
 
+Read these before you search, and go through their lists before you hand over.
+
 | Pitfall | Rule |
 |---|---|
 | Stopping at the first answer | [first-answer](rules/first-answer.md) |

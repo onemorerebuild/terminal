@@ -22,7 +22,7 @@ No story of the search. What you tried only belongs in it when the answer is "no
 ## Right
 
 > **Question:** Does `tool` 2.1.0 follow symlinks without a flag?
-> **Answer:** Yes: `tool /tmp/t/link` gave `f`, the file in the folder the link points to.
+> **Answer:** Yes: `tool --version` gave `2.1.0`, and `tool /tmp/t/link` gave `f`, the file in the folder the link points to.
 > **How sure:** measured, one link to a folder on Linux.
 > **Not looked at:** a link to a link, other systems.
 

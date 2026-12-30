@@ -8,13 +8,13 @@ So before you use a number, find out what it counts. When you can, check it by m
 
 ## Wrong
 
-> The counter says 1868 of 5000 points are used, so there is room for more requests.
+> `tool usage` says 200 of 1000 are used, so there is room for 800 more.
 
 ## Right
 
-> Counter A says 1868 used, counter B says 4976. They disagree, so neither is used yet.
-> Read both, did one request whose cost is known, read both again: only B moved by that cost.
-> Answer: 4976 used. A does not count what we do.
+> `tool usage` gave `200`, `tool usage --all` gave `950`. They disagree, so neither is believed yet.
+> Did one request that costs 10, and read both again, three times: `tool usage` stayed at `200`, `tool usage --all` gave `960`, `970`, `980`.
+> Answer: 980 of 1000 are used, counted by `tool usage --all`. `tool usage` does not count our requests.
 
 ## Check yourself
 

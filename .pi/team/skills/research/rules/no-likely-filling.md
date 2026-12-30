@@ -4,6 +4,8 @@ When part of the answer is missing, you can almost always say what it probably i
 
 Leave the gap open. **Not found** is an answer: it tells the reader to ask, to measure or to decide, and a filled gap tells them there is nothing left to do. A reason why someone chose something is only found when it is written down or they said it. The code shows what was chosen, not why.
 
+"Not found" says something about your search, not about the world. It does not show that the thing does not exist. And it only counts when you opened the places most likely to have it: a report you name but did not read is a search that is not done.
+
 ## Wrong
 
 > Question: why is the limit 3?
@@ -18,4 +20,6 @@ Leave the gap open. **Not found** is an answer: it tells the reader to ask, to m
 - [ ] Is there a "probably", "should" or "likely" without "Guess" in front?
 - [ ] Is each "why" written somewhere that you quote?
 - [ ] When you did not find it: does the answer start with "Not found", with where you looked?
+- [ ] Did you open every place that you would name as most likely to have it?
+- [ ] Does "Not found" stay "not found", and not become "does not exist"?
 - [ ] Is a part that is found kept apart from a part that is not?
