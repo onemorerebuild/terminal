@@ -383,3 +383,19 @@ fn font_is_found_by_each_of_its_names() {
         assert_eq!(family, Some("JetBrainsMono Nerd Font"), "{name}");
     }
 }
+
+#[test]
+fn every_setting_is_on_the_page() {
+    let page = include_str!("../../../docs/settings.md");
+    for (part, settings) in DeTable::parse(DEFAULTS).unwrap().into_inner() {
+        let heading = format!("\n## `[{}]`\n", part.get_ref());
+        let section = page
+            .split_once(&heading)
+            .and_then(|(_, rest)| rest.split("\n## ").next())
+            .unwrap_or_default();
+        for name in settings.get_ref().as_table().unwrap().keys() {
+            let row = format!("\n| `{}` |", name.get_ref());
+            assert!(section.contains(&row), "{heading} lacks {row}");
+        }
+    }
+}
