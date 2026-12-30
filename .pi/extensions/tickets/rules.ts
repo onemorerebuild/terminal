@@ -1,14 +1,17 @@
-export const STATUSES = ["Ideas", "Refine", "Approved", "Building", "Testing", "Done"] as const;
+export const STATUSES = ["Ideas", "Backlog", "Next", "Refined", "Approved", "Building", "Testing", "Done"] as const;
 export type Status = (typeof STATUSES)[number];
+
+/** Where a new ticket can start. */
+export const FOR_LATER = ["Ideas", "Backlog"] as const;
 
 export const LABELS = ["pty", "vt", "window", "settings", "core", "tools", "docs"] as const;
 
 export type Ticket = { number: number; title: string; status: string; label: string; type: string; author: string; blockers: number[] };
 
-export type News = { kind: "ready" | "merged" | "stopped" | "approved"; text: string };
+export type News = { kind: "ready" | "merged" | "stopped" | "approved" | "next"; text: string };
 
-/** The agent only works on problems, and on what builders cannot build. The rest is a line on the screen of the user, and goes along with their next message. */
-export const isForAgent = (news: News) => news.kind === "stopped" || news.kind === "approved";
+/** The agent only works on problems, on what has to be worked out, and on what builders cannot build. The rest is a line on the screen of the user, and goes along with their next message. */
+export const isForAgent = (news: News) => news.kind !== "ready" && news.kind !== "merged";
 
 /** A line that we do not know may be a problem, so it is not thrown away. */
 export function readNews(line: string): News {
@@ -149,6 +152,9 @@ export function forMainAgent(tickets: Ticket[], us: string): number[] {
 	return tickets.filter((ticket) => isOurs(ticket, us) && ticket.label === "tools" && !ticket.blockers.length).map(({ number }) => number);
 }
 
+/** The tickets come in the order of the board. */
+export const toRefine = (tickets: Ticket[]) => tickets.filter(({ status }) => status === "Next").map(({ number }) => number);
+
 export function wrongToFinish(ticket: { number: number; status: string; author: string }, us: string): string | undefined {
 	if (ticket.status !== "Building") return `#${ticket.number} is in ${ticket.status}, start it first.`;
 	if (ticket.author !== us) return `#${ticket.number} is written by ${ticket.author}, make our own ticket of it.`;
@@ -176,4 +182,12 @@ export function line(ticket: Ticket, us: string): string {
 	const outsider = ticket.author === us ? "" : ` (by ${ticket.author})`;
 	const order = ticket.blockers.length ? ` (waits for ${ticket.blockers.map((other) => `#${other}`).join(", ")})` : "";
 	return `#${ticket.number} ${ticket.status} ${ticket.type} ${ticket.label} ${ticket.title}${order}${outsider}`;
+}
+
+/** What is for later is only counted, unless it is asked for. */
+export function list(tickets: Ticket[], us: string, status?: string): string {
+	if (status) return tickets.filter((ticket) => ticket.status === status).map((ticket) => line(ticket, us)).join("\n") || "No tickets.";
+	const isForLater = (ticket: Ticket) => FOR_LATER.some((column) => column === ticket.status);
+	const count = FOR_LATER.map((column) => `${column}: ${tickets.filter((ticket) => ticket.status === column).length}`).join(", ");
+	return [...tickets.filter((ticket) => !isForLater(ticket)).map((ticket) => line(ticket, us)), count].join("\n");
 }

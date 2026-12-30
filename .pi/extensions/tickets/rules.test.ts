@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { explain, fill, folderName, forMainAgent, isForAgent, labelOf, line, mayStart, orderChanges, readNews, readTemplate, toBuild, type Ticket, wrongBody, wrongFound, wrongNew, wrongOrder, wrongParts, wrongTitle, wrongToBuild, wrongToFinish, wrongUpdate } from "./rules.ts";
+import { explain, fill, folderName, forMainAgent, isForAgent, labelOf, line, list, mayStart, orderChanges, readNews, readTemplate, toBuild, toRefine, type Ticket, wrongBody, wrongFound, wrongNew, wrongOrder, wrongParts, wrongTitle, wrongToBuild, wrongToFinish, wrongUpdate } from "./rules.ts";
 import { pullRequestTemplate, ticketTemplate } from "./templates.ts";
 
 test("a good text is not refused", () => {
@@ -79,7 +79,7 @@ test("only words count for the limit of a template", () => {
 test("only our own approved tickets are built", () => {
 	const ticket = { number: 74, status: "Approved", author: "me" };
 	assert.equal(wrongToBuild(ticket, "me"), undefined);
-	assert.match(wrongToBuild({ ...ticket, status: "Refine" }, "me")!, /is in Refine/);
+	assert.match(wrongToBuild({ ...ticket, status: "Refined" }, "me")!, /is in Refined/);
 	assert.match(wrongToBuild({ ...ticket, author: "guest" }, "me")!, /written by guest/);
 });
 
@@ -100,7 +100,7 @@ test("approved tickets are built in the order of the board, and what others wait
 
 test("a ticket waits for one that is not approved or merged", () => {
 	assert.deepEqual(toBuild([approved(1, [9]), approved(2, [1]), approved(3)], "me"), [3]);
-	assert.deepEqual(toBuild([approved(1, [2]), approved(2, [], { status: "Refine" })], "me"), []);
+	assert.deepEqual(toBuild([approved(1, [2]), approved(2, [], { status: "Refined" })], "me"), []);
 	assert.deepEqual(toBuild([approved(1, [2]), approved(2, [1])], "me"), []);
 });
 
@@ -110,11 +110,17 @@ test("a ticket for the ticket tools is for the main agent", () => {
 	assert.deepEqual(forMainAgent(tickets, "me"), [1]);
 });
 
+test("what is in Next is worked out, what is in Backlog is not", () => {
+	const tickets = [approved(3, [], { status: "Next" }), approved(1, [], { status: "Backlog" }), approved(2, [], { status: "Next" }), approved(4)];
+	assert.deepEqual(toRefine(tickets), [3, 2]);
+	assert.deepEqual(toBuild(tickets, "me"), [4]);
+});
+
 test("a ticket starts when it is still approved and what it waits for is built", () => {
 	assert.equal(mayStart(approved(1), [], "me"), true);
 	assert.equal(mayStart(approved(1, [2]), [2], "me"), true);
 	assert.equal(mayStart(approved(1, [2]), [], "me"), false);
-	assert.equal(mayStart(approved(1, [], { status: "Refine" }), [], "me"), false);
+	assert.equal(mayStart(approved(1, [], { status: "Refined" }), [], "me"), false);
 });
 
 test("the label tools counts, also next to another label", () => {
@@ -125,6 +131,7 @@ test("the label tools counts, also next to another label", () => {
 
 test("only a problem is for the agent", () => {
 	assert.equal(isForAgent({ kind: "stopped", text: "" }), true);
+	assert.equal(isForAgent({ kind: "next", text: "" }), true);
 	assert.equal(isForAgent({ kind: "ready", text: "" }), false);
 	assert.equal(isForAgent({ kind: "merged", text: "" }), false);
 });
@@ -152,9 +159,16 @@ test("a folder has the number and a short name", () => {
 });
 
 test("a ticket is one line, and tells when it is from someone else", () => {
-	const ticket = { number: 74, title: "Splits", status: "Refine", label: "core", type: "Feature", author: "me", blockers: [] };
-	assert.equal(line(ticket, "me"), "#74 Refine Feature core Splits");
-	assert.equal(line({ ...ticket, type: "Bug" }, "me"), "#74 Refine Bug core Splits");
-	assert.equal(line({ ...ticket, blockers: [72, 73] }, "me"), "#74 Refine Feature core Splits (waits for #72, #73)");
-	assert.equal(line({ ...ticket, author: "guest" }, "me"), "#74 Refine Feature core Splits (by guest)");
+	const ticket = { number: 74, title: "Splits", status: "Refined", label: "core", type: "Feature", author: "me", blockers: [] };
+	assert.equal(line(ticket, "me"), "#74 Refined Feature core Splits");
+	assert.equal(line({ ...ticket, type: "Bug" }, "me"), "#74 Refined Bug core Splits");
+	assert.equal(line({ ...ticket, blockers: [72, 73] }, "me"), "#74 Refined Feature core Splits (waits for #72, #73)");
+	assert.equal(line({ ...ticket, author: "guest" }, "me"), "#74 Refined Feature core Splits (by guest)");
+});
+
+test("the list only counts what is for later", () => {
+	const tickets = [approved(1, [], { status: "Ideas" }), approved(2, [], { status: "Backlog" }), approved(3, [], { status: "Ideas" }), approved(4)];
+	assert.equal(list(tickets, "me"), "#4 Approved Feature core \nIdeas: 2, Backlog: 1");
+	assert.equal(list(tickets, "me", "Backlog"), "#2 Backlog Feature core ");
+	assert.equal(list(tickets, "me", "Next"), "No tickets.");
 });

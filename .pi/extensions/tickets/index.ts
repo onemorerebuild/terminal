@@ -4,8 +4,8 @@ import * as path from "node:path";
 import { StringEnum } from "@earendil-works/pi-ai";
 import { SessionManager, type ExtensionAPI, type ExtensionCommandContext } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
-import { approvedTickets, checkAccount, git, isTaken, lock, logs, makeWorktree, move, newBug, newTicket, openTickets, project, readTicket, report, signal, take, tidy, writeTicket, type FullTicket } from "./github.ts";
-import { explain, fill, forMainAgent, isForAgent, LABELS, line, type News, readNews, STATUSES, toBuild, wrongFound, wrongNew, wrongOrder, wrongParts, wrongToBuild, wrongToFinish, wrongUpdate } from "./rules.ts";
+import { checkAccount, git, isTaken, lock, logs, makeWorktree, move, newBug, newTicket, openTickets, project, readTicket, report, signal, take, tidy, waitingTickets, writeTicket, type FullTicket } from "./github.ts";
+import { explain, fill, FOR_LATER, forMainAgent, isForAgent, LABELS, line, list, type News, readNews, STATUSES, toBuild, toRefine, wrongFound, wrongNew, wrongOrder, wrongParts, wrongToBuild, wrongToFinish, wrongUpdate } from "./rules.ts";
 import { pullRequestTemplate, ticketTemplate } from "./templates.ts";
 
 const LOOK_AT_BOARD = 60_000;
@@ -83,12 +83,11 @@ function mainTools(pi: ExtensionAPI): void {
 	pi.registerTool({
 		name: "ticket_list",
 		label: "List tickets",
-		description: "All open tickets, one line each.",
+		description: "The open tickets, one line each. Ideas and Backlog are only counted, ask for them with their status.",
 		promptSnippet: "One line for each open ticket",
 		parameters: Type.Object({ status: Type.Optional(StringEnum(STATUSES)) }),
 		async execute(_id, { status }) {
-			const tickets = (await openTickets()).filter((ticket) => !status || ticket.status === status);
-			return answer(tickets.map((ticket) => line(ticket, project.agent)).join("\n") || "No tickets.");
+			return answer(list(await openTickets(), project.agent, status));
 		},
 	});
 
@@ -108,20 +107,20 @@ function mainTools(pi: ExtensionAPI): void {
 	pi.registerTool({
 		name: "ticket_new",
 		label: "New ticket",
-		description: "Make a ticket. It lands in Ideas. The title is at most 72 characters. The text is at most 300 words: what was found, how it was measured and what came out, or what the user said about it.",
-		promptSnippet: "Make a ticket in Ideas",
-		parameters: Type.Object({ title: Type.String(), type: StringEnum(["Feature", "Bug", "Task"] as const), text: Type.String() }),
-		async execute(_id, { title, type, text }) {
+		description: "Make a ticket. It lands in Ideas, or in Backlog when the user says that we want it, but not now. The title is at most 72 characters. The text is at most 300 words: what was found, how it was measured and what came out, or what the user said about it.",
+		promptSnippet: "Make a ticket in Ideas or Backlog",
+		parameters: Type.Object({ title: Type.String(), type: StringEnum(["Feature", "Bug", "Task"] as const), text: Type.String(), column: StringEnum(FOR_LATER) }),
+		async execute(_id, { title, type, text, column }) {
 			refuse(wrongNew(title, text));
 			await checkAccount();
-			return answer(`#${await newTicket(title.trim(), type, text.trim())} is in Ideas.`);
+			return answer(`#${await newTicket(title.trim(), type, text.trim(), column)} is in ${column}.`);
 		},
 	});
 
 	pi.registerTool({
 		name: "ticket_refine",
 		label: "Refine a ticket",
-		description: `Write the text of a ticket and move it to Refine, where the user reads it. Every part is required. Write None when there is nothing to say, but not where it says never None. The parts of a Feature or a Task: ${explain(ticketTemplate("Task"))} The parts of a Bug: ${explain(ticketTemplate("Bug"))} The text replaces the old one, so keep what was measured. waits_for has the tickets that must be built first, empty when there are none. The label tools is for what builders cannot see: .pi, tools and WORKFLOW.md. You build those yourself.`,
+		description: `Write the text of a ticket and move it to Refined, where the user reads it. Every part is required. Write None when there is nothing to say, but not where it says never None. The parts of a Feature or a Task: ${explain(ticketTemplate("Task"))} The parts of a Bug: ${explain(ticketTemplate("Bug"))} The text replaces the old one, so keep what was measured. waits_for has the tickets that must be built first, empty when there are none. The label tools is for what builders cannot see: .pi, tools and WORKFLOW.md. You build those yourself.`,
 		promptSnippet: "Write a ticket for the user to read",
 		parameters: Type.Object({ number: Type.Integer(), label: StringEnum(LABELS), parts: Parts, waits_for: Type.Array(Type.Integer()) }),
 		async execute(_id, { number, label, parts, waits_for }) {
@@ -129,7 +128,7 @@ function mainTools(pi: ExtensionAPI): void {
 			refuse(wrongParts(template, parts) ?? wrongOrder(number, waits_for, await openTickets()));
 			await checkAccount();
 			await writeTicket(number, fill(template, parts), label, waits_for);
-			return answer(`#${number} is in Refine.`);
+			return answer(`#${number} is in Refined.`);
 		},
 	});
 
@@ -202,11 +201,10 @@ function messages(pi: ExtensionAPI): void {
 	let watcher: fs.FSWatcher | undefined;
 	let clock: NodeJS.Timeout | undefined;
 	let untold: News[] = [];
-	const told = new Set<number>();
-	const toldFile = (number: number) => path.join(logs, `${number}.told`);
-	const forget = (number: number) => {
-		told.delete(number);
-		fs.rmSync(toldFile(number), { force: true });
+	const told = new Set<string>();
+	const forget = (file: string) => {
+		told.delete(file);
+		fs.rmSync(file, { force: true });
 	};
 	const textOf = (news: News[]) => news.map(({ text }) => text).join("\n");
 	pi.on("session_start", async (_event, ctx) => {
@@ -241,14 +239,18 @@ function messages(pi: ExtensionAPI): void {
 			wake(news.filter(isForAgent));
 		};
 		const look = async () => {
-			if (isTaken(lock)) return;
-			const tickets = await approvedTickets();
+			const tickets = await waitingTickets();
 			if (!watcher) return;
-			const own = forMainAgent(tickets, project.agent);
-			for (const number of told) if (!own.includes(number)) forget(number);
-			const news = own.filter((number) => take(toldFile(number)));
-			news.forEach((number) => told.add(number));
-			wake(news.map((number) => ({ kind: "approved", text: `#${number} is approved, build it with ticket_start.` })));
+			const toldOf = (number: number, kind: News["kind"], text: string) => ({ kind, text: `#${number} ${text}`, file: path.join(logs, `${number}.${kind}`) });
+			const work = [
+				...toRefine(tickets).map((number) => toldOf(number, "next", "is in Next, work it out with ticket_refine. Ask the user first when something is not clear.")),
+				...forMainAgent(tickets, project.agent).map((number) => toldOf(number, "approved", "is approved, build it with ticket_start.")),
+			];
+			for (const file of told) if (!work.some((news) => news.file === file)) forget(file);
+			const news = work.filter(({ file }) => take(file));
+			news.forEach(({ file }) => told.add(file));
+			wake(news);
+			if (isTaken(lock)) return;
 			const numbers = toBuild(tickets, project.agent);
 			if (!numbers.length) return;
 			await checkAccount();
