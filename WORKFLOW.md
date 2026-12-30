@@ -5,7 +5,7 @@ Tickets are issues on GitHub. Their status is the column on the [board](https://
 | Column | Who | What |
 |---|---|---|
 | Ideas | anyone | Maybe, some day |
-| Refine | main agent | Writes the ticket: do, settings, expected. The user reads it |
+| Refine | main agent | Writes the ticket: do, settings, expected, and which tickets it waits for. The user reads it |
 | Approved | user | Only these are built. Approve with `/ticket` or on the board |
 | Building | by itself | Sonnet builds, a fresh Opus reviews and fixes |
 | Testing | user | A pull request waits. It says what to try. Merge it with a merge commit |

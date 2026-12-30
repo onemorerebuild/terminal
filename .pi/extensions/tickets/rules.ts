@@ -3,7 +3,7 @@ export type Status = (typeof STATUSES)[number];
 
 export const LABELS = ["pty", "vt", "window", "settings", "core", "tools", "docs"] as const;
 
-export type Ticket = { number: number; title: string; status: string; label: string; type: string; author: string };
+export type Ticket = { number: number; title: string; status: string; label: string; type: string; author: string; blockers: number[] };
 
 export type News = { kind: "ready" | "merged" | "stopped"; text: string };
 
@@ -69,6 +69,19 @@ export function wrongToFinish(ticket: { number: number; status: string; author: 
 	if (ticket.author !== us) return `#${ticket.number} is written by ${ticket.author}, make our own ticket of it.`;
 }
 
+export function wrongOrder(number: number, waitsFor: number[], tickets: Pick<Ticket, "number" | "blockers">[]): string | undefined {
+	const seen = new Set(waitsFor);
+	for (const other of seen) for (const next of tickets.find((ticket) => ticket.number === other)?.blockers ?? []) seen.add(next);
+	return seen.has(number) ? `#${number} would wait for itself.` : undefined;
+}
+
+export function orderChanges(now: number[], waitsFor: number[]): { added: number[]; removed: number[] } {
+	return {
+		added: [...new Set(waitsFor)].filter((other) => !now.includes(other)),
+		removed: now.filter((other) => !waitsFor.includes(other)),
+	};
+}
+
 export function folderName(number: number, title: string): string {
 	const words = title.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
 	return `${number}-${words.slice(0, 40).replace(/-$/, "")}`;
@@ -76,5 +89,6 @@ export function folderName(number: number, title: string): string {
 
 export function line(ticket: Ticket, us: string): string {
 	const outsider = ticket.author === us ? "" : ` (by ${ticket.author})`;
-	return `#${ticket.number} ${ticket.status} ${ticket.type} ${ticket.label} ${ticket.title}${outsider}`;
+	const order = ticket.blockers.length ? ` (waits for ${ticket.blockers.map((other) => `#${other}`).join(", ")})` : "";
+	return `#${ticket.number} ${ticket.status} ${ticket.type} ${ticket.label} ${ticket.title}${order}${outsider}`;
 }

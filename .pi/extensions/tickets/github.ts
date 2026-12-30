@@ -3,7 +3,7 @@ import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 import { promisify } from "node:util";
-import { folderName, type Status, type Ticket } from "./rules.ts";
+import { folderName, orderChanges, type Status, type Ticket } from "./rules.ts";
 
 /** The only place that says who the agents are on GitHub. */
 export const project = {
@@ -76,10 +76,14 @@ export async function checkAccount(): Promise<void> {
 const STATUS = `projectItems(first: 5) { nodes { id project { number } fieldValueByName(name: "Status") { ... on ProjectV2ItemFieldSingleSelectValue { name } } } }`;
 const card = (issue: any) => issue.projectItems.nodes.find((item: any) => item.project.number === project.board);
 
+const BLOCKERS = "blockedBy(first: 50) { nodes { number state } }";
+const openBlockers = (issue: any): number[] =>
+	issue.blockedBy.nodes.filter((other: any) => other.state === "OPEN").map((other: any) => other.number);
+
 export async function openTickets(): Promise<Ticket[]> {
 	const data = await query(
 		`{ repository(owner: "${project.owner}", name: "${project.repo}") { issues(states: OPEN, first: 100, orderBy: { field: CREATED_AT, direction: ASC }) {
-			nodes { number title author { login } labels(first: 1) { nodes { name } } issueType { name } ${STATUS} } } } }`,
+			nodes { number title author { login } labels(first: 1) { nodes { name } } issueType { name } ${BLOCKERS} ${STATUS} } } } }`,
 	);
 	return data.repository.issues.nodes.map((issue: any) => ({
 		number: issue.number,
@@ -87,6 +91,7 @@ export async function openTickets(): Promise<Ticket[]> {
 		author: issue.author?.login ?? "unknown",
 		label: issue.labels.nodes[0]?.name ?? "-",
 		type: issue.issueType?.name ?? "-",
+		blockers: openBlockers(issue),
 		status: card(issue)?.fieldValueByName?.name ?? "-",
 	}));
 }
@@ -96,7 +101,7 @@ export type FullTicket = { number: number; title: string; body: string; author: 
 export async function readTicket(number: number): Promise<FullTicket> {
 	const data = await query(
 		`query($number: Int!) { repository(owner: "${project.owner}", name: "${project.repo}") { issue(number: $number) {
-			title body author { login } blockedBy(first: 50) { nodes { number state } } ${STATUS} } } }`,
+			title body author { login } ${BLOCKERS} ${STATUS} } } }`,
 		{ number },
 	);
 	const issue = data.repository.issue;
@@ -106,7 +111,7 @@ export async function readTicket(number: number): Promise<FullTicket> {
 		body: issue.body,
 		author: issue.author?.login ?? "unknown",
 		status: card(issue)?.fieldValueByName?.name ?? "-",
-		blockers: issue.blockedBy.nodes.filter((other: any) => other.state === "OPEN").map((other: any) => other.number),
+		blockers: openBlockers(issue),
 	};
 }
 
@@ -156,10 +161,24 @@ export async function newBug(title: string, text: string, label: string, foundIn
 	return number;
 }
 
+/** Also the closed ones, GitHub refuses to add those again. */
+async function allBlockers(number: number): Promise<number[]> {
+	const data = await query(
+		`query($number: Int!) { repository(owner: "${project.owner}", name: "${project.repo}") { issue(number: $number) { ${BLOCKERS} } } }`,
+		{ number },
+	);
+	return data.repository.issue.blockedBy.nodes.map((other: any) => other.number);
+}
+
 /** The milestone is the first one that is still open. */
-export async function writeTicket(number: number, body: string, label: string): Promise<void> {
+export async function writeTicket(number: number, body: string, label: string, waitsFor: number[]): Promise<void> {
+	const { added, removed } = orderChanges(await allBlockers(number), waitsFor);
 	const milestone = await gh("api", `repos/${REPO}/milestones`, "--jq", ".[0].title");
-	await gh("issue", "edit", String(number), "-R", REPO, "--body", body, "--add-label", label, "--milestone", milestone);
+	await gh(
+		...["issue", "edit", String(number), "-R", REPO, "--body", body, "--add-label", label, "--milestone", milestone],
+		...added.flatMap((other) => ["--add-blocked-by", String(other)]),
+		...removed.flatMap((other) => ["--remove-blocked-by", String(other)]),
+	);
 	await move(number, "Refine");
 }
 

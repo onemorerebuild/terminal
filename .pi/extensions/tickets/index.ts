@@ -5,7 +5,7 @@ import { StringEnum } from "@earendil-works/pi-ai";
 import { SessionManager, type ExtensionAPI, type ExtensionCommandContext } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
 import { checkAccount, git, isBuilding, lock, logs, makeWorktree, move, newBug, newTicket, openTickets, project, readTicket, report, signal, tidy, writeTicket, type FullTicket } from "./github.ts";
-import { isForAgent, LABELS, line, type News, readNews, STATUSES, wrongBody, wrongFound, wrongTitle, wrongToBuild, wrongToFinish, wrongUpdate } from "./rules.ts";
+import { isForAgent, LABELS, line, type News, readNews, STATUSES, wrongBody, wrongFound, wrongOrder, wrongTitle, wrongToBuild, wrongToFinish, wrongUpdate } from "./rules.ts";
 
 const answer = (text: string) => ({ content: [{ type: "text" as const, text }], details: {} });
 
@@ -101,13 +101,13 @@ function mainTools(pi: ExtensionAPI): void {
 	pi.registerTool({
 		name: "ticket_refine",
 		label: "Refine a ticket",
-		description: "Write the text of a ticket and move it to Refine, where the user reads it. At most 300 words: what to do, the settings, what is expected.",
+		description: "Write the text of a ticket and move it to Refine, where the user reads it. At most 300 words: what to do, the settings, what is expected. waits_for has the tickets that must be built first, empty when there are none.",
 		promptSnippet: "Write a ticket for the user to read",
-		parameters: Type.Object({ number: Type.Integer(), label: StringEnum(LABELS), body: Type.String() }),
-		async execute(_id, { number, label, body }) {
-			refuse(wrongBody(body));
+		parameters: Type.Object({ number: Type.Integer(), label: StringEnum(LABELS), body: Type.String(), waits_for: Type.Array(Type.Integer()) }),
+		async execute(_id, { number, label, body, waits_for }) {
+			refuse(wrongBody(body) ?? wrongOrder(number, waits_for, await openTickets()));
 			await checkAccount();
-			await writeTicket(number, body.trim(), label);
+			await writeTicket(number, body.trim(), label, waits_for);
 			return answer(`#${number} is in Refine.`);
 		},
 	});
