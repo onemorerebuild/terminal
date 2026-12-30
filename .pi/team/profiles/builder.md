@@ -1,7 +1,7 @@
 ---
 name: builder
 model: anthropic/claude-sonnet-5-6:medium
-tools: read, bash, edit, write, ls, find, grep, codemode, mcp__*, ticket_update, ticket_found
+tools: read, bash, edit, write, ls, find, grep, codemode, mcp__*, ticket_update, ticket_found, ticket_log, ticket_log_read
 skills:
 ---
 # Your step: build
