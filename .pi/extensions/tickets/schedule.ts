@@ -13,25 +13,28 @@ const named = (numbers: number[]) => numbers.map((number) => `#${number}`).join(
 
 /** The refiner, then the planner, and only then the user hears that there is something to read. */
 export async function runRound(numbers: number[], { refine, plan, tickets, tell, refineLog }: Round): Promise<void> {
-	const inColumn = async (column: string) =>
-		(await tickets()).filter(({ number, status }) => status === column && numbers.includes(number)).map(({ number }) => number);
+	const inColumn = async (column: string) => (await tickets()).filter(({ status }) => status === column).map(({ number }) => number);
+	const before = await inColumn("Refined");
+	const toRead = async () => (await inColumn("Refined")).filter((number) => !before.includes(number));
+	let stopped = false;
 	try {
 		await refine();
-		const left = await inColumn("Next");
+		const left = (await inColumn("Next")).filter((number) => numbers.includes(number));
 		if (left.length) throw new Error(`${named(left)} did not get to Refined`);
 	} catch (error) {
+		stopped = true;
 		console.error(error);
 		// No tickets, so that it stays in the queue until the user heard it.
 		tell("stopped", `The refiner stopped: ${(error as Error).message}. The rest goes along with the next round, see ${refineLog}.`);
 	}
-	if (!(await inColumn("Refined")).length) return;
+	if (stopped && !(await toRead()).length) return;
 	try {
 		await plan();
 	} catch (error) {
 		console.error(error);
 		tell("stopped", `The planner stopped: ${(error as Error).message}. The order is not checked.`);
 	}
-	const ready = await inColumn("Refined");
+	const ready = await toRead();
 	if (ready.length) tell("approve", `Ready to read in Refined: ${named(ready)}`, ready);
 }
 

@@ -857,11 +857,14 @@ test("a ticket that goes back to Next starts a new round, also when no window sa
 });
 
 async function roundOf(statusAfterRefiner: string[], planner: () => void = () => {}) {
-	const tickets = statusAfterRefiner.map((status, index) => ({ number: index + 1, status }));
+	let tickets = statusAfterRefiner.map((_status, index) => ({ number: index + 1, status: "Next" }));
 	const happened: string[] = [];
 	const queue = queueWith();
 	await runRound(tickets.map(({ number }) => number), {
-		refine: async () => void happened.push("refiner"),
+		refine: async () => {
+			happened.push("refiner");
+			tickets = statusAfterRefiner.map((status, index) => ({ number: index + 1, status }));
+		},
 		plan: async () => {
 			happened.push("planner");
 			planner();
@@ -888,6 +891,27 @@ test("the message that a round is ready comes once, after the planner", async (c
 		throw new Error("no model");
 	});
 	assert.deepEqual(stopped.happened, ["refiner", "planner", "stopped", "approve"]);
+});
+
+test("what the refiner made itself is ready to read too, and what was in Refined already is not told again", async () => {
+	const told: string[] = [];
+	let tickets = [{ number: 1, status: "Next" }, { number: 2, status: "Refined" }];
+	const round = {
+		plan: async () => void told.push("planner"),
+		tickets: async () => tickets,
+		refineLog: "refine.log",
+		tell: (_kind: string, text: string) => void told.push(text),
+	};
+	await runRound([1], {
+		...round,
+		refine: async () => void (tickets = [{ number: 1, status: "Refined" }, { number: 2, status: "Refined" }, { number: 3, status: "Refined" }]),
+	});
+	assert.deepEqual(told, ["planner", "Ready to read in Refined: #1, #3"]);
+
+	told.length = 0;
+	tickets = [{ number: 1, status: "Next" }, { number: 2, status: "Refined" }];
+	await runRound([1], { ...round, refine: async () => void (tickets = [{ number: 2, status: "Refined" }]) });
+	assert.deepEqual(told, ["planner"]);
 });
 
 /** pi gives these packages to an extension, a test does not have them. */
