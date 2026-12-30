@@ -523,6 +523,36 @@ fn modified_keys_are_plain_until_the_program_asks_for_more() {
 }
 
 #[test]
+fn ctrl_i_and_ctrl_m_are_tab_and_enter_until_the_program_asks_for_more() {
+    let mut vt = Vt::new(
+        3,
+        20,
+        THEME,
+        SCROLLBACK,
+        channel().0,
+        no_clipboard(),
+        no_alerts(),
+    )
+    .unwrap();
+    let control = |key: &str| KeyPress {
+        key: key.into(),
+        control: true,
+        ..KeyPress::default()
+    };
+
+    assert_eq!(encode(&vt, &control("i")), b"\t");
+    assert_eq!(encode(&vt, &control("m")), b"\r");
+
+    vt.write(b"\x1b[>4;2m");
+    assert_eq!(encode(&vt, &control("i")), b"\x1b[27;5;105~");
+    assert_eq!(encode(&vt, &control("m")), b"\x1b[27;5;109~");
+
+    vt.write(b"\x1b[>4;0m\x1b[>1u");
+    assert_eq!(encode(&vt, &control("i")), b"\x1b[105;5u");
+    assert_eq!(encode(&vt, &control("m")), b"\x1b[109;5u");
+}
+
+#[test]
 fn arrows_follow_the_mode_of_the_program() {
     let mut vt = Vt::new(
         3,

@@ -105,6 +105,18 @@ impl Keyboard {
 // Without the newer codes, only the combinations with an old code keep shift or ctrl.
 fn without_unknown_modifiers(press: &KeyPress) -> KeyPress {
     let mut plain = press.clone();
+    let only_control = press.control && !press.alt && !press.shift && !press.platform;
+    let same_key = match press.key.as_str() {
+        "i" if only_control => Some("tab"),
+        "m" if only_control => Some("enter"),
+        _ => None,
+    };
+    if let Some(key) = same_key {
+        return KeyPress {
+            key: key.into(),
+            ..KeyPress::default()
+        };
+    }
     match press.key.as_str() {
         "enter" | "escape" => (plain.shift, plain.control) = (false, false),
         "tab" => (plain.shift, plain.control) = (press.shift && !press.alt, false),
