@@ -2,6 +2,7 @@
 name: researcher
 tools: read, bash, grep, find, ls, codemode, mcp__degoog__*, research_handover
 skills: research
+starts_with:
 ---
 # Your work
 

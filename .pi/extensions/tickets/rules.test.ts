@@ -12,7 +12,7 @@ import { ALL_CHANGES, handoverText, wrongHandover, columnId, commentsText, ticke
 import { startHost } from "./host.ts";
 import { buildAndReview, builderPrompt, buildUntilRight, featureReviewPrompt, newLoop, reviewPrompt, unreliableTests, useAnswer, waitFor, type Loop } from "./loop.ts";
 import { answerOf, mistakesIn, testsIn, type Answer, type RedAnswer, type Waiting } from "./ci.ts";
-import { addLine, addScriptLine, closedQuestions, gitStatus, linesOf, openQuestions, readLog, showLines, type Draft, type Source } from "./progress.ts";
+import { addLine, addScriptLine, closedQuestions, giveAtStart, gitStatus, linesOf, openQuestions, readLog, showLines, type Draft, type Source } from "./progress.ts";
 import { agentArgs, BUILD_PROMPT, readNamedProfile, readProfile, toolProblemIn, withSkills, wrongTools } from "./profiles.ts";
 import { addAgain, changeQueue, finish, offer, passedOver, put, putRefused, readQueue, rememberLookedAt, settle, startKeeping, startRound, takeFirst, withTickets, type Moment, type Queue } from "./queue.ts";
 import { keepBusy, oneAtATime, runRound, startAgainOnce } from "./schedule.ts";
@@ -625,7 +625,7 @@ test("work with the same name runs one after another, also after one that fails"
 	assert.deepEqual(order, ["start a", "start c", "end c", "end a", "start b", "end b"]);
 });
 
-const profileText = (name: string) => `---\nname: ${name}\ntools: read, bash\nskills:\n---\nI am the ${name}.\n`;
+const profileText = (name: string) => `---\nname: ${name}\ntools: read, bash\nskills:\nstarts_with:\n---\nI am the ${name}.\n`;
 
 function team(context: TestContext, files: Record<string, string> = {}) {
 	const root = fs.mkdtempSync(path.join(os.tmpdir(), "tickets-"));
@@ -646,7 +646,7 @@ function team(context: TestContext, files: Record<string, string> = {}) {
 
 test("a profile is read, and the text for everyone comes first", (context) => {
 	assert.deepEqual(readProfile(team(context), "build"), {
-		name: "builder", tools: ["read", "bash"], skills: [], text: "For everyone.\n\nI am the builder.",
+		name: "builder", tools: ["read", "bash"], skills: [], startsWith: [], text: "For everyone.\n\nI am the builder.",
 	});
 });
 
@@ -657,9 +657,10 @@ test("another profile in the settings does the step", (context) => {
 
 test("a missing part, and an unknown skill, are an error that names it", (context) => {
 	const refused = (file: string, reason: RegExp) => assert.throws(() => readProfile(team(context, { "profiles/builder.md": file }), "build"), reason);
-	for (const part of ["name", "tools", "skills"]) refused(profileText("builder").replace(new RegExp(`^${part}:.*\n`, "m"), ""), new RegExp(`has no ${part}`));
+	for (const part of ["name", "tools", "skills", "starts_with"]) refused(profileText("builder").replace(new RegExp(`^${part}:.*\n`, "m"), ""), new RegExp(`has no ${part}`));
 	refused(profileText("builder").replace("I am the builder.", ""), /has no text/);
 	refused(profileText("builder").replace("skills:", "skills: tmux"), /the skill tmux/);
+	refused(profileText("builder").replace("starts_with:", "starts_with: status"), /the kind status/);
 	assert.throws(() => readProfile(team(context), "review"), /step review/);
 	assert.throws(() => readProfile(team(context, { "settings.json": '{"steps":{"build":"ghost"}}' }), "build"), /ghost\.md/);
 });
@@ -1584,6 +1585,51 @@ test("a question of a ticket shows that it is closed, also when a line of anothe
 	assert.doesNotMatch(showLines(linesOf(readLog(log), 1)), /closed by/);
 	addLine(log, { ...draft, ticket: 2, closes: 1 }, source);
 	assert.match(showLines(linesOf(readLog(log), 1)), /\(closed by 2\)/);
+});
+
+/** What an agent with this profile gets with its first turn, in a session that has these entries. */
+async function givenAtStart(log: string, profile: string, ticket?: number, ...entries: string[]): Promise<string | undefined> {
+	let start!: (event: object, ctx: object) => Promise<{ message: { content: string } } | undefined>;
+	const { startsWith } = readNamedProfile(path.resolve(import.meta.dirname, "../../.."), profile);
+	giveAtStart({ on: (_event: string, handler: typeof start) => (start = handler) } as any, log, () => startsWith, ticket);
+	const given = await start({}, { sessionManager: { getEntries: () => entries.map((type) => ({ type })) } });
+	return given?.message.content;
+}
+
+function logOfTwoTickets(context: TestContext): string {
+	const log = newLog(context);
+	for (const ticket of [1, 2])
+		for (const kind of ["decided", "chosen", "found", "question"])
+			addLine(log, { ...draft, ticket, kind, words: `${kind} of ${ticket}`, ...(kind === "decided" && { quote: "Use tabs" }) }, source);
+	return log;
+}
+
+const linesGiven = (text?: string) => text!.split("\n").slice(1);
+
+test("an agent gets only the kinds of its profile, and with a ticket only the lines of that ticket", async (context) => {
+	const log = logOfTwoTickets(context);
+	for (const profile of ["builder", "reviewer"])
+		assert.deepEqual(linesGiven(await givenAtStart(log, profile, 2)), ["5. #2 decided: decided of 2", "6. #2 chosen: chosen of 2"]);
+	assert.deepEqual(linesGiven(await givenAtStart(log, "host")), ["4. #1 question: question of 1", "8. #2 question: question of 2"]);
+});
+
+test("the first line tells to ask for the rest, and that the text of the ticket goes first", async (context) => {
+	const [first] = (await givenAtStart(logOfTwoTickets(context), "builder", 1))!.split("\n");
+	assert.match(first, /text of a ticket goes before.*ticket_log_read/);
+});
+
+test("what is closed is not given", async (context) => {
+	const log = logOfTwoTickets(context);
+	addLine(log, { ...draft, ticket: 2, closes: 4 }, source);
+	assert.deepEqual(linesGiven(await givenAtStart(log, "host")), ["8. #2 question: question of 2"]);
+});
+
+test("without open lines nothing is added, and a session that goes on gets nothing again", async (context) => {
+	assert.equal(await givenAtStart(newLog(context), "host"), undefined);
+	const log = logOfTwoTickets(context);
+	assert.equal(await givenAtStart(log, "builder", 3), undefined);
+	assert.equal(await givenAtStart(log, "planner"), undefined);
+	assert.equal(await givenAtStart(log, "host", undefined, "message"), undefined);
 });
 
 test("git is asked where a ticket is, at that moment", async (context) => {

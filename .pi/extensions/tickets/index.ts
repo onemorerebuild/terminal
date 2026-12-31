@@ -5,7 +5,7 @@ import { StringEnum } from "@earendil-works/pi-ai";
 import { SessionManager, type ExtensionAPI, type ExtensionCommandContext, type SessionEntry } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
 import { checkAccount, closeAsSame, git, isAlive, isTaken, keepLock, lock, logs, move, newBug, newTicket, nextMilestone, openTickets, placeInColumn, progressLog, progressOf, project, putUnder, queueFile, readTicket, refineLock, report, root, sendBack, setDifficulty, setWaits, signal, tell, tidy, trees, waitingTickets, writeTicket, writeBody } from "./github.ts";
-import { addLine, closedQuestions, gitStatus, LINE_KINDS, linesOf, type Message, openQuestions, readLog, showLines } from "./progress.ts";
+import { addLine, closedQuestions, giveAtStart, gitStatus, LINE_KINDS, linesOf, type Message, openQuestions, readLog, showLines } from "./progress.ts";
 import { addAgain, changeQueue, finish, listQueue, offer, put, putRefused, readQueue, rememberLookedAt, settle, startKeeping, startRound, takeFirst, withTickets, type Item } from "./queue.ts";
 import { approvedFeatures, commentsText, explain, fill, FOR_LATER, hasQuestion, LABELS, line, list, type News, outsiderNote, PLACES_TO_PROPOSE, proposalText, readNews, refused, STATUSES, toApprove, hasWorkForChain, toRefine, wrongBack, wrongClose, wrongDelivery, wrongFound, wrongKeptText, wrongNew, wrongOrder, wrongParts, wrongPlace, wrongToKeep, wrongToPlan, wrongUpdate, wrongWaits, WEIGHTS, findingsText, isSerious, wrongResult, withAnswer, wrongAnswer } from "./rules.ts";
 import { wrongTools, readNamedProfile } from "./profiles.ts";
@@ -606,9 +606,15 @@ function messages(pi: ExtensionAPI): void {
 	});
 }
 
+const openAtStart = (pi: ExtensionAPI, profile: string, ticket?: number) =>
+	giveAtStart(pi, progressLog, () => readNamedProfile(root, profile).startsWith, ticket);
+
 export default function (pi: ExtensionAPI) {
 	// Only the agents that the ticket tools start have a role, the session of the user has none.
-	if (process.env.TICKET_ROLE) stopCommands(pi);
+	if (process.env.TICKET_ROLE) {
+		stopCommands(pi);
+		openAtStart(pi, process.env.TICKET_PROFILE!, Number(process.env.TICKET) || undefined);
+	}
 	if (process.env.TICKET_ROLE === "research") {
 		checkTools(pi, process.env.TICKET_TOOLS?.split(",") ?? []);
 		return handoverTool(pi, process.env.RESEARCH_HANDOVER!);
@@ -643,6 +649,7 @@ export default function (pi: ExtensionAPI) {
 	// The session of a builder opens in its worktree, and what is built there can be broken.
 	if (path.dirname(root) === trees) return;
 	startHost(pi, readNamedProfile(root, "host"), process.argv, () => {
+		openAtStart(pi, "host");
 		refiningTools(pi);
 		answerTool(pi);
 		logTools(pi);
