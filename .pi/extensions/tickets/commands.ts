@@ -8,19 +8,35 @@ const NO_SCREEN = "Use `hidden <command>`";
 
 /** Quoted text stays one word, so a search for one of the commands is not that command. */
 function commandsIn(script: string): string[][] {
-	// A here-document is text for a file or a program, not commands.
-	const code = script.replace(/(?<!<)<<(?!<)-?[ \t]*(["']?)(\w+)\1(.*)\n(?:[\s\S]*?\n)??[ \t]*\2(?=\n|$)/g, "$3");
-	const parts = code.match(/\\[\s\S]|'[^']*'|"(?:\\[\s\S]|[^"\\])*"|(?<![^\s;&|()])#.*|[;&|()`\n]|[ \t]+|[^\\'" \t;&|()`\n]+|./g) ?? [];
+	// A here-document is text for a file or a program, only a shell runs it.
+	const code = script.replace(/(?<!<)<<(?!<)-?[ \t]*(["']?)\\?([\w-]+)\1(.*)\n((?:[\s\S]*?\n)??)[ \t]*\2(?=\n|$)/g, (_all, _quote, _end, rest, text, at) =>
+		/(?:^|[\s;&|(/])(?:ba|z)?sh(?:[ \t]+-\S+)*[ \t]*$/.test(script.slice(0, at)) ? `${rest}\n${text}` : rest,
+	);
+	const parts = code.match(/\\[\s\S]|'[^']*'|"(?:\\[\s\S]|[^"\\])*"|(?<![^\s;&|()])#.*|&>+|\d*[<>]+[&|]?|[;&|()`\n]|[ \t]+|[^\\'" \t;&|()<>`\n]+|./g) ?? [];
 	const commands: string[][] = [[]];
 	let word: string | undefined;
+	let isRedirect = false;
+	let depth = 0;
 	const endWord = () => {
-		if (word !== undefined) commands.at(-1)!.push(word);
+		if (word === undefined) return;
+		if (!isRedirect) commands.at(-1)!.push(word);
+		isRedirect = false;
 		word = undefined;
 	};
 	for (const part of parts) {
 		if (/^[;&|()`\n]$/.test(part)) {
 			endWord();
+			isRedirect = false;
+			if (part === "(") depth++;
+			// Without an opening one it ends a pattern of `case`.
+			else if (part === ")" && --depth < 0) {
+				depth = 0;
+				commands.pop();
+			}
 			commands.push([]);
+		} else if (/^(&>+|\d*[<>]+[&|]?)$/.test(part)) {
+			endWord();
+			isRedirect = true;
 		} else if (/^([ \t]+|\\\n|#.*)$/.test(part)) endWord();
 		else if (part.length > 1 && part.startsWith('"')) {
 			const text = part.slice(1, -1);
@@ -61,7 +77,7 @@ function isPush(args: string[]): boolean {
 }
 
 function runsTerminal(args: string[]): boolean {
-	const own = args.includes("--") ? args.slice(0, args.indexOf("--")) : args;
+	const own = (args.includes("--") ? args.slice(0, args.indexOf("--")) : args).flatMap((arg) => arg.split("="));
 	const [command] = own.filter((arg) => !/^[-+]/.test(arg));
 	if ((command !== "run" && command !== "r") || own.includes("--example")) return false;
 	const named = own.findIndex((arg) => ["-p", "--package", "--bin"].includes(arg));

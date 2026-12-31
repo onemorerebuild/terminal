@@ -997,7 +997,9 @@ test("what the refiner made itself is ready to read too, and what was in Refined
 /** pi gives these packages to an extension, a test does not have them. */
 const PI_PACKAGES = `data:text/javascript,const any = new Proxy(() => any, { get: () => any }); export { any as StringEnum, any as Type, any as SessionManager };`;
 
-async function toolsOfRole(context: TestContext, env: Record<string, string>): Promise<string[]> {
+type OnCall = (event: object) => Promise<{ reason: string } | undefined>;
+
+async function startRole(context: TestContext, env: Record<string, string>): Promise<{ names: string[]; onCall: OnCall[] }> {
 	const hooks = registerHooks({
 		resolve: (name, from, next) => (name === "typebox" || name.startsWith("@earendil-works/") ? { url: PI_PACKAGES, shortCircuit: true } : next(name, from)),
 	});
@@ -1009,8 +1011,19 @@ async function toolsOfRole(context: TestContext, env: Record<string, string>): P
 	process.env = { ...before, TICKET: "", TICKET_ROLE: "", ...env };
 	const { default: extension } = await import("./index.ts");
 	const names: string[] = [];
-	extension({ registerTool: ({ name }: { name: string }) => names.push(name), on: () => {}, getAllTools: () => [] } as never);
-	return names;
+	const onCall: OnCall[] = [];
+	const on = (event: string, handler: OnCall) => void (event === "tool_call" && onCall.push(handler));
+	const any = () => {};
+	extension({ registerTool: ({ name }: { name: string }) => names.push(name), on, getAllTools: () => [], registerFlag: any, registerCommand: any, registerMessageRenderer: any } as never);
+	return { names, onCall };
+}
+
+const toolsOfRole = async (context: TestContext, env: Record<string, string>) => (await startRole(context, env)).names;
+
+/** Gives the reasons why the call is stopped. */
+async function callsOfRole(context: TestContext, env: Record<string, string>, call: object): Promise<string[]> {
+	const { onCall } = await startRole(context, env);
+	return (await Promise.all(onCall.map((handler) => handler(call)))).flatMap((stop) => (stop ? [stop.reason] : []));
 }
 
 test("the builder does not get the tools for refining, and the refiner cannot approve", async (context) => {
@@ -1614,7 +1627,7 @@ const insteadOfPush = "Commit, a script pushes it";
 const insteadOfScreen = "Use `hidden <command>`";
 
 test("an agent is told what to do instead of gh, alone and in a longer command", () => {
-	for (const script of ["gh issue list", "cd /tmp && gh pr create", "ls; /usr/bin/gh api x", "x=$(gh issue list)", 'echo "$(gh issue list)"', "true || GH_PAGER= gh pr list | head", "devenv shell -- gh issue list", "bash -lc 'gh issue list'", "timeout 60 gh run watch", "if true; then\n\tgh issue list\nfi", "cat <<EOF > a\ntext\nEOF\ngh issue list"])
+	for (const script of ["gh issue list", "cd /tmp && gh pr create", "ls; /usr/bin/gh api x", "x=$(gh issue list)", 'echo "$(gh issue list)"', "true || GH_PAGER= gh pr list | head", "devenv shell -- gh issue list", "bash -lc 'gh issue list'", "timeout 60 gh run watch", "if true; then\n\tgh issue list\nfi", "cat <<EOF > a\ntext\nEOF\ngh issue list", "gh>/tmp/list", "2>/dev/null gh issue list", "bash <<'EOF'\ngh issue list\nEOF", "case $x in\na) gh issue list;;\nesac"])
 		assert.equal(stopped(script), insteadOfGh, script);
 });
 
@@ -1644,8 +1657,20 @@ test("what only looks like one of these is not stopped", () => {
 		"cargo run -p vt --example dump",
 		"ls crates/terminal",
 		"cat > notes.md <<'EOF'\ngh issue list\nstart\nEOF\nls",
+		"cat > notes.md <<\\EOF\ngh issue list\nEOF",
+		"cat > notes.md <<'THE-END'\ngh issue list\nTHE-END",
+		"echo x > gh",
+		"case $1 in\nstart) echo;;\ngh) echo;;\nesac",
+		"cargo run --package=vt --example=dump",
 	])
 		assert.equal(stopped(script), undefined, script);
+});
+
+test("every agent of the ticket tools is stopped, the session of the user is not", async (context) => {
+	const push = { toolName: "bash", input: { command: "git push" } };
+	for (const role of ["build", "review", "feature", "refine", "plan", "research"])
+		assert.ok((await callsOfRole(context, { TICKET: "1", TICKET_ROLE: role }, push)).includes(insteadOfPush), role);
+	assert.ok(!(await callsOfRole(context, {}, push)).includes(insteadOfPush));
 });
 
 test("only the bash calls of an agent are stopped", async () => {
