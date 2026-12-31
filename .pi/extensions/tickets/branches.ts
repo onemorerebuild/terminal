@@ -20,13 +20,13 @@ export async function startOfTicket(repo: string, { feature, featureTitle }: { f
 export async function featureTree(repo: string, trees: string, branch: string): Promise<string> {
 	const tree = path.join(trees, branch.replace("/", "-"));
 	if (!fs.existsSync(tree)) await command("git", ["worktree", "add", "-q", tree, branch], repo);
-	// A full test that was cut off leaves the worktree beside the branch.
+	// A merge that was cut off leaves the worktree beside the branch.
 	await command("git", ["checkout", "-q", branch], tree);
 	return tree;
 }
 
 /**
- * Merges beside the branch of the feature, so that nothing starts from it before the full test. `keep` or `takeOut` ends it.
+ * Merges beside the branch of the feature, so that nothing starts from it before it is tested. `keep` or `takeOut` ends it.
  * When the two collide, the files that collide are given, and nothing is left to end.
  */
 export async function putIn(tree: string, feature: string, branch: string, message: string): Promise<string[]> {
@@ -44,8 +44,8 @@ export async function putIn(tree: string, feature: string, branch: string, messa
 	return [];
 }
 
-export async function keep(tree: string, feature: string): Promise<void> {
-	await command("git", ["checkout", "-q", "-B", feature], tree);
+export async function keep(tree: string, feature: string, commit = "HEAD"): Promise<void> {
+	await command("git", ["checkout", "-q", "-B", feature, commit], tree);
 }
 
 export async function takeOut(tree: string, feature: string): Promise<void> {

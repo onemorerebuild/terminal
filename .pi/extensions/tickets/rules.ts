@@ -1,3 +1,5 @@
+import type { Answer } from "./ci.ts";
+
 export const STATUSES = ["Ideas", "Backlog", "Next", "Refined", "Approved", "Building", "Testing", "Done"] as const;
 export type Status = (typeof STATUSES)[number];
 
@@ -6,7 +8,7 @@ export const FOR_LATER = ["Ideas", "Backlog"] as const;
 
 export const LABELS = ["pty", "vt", "window", "settings", "core", "tools", "docs"] as const;
 
-export type Ticket = { number: number; title: string; status: string; label: string; type: string; author: string; difficulty?: string; hasText: boolean; blockers: number[]; feature?: number; featureBlockers?: number[]; isFeature?: boolean; built?: boolean } & FeatureState;
+export type Ticket = { number: number; title: string; status: string; label: string; type: string; author: string; difficulty?: string; hasText: boolean; blockers: number[]; feature?: number; featureBlockers?: number[]; isFeature?: boolean; built?: boolean; atCi?: boolean } & FeatureState;
 
 /** What the delivery of a feature knows about a ticket under it. */
 type FeatureState = { feel?: boolean; holds?: boolean; asked?: boolean; featureStopped?: boolean };
@@ -331,16 +333,20 @@ export function toDeliver(tickets: Ticket[]): number[] {
 	});
 }
 
-export type Job = { number: number; review: boolean };
+export type Job = { number: number; review: boolean; answer?: Answer };
 
-/** What starts now: a place is for one agent, builder or reviewer. A review that waits goes before a new build. */
-export function nextJobs(waiting: Ticket[], all: Ticket[], us: string, busy: number[], atOnce: number): Job[] {
+/** What starts now: a place is for one agent, builder or reviewer. What is further goes before a new build. */
+export function nextJobs(waiting: Ticket[], all: Ticket[], us: string, busy: number[], atOnce: number, answered: Job[] = []): Job[] {
 	const reviews = toDeliver(all).map((number) => ({ number, review: true }));
 	const builds = toBuild(waiting, us)
 		.filter((number) => mayStart(waiting.find((ticket) => ticket.number === number)!, all, us))
 		.map((number) => ({ number, review: false }));
-	return [...reviews, ...builds].filter(({ number }) => !busy.includes(number)).slice(0, Math.max(0, atOnce - busy.length));
+	return [...reviews, ...answered, ...builds].filter(({ number }) => !busy.includes(number)).slice(0, Math.max(0, atOnce - busy.length));
 }
+
+/** Also what waited when pi was closed. */
+export const hasWorkForChain = (waiting: Ticket[], all: Ticket[], us: string) =>
+	!!toBuild(waiting, us).length || !!toDeliver(all).length || waiting.some((ticket) => ticket.atCi);
 
 export type Delivery = { tickets: number[]; closesFeature: boolean };
 

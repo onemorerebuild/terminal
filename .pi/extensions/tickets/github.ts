@@ -6,6 +6,7 @@ import { promisify } from "node:util";
 import { AGENT_MARK, type Comment, columnId, type Delivery, type Filled, type Finding, folderName, hasText, type News, orderChanges, section, type Status, type Ticket, ticketFile } from "./rules.ts";
 import { ticketTemplate } from "./templates.ts";
 import type { Loop } from "./loop.ts";
+import type { Run, Waiting } from "./ci.ts";
 
 /** The only place that says who the agents are on GitHub. */
 export const project = {
@@ -133,6 +134,15 @@ function labelsOf(issue: any): { label: string; difficulty?: string } {
 	};
 }
 
+export async function runOf({ commit, branch }: Waiting): Promise<Run | undefined> {
+	const of = ["--workflow", "test.yml", "--event", "push", "--branch", branch, "--commit", commit];
+	return JSON.parse(await gh("run", "list", "-R", REPO, ...of, "--limit", "1", "--json", "databaseId,status,conclusion,attempt"))[0];
+}
+
+export const logOfRun = (run: number) => gh("run", "view", String(run), "-R", REPO, "--log-failed");
+
+export const runAgain = (run: number) => gh("run", "rerun", String(run), "-R", REPO);
+
 export async function openTickets(): Promise<Ticket[]> {
 	const data = await query(
 		`{ repository(owner: "${project.owner}", name: "${project.repo}") { issues(states: OPEN, first: 100, orderBy: { field: CREATED_AT, direction: ASC }) {
@@ -149,6 +159,7 @@ export async function openTickets(): Promise<Ticket[]> {
 		...featureOf(issue),
 		status: card(issue)?.fieldValueByName?.name ?? "-",
 		built: card(issue)?.fieldValueByName?.name === "Building" && !!progressOf(issue.number).built,
+		atCi: card(issue)?.fieldValueByName?.name === "Building" && !!progressOf(issue.number).ci && !progressOf(issue.number).problem,
 		feel: !!section(issue.body, "Feel first"),
 		...deliveryStateOf(issue.number, issue.parent?.number),
 	}));
@@ -345,7 +356,7 @@ export async function writeTicket(number: number, body: string, label: string, d
 	await move(number, "Refined");
 }
 
-export type Progress = { comment?: number; branch?: string; build?: string; review?: string; built?: boolean; order?: string; problem?: string; last?: string; result?: Filled[]; found?: Finding[]; question?: string; loop?: Loop; deliver?: boolean; holds?: number[]; delivery?: Delivery };
+export type Progress = { comment?: number; branch?: string; build?: string; review?: string; built?: boolean; order?: string; problem?: string; last?: string; result?: Filled[]; found?: Finding[]; question?: string; loop?: Loop; ci?: Waiting; deliver?: boolean; holds?: number[]; delivery?: Delivery };
 
 export const progressOf = (number: number): Progress => {
 	const file = path.join(logs, `${number}.json`);
