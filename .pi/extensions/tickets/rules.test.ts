@@ -8,14 +8,15 @@ import { test, type TestContext } from "node:test";
 import { stopCommands, stopped } from "./commands.ts";
 import { changedBy, featureTree, keep, putIn, startOfTicket, takeOut } from "./branches.ts";
 import { command, commentOf } from "./github.ts";
-import { handoverText, wrongHandover, columnId, commentsText, ticketFile, deliveryOf, nextJobs, explain, featureText, fill, folderName, line, list, mayStart, orderChanges, readNews, readTemplate, section, toApprove, toBuild, toDeliver, toRefine, wrongClose, hasQuestion, type Ticket, wrongBody, wrongDelivery, wrongFound, wrongNew, wrongOrder, wrongParts, wrongTitle, wrongToBuild, wrongUpdate, hasText, refused, resultWithoutReview, wrongBack, wrongPlace, wrongToPlan, wrongWaits, ticketOfFinding, wrongResult, isSerious, type Finding, withAnswer, wrongAnswer } from "./rules.ts";
+import { handoverText, wrongHandover, columnId, commentsText, ticketFile, deliveryOf, nextJobs, explain, featureText, fill, folderName, line, list, mayStart, orderChanges, readNews, readTemplate, section, toApprove, toBuild, toDeliver, toRefine, wrongClose, hasQuestion, type Ticket, wrongBody, wrongDelivery, wrongFound, wrongNew, wrongOrder, wrongParts, wrongTitle, wrongToBuild, wrongUpdate, hasText, refused, resultWithoutReview, wrongBack, wrongPlace, wrongToPlan, wrongWaits, ticketOfFinding, wrongResult, isSerious, type Finding, withAnswer, wrongAnswer, hasWorkForChain } from "./rules.ts";
 import { startHost } from "./host.ts";
-import { buildAndReview, builderPrompt, featureReviewPrompt, newLoop, reviewPrompt, type Loop } from "./loop.ts";
+import { buildAndReview, builderPrompt, featureReviewPrompt, newLoop, reviewPrompt, useAnswer, waitFor, type Loop } from "./loop.ts";
+import { answerOf, mistakesIn, type Answer, type Waiting } from "./ci.ts";
 import { addLine, closedQuestions, gitStatus, linesOf, openQuestions, readLog, showLines, type Draft, type Source } from "./progress.ts";
 import { agentArgs, BUILD_PROMPT, readNamedProfile, readProfile, toolProblemIn, withSkills, wrongTools } from "./profiles.ts";
 import { addAgain, changeQueue, finish, offer, put, putRefused, readQueue, settle, startRound, takeFirst, type Moment, type Queue } from "./queue.ts";
 import { keepBusy, oneAtATime, runRound } from "./schedule.ts";
-import { agentsAtOnce, difficultyModels, difficultyNames, featureReviewModel, featureTemplate, pullRequestTemplate, queueTimes, refineAfterMinutes, ticketTemplate, oneHigher } from "./templates.ts";
+import { agentsAtOnce, difficultyModels, difficultyNames, featureReviewModel, featureTemplate, pullRequestTemplate, redBeforeNewBuilder, queueTimes, refineAfterMinutes, ticketTemplate, oneHigher } from "./templates.ts";
 
 test("a good text is not refused", () => {
 	assert.equal(wrongUpdate("Tabs open and close."), undefined);
@@ -1495,19 +1496,210 @@ test("the line of a ticket has its difficulty", () => {
 
 const finding = (weight: Finding["weight"], wrong = "It stops"): Finding => ({ weight, wrong, where: "a.rs:1", seen: "a test fails", should: "It goes on.", pitfall: "new" });
 
-/** Runs the loop with reviews that find what is given, and tells the steps it took. */
+const green: Answer = { run: 7, attempt: 1, kind: "green" };
+const red: Answer = { run: 7, attempt: 1, kind: "red", mistakes: "error: it does not compile" };
+const broken: Answer = { run: 7, attempt: 1, kind: "broken" };
+const pushed: Waiting = { commit: "abc", branch: "ticket/1-a" };
+const intoFeature: Waiting = { ...pushed, into: { feature: "feature/10-splits", commit: "def" } };
+
+/** Runs the loop with a CI that is green and reviews that find what is given, and tells the steps it took. */
 async function looped(reviews: Finding[][], loop: Loop = newLoop()) {
 	const steps: string[] = [];
-	const outcome = await buildAndReview(loop, {
-		build: async () => void steps.push(loop.harder ? "harder builder" : "builder"),
-		review: async () => {
-			steps.push("review");
-			return reviews.shift()!;
-		},
-		save: async () => {},
-	});
+	const go = () =>
+		buildAndReview(loop, {
+			build: async () => void steps.push(loop.harder ? "harder builder" : "builder"),
+			review: async () => {
+				steps.push("review");
+				return reviews.shift()!;
+			},
+			save: async () => {},
+		});
+	let outcome = await go();
+	for (; outcome === "ci"; outcome = await go()) useAnswer(loop, pushed, green, 3);
 	return { outcome, steps, loop };
 }
+
+test("the reviewer does not start before CI is green", async () => {
+	const steps: string[] = [];
+	const loop = newLoop();
+	const work = { build: async () => void steps.push("builder"), review: async () => (steps.push("review"), []), save: async () => {} };
+	assert.equal(await buildAndReview(loop, work), "ci");
+	assert.deepEqual(steps, ["builder"]);
+	assert.equal(useAnswer(loop, pushed, green, 3).next, "green");
+	assert.equal(await buildAndReview(loop, work), "good");
+	assert.deepEqual(steps, ["builder", "review"]);
+});
+
+test("red goes back to the builder, after three times to a new one, and after three more to the user", () => {
+	const loop = newLoop();
+	const next = () => [useAnswer(loop, pushed, red, 3).next, !!loop.harder];
+	assert.deepEqual([next(), next()], [["red", false], ["red", false]]);
+	assert.deepEqual(next(), ["red", true]);
+	assert.deepEqual([next(), next(), next()], [["red", true], ["red", true], ["choose", true]]);
+	// After the user chose, one more red stops again.
+	assert.deepEqual(next(), ["choose", true]);
+});
+
+test("green ends the row of red ones", () => {
+	const loop = newLoop();
+	for (const answer of [red, red, green, red, red]) useAnswer(loop, pushed, answer, 3);
+	assert.equal(loop.harder, undefined);
+});
+
+test("red is no round of the reviewer, and the reviewer does not see it", async () => {
+	const loop = newLoop();
+	for (let time = 0; time < 3; time++) useAnswer(loop, pushed, red, 3);
+	assert.equal(loop.failed, 0);
+	assert.deepEqual(loop.found, []);
+	const { outcome, steps } = await looped([[finding("high")], []], loop);
+	assert.equal(outcome, "good");
+	assert.deepEqual(steps, ["harder builder", "review", "harder builder", "review"]);
+});
+
+test("the same builder gets only the mistakes of CI, a new one also the ticket and what was found", () => {
+	const loop = { ...newLoop(), open: [finding("high", "Found before")] };
+	useAnswer(loop, pushed, red, 3);
+	assert.equal(builderPrompt(loop, "main"), "CI is red. Solve this, and commit. TICKET.md can have changed.\n\nerror: it does not compile");
+	useAnswer(loop, pushed, red, 3);
+	useAnswer(loop, pushed, red, 3);
+	assert.match(builderPrompt(loop, "main"), /Build TICKET.*main\.\.HEAD.*does not compile.*Found before/s);
+});
+
+test("a commit that was red and did not change is tested again, its old answer does not count twice", async () => {
+	const loop = newLoop();
+	useAnswer(loop, pushed, red, 3);
+	assert.deepEqual(waitFor(loop, "new", pushed.branch), { waiting: { ...pushed, commit: "new" } });
+	const { waiting, again } = waitFor(loop, pushed.commit, pushed.branch);
+	assert.equal(again, red.run);
+	assert.equal(await answerOf(waiting, ciOf("failure", "---- a stdout ----")), undefined);
+	assert.equal((await answerOf(waiting, ciOf("success", "", 2)))!.kind, "green");
+	useAnswer(loop, waiting, green, 3);
+	assert.equal(waitFor(loop, pushed.commit, pushed.branch).again, undefined);
+});
+
+test("red with the feature goes back to the builder to merge the feature", () => {
+	const loop = newLoop();
+	assert.equal(useAnswer(loop, intoFeature, red, 3).next, "red");
+	assert.equal(loop.comeBack!.wanted, "def");
+	assert.match(builderPrompt(loop, "feature/10-splits"), /red with your branch in feature\/10-splits\. Merge feature\/10-splits.*does not compile/s);
+});
+
+test("green with the feature needs no new review", () => {
+	const loop = newLoop();
+	assert.equal(useAnswer(loop, intoFeature, green, 3).next, "green");
+	assert.equal(loop.atReview, false);
+});
+
+test("CI itself is tried once more without an agent, then it stops for the user", () => {
+	const loop = newLoop();
+	const first = useAnswer(loop, pushed, broken, 3);
+	assert.deepEqual(first, { next: "retry", waiting: { ...pushed, used: 1, retried: true } });
+	assert.deepEqual(useAnswer(loop, first.waiting!, { ...broken, attempt: 2 }, 3), { next: "broken" });
+	assert.deepEqual(loop, newLoop());
+});
+
+test("how often CI is red before a new builder is a setting", () => {
+	assert.equal(redBeforeNewBuilder(project), 3);
+});
+
+const ciOf = (conclusion: string, log = "", attempt = 1, status = "completed") => ({
+	runOf: async () => ({ databaseId: 7, status, conclusion, attempt }),
+	logOf: async () => log,
+});
+
+test("an answer of CI is green, a mistake of the code, or CI itself", async () => {
+	assert.equal(await answerOf(pushed, ciOf("", "", 1, "in_progress")), undefined);
+	assert.equal(await answerOf(pushed, { ...ciOf(""), runOf: async () => undefined }), undefined);
+	assert.deepEqual(await answerOf(pushed, ciOf("success")), green);
+	assert.equal((await answerOf(pushed, ciOf("failure", "---- a stdout ----\ntest result: FAILED.")))!.kind, "red");
+	assert.equal((await answerOf(pushed, ciOf("failure", "error: unable to download 'https://cache.example': Couldn't resolve host")))!.kind, "broken");
+	assert.equal((await answerOf(pushed, ciOf("cancelled")))!.kind, "broken");
+	const withoutLog = { ...ciOf("failure"), logOf: () => Promise.reject(new Error("log not found")) };
+	assert.equal((await answerOf(pushed, withoutLog))!.kind, "broken");
+});
+
+test("a builder gets only the part of the log with the mistakes", () => {
+	const log = [
+		"• Running tests",
+		"     Compiling vt v0.1.0",
+		"  \x1b[1m\x1b[31merror[E0308]\x1b[0m: mismatched types",
+		"   --> crates/vt/src/lib.rs:3:5",
+		"  ",
+		"warning: unused import",
+		"  --> crates/vt/src/lib.rs:1:1",
+		"",
+		"error: could not compile `vt` (lib) due to 1 previous error",
+		"",
+		"running 2 tests",
+		"test tests::fine ... ok",
+		"---- tests::wraps stdout ----",
+		"",
+		"assertion failed",
+		"test result: FAILED. 1 passed; 1 failed",
+		"  ✔ a good one (1ms)",
+		"  ✖ failing tests:",
+		"  ✖ a bad one (1ms)",
+		"    AssertionError: 1 !== 2",
+		"✖ Running tests in 20s",
+		"Post job cleanup",
+	];
+	const mistakes = mistakesIn(log.map((line) => `devenv test\tRun devenv test\t2026-01-02T10:00:00.1Z ${line}`).join("\n"));
+	for (const wanted of [/mismatched types\n +--> crates/, /could not compile/, /tests::wraps.*assertion failed.*FAILED/s, /a bad one.*1 !== 2/s]) assert.match(mistakes, wanted);
+	assert.doesNotMatch(mistakes, /Compiling|warning|fine|a good one|cleanup|2026|\x1b/);
+});
+
+test("a builder gets why a test crashed", () => {
+	const log = ["error: test failed, to rerun pass `-p pty --lib`", "", "Caused by:", "  process didn't exit successfully (signal: 6, SIGABRT)", "✖ Tests failed :("];
+	assert.match(mistakesIn(log.join("\n")), /test failed.*SIGABRT/s);
+});
+
+test("after a restart the watching goes on, and an answer is used once", async (context) => {
+	const folder = fs.mkdtempSync(path.join(os.tmpdir(), "tickets-"));
+	context.after(() => fs.rmSync(folder, { recursive: true }));
+	const file = path.join(folder, "1.json");
+	const save = (waiting?: Waiting) => fs.writeFileSync(file, JSON.stringify({ ci: waiting }));
+	const read = (): { ci?: Waiting } => JSON.parse(fs.readFileSync(file, "utf8"));
+	save(pushed);
+	const ticket = approved(1, [], { status: "Building", atCi: !!read().ci });
+	assert.equal(hasWorkForChain([ticket], [ticket], "me"), true);
+	assert.equal(hasWorkForChain([{ ...ticket, atCi: false }], [ticket], "me"), false);
+
+	const made = ciOf("failure");
+	const answer = (await answerOf(read().ci!, made))!;
+	save(useAnswer(newLoop(), read().ci!, answer, 3).waiting);
+	// CI still shows the try that was used, until the new one starts.
+	assert.equal(await answerOf(read().ci!, made), undefined);
+	save(useAnswer(newLoop(), read().ci!, (await answerOf(read().ci!, ciOf("success", "", 2)))!, 3).waiting);
+	assert.equal(read().ci, undefined);
+});
+
+test("what CI answered goes before a new build, and counts for the limit", () => {
+	const answered = [{ number: 5, review: false, answer: green }];
+	assert.deepEqual(nextJobs([approved(1), approved(2)], [], "me", [], 2, answered), [...answered, { number: 1, review: false }]);
+	assert.deepEqual(nextJobs([], [], "me", [8, 9], 2, answered), []);
+});
+
+test("the next ticket starts while CI tests, and it goes on until CI has answered", async () => {
+	const ran: number[] = [];
+	let atCi: number[] = [];
+	let looks = 0;
+	await keepBusy(
+		async (busy) => {
+			if (!ran.length) return nextJobs([approved(1), approved(2)], [], "me", busy, 1);
+			if (ran.length === 1) return [{ number: 2, review: false }];
+			// CI answers the first one on a later look.
+			if (++looks < 3 || !atCi.length) return [];
+			return [{ number: atCi.shift()!, review: false, answer: green }];
+		},
+		async ({ number, answer }) => {
+			ran.push(number);
+			if (!answer && number === 1) atCi = [1];
+		},
+		1,
+		() => atCi.length > 0,
+	);
+	assert.deepEqual(ran, [1, 2, 1]);
+});
 
 test("good the first time goes on after one review", async () => {
 	const { outcome, steps } = await looped([[]]);
