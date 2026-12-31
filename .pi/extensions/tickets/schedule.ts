@@ -55,6 +55,16 @@ export async function keepBusy(due: (busy: number[]) => Promise<Job[]>, run: (jo
 	}
 }
 
+/** An agent that stopped halfway is started again once. */
+export async function startAgainOnce(start: () => Promise<void>, stoppedHalfway: (error: unknown) => Promise<void>): Promise<void> {
+	try {
+		await start();
+	} catch (error) {
+		await stoppedHalfway(error);
+		await start();
+	}
+}
+
 /** Work with the same name runs one after another. */
 export function oneAtATime() {
 	const last = new Map<string, Promise<unknown>>();

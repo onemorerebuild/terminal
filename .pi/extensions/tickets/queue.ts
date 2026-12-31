@@ -29,7 +29,9 @@ export const inOrder = (items: Item[]) =>
 
 export function put(queue: Queue, { kind, text, tickets = [] }: News, now: number): void {
 	// What is open can happen again after it was talked about, so that one does not count.
-	if (kind === "merged" || queue.items.some((item) => item.kind === kind && item.text === text)) return;
+	if (kind === "merged") return;
+	const same = queue.items.find((item) => item.kind === kind && item.text === text);
+	if (same) return void (same.tickets = [...new Set([...same.tickets, ...tickets])]);
 	queue.items.push({ id: ++queue.lastId, kind, text, tickets, since: now, waitsSince: now });
 }
 
@@ -139,8 +141,14 @@ export function settle(queue: Queue, all: Ticket[], hasProblem: (number: number)
 	queue.items = queue.items.filter((item) => item.since >= asked || !isSolved(item, all, hasProblem));
 }
 
+/** What happened to more tickets does not name them, they can still be added while it waits. */
+export function withTickets({ text, tickets }: Pick<Item, "text" | "tickets">): string {
+	const unnamed = tickets.filter((number) => !new RegExp(`#${number}\\b`).test(text));
+	return unnamed.length ? `${text} It is about ${unnamed.map((number) => `#${number}`).join(", ")}.` : text;
+}
+
 export function listQueue(queue: Queue): string {
-	const line = (item: Item) => `${item.id} ${item.kind}: ${item.text}`;
+	const line = (item: Item) => `${item.id} ${item.kind}: ${withTickets(item)}`;
 	const lines = [...(queue.open ? [`${line(queue.open)} (open)`] : []), ...inOrder(queue.items).map(line)];
 	return lines.join("\n") || "Nothing waits.";
 }

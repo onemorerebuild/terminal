@@ -31,7 +31,7 @@ export function readNews(line: string): News {
 
 const FOUND_IN_A_SESSION = 3;
 const UPDATE_CHARACTERS = 280;
-const TITLE_CHARACTERS = 72;
+export const TITLE_CHARACTERS = 72;
 const TICKET_WORDS = 300;
 const HOME_FOLDER = /\/(home|Users)\/\w+/;
 

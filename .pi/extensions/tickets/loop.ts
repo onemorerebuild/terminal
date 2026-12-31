@@ -1,5 +1,5 @@
 // Build, CI, review, and what comes after a red CI or a review that is not good.
-import type { Answer, Waiting } from "./ci.ts";
+import type { Answer, RedAnswer, Waiting } from "./ci.ts";
 import { BUILD_PROMPT } from "./profiles.ts";
 import { findingsText, isSerious, type Finding } from "./rules.ts";
 
@@ -20,6 +20,8 @@ export type Loop = {
 	mistakes?: string;
 	/** The last try of CI that was red. */
 	lastRed?: { commit: string; run: number; attempt: number };
+	/** Why a script refused the work of the builder. */
+	refused?: string[];
 	/** The ticket could not be put in its feature. */
 	comeBack?: { why: string; feature: string; wanted: string };
 };
@@ -49,12 +51,37 @@ export async function buildAndReview(loop: Loop, { build, review, save }: Steps)
 	return "ci";
 }
 
-export type AfterCi = { next: "green" | "red" | "retry" | "broken" | "choose"; waiting?: Waiting };
+type Work = { build(): Promise<void>; wrong(): Promise<string[]>; save(): Promise<void>; goesBack(refused: string[]): Promise<void> };
+
+/** What a script refuses goes back to the builder once. Gives what is still wrong after that. */
+export async function buildUntilRight(loop: Loop, { build, wrong, save, goesBack }: Work): Promise<string[]> {
+	const buildOnce = async () => {
+		await build();
+		const refused = await wrong();
+		loop.refused = refused.length ? refused : undefined;
+		await save();
+		return refused;
+	};
+	const refused = await buildOnce();
+	if (!refused.length) return [];
+	await goesBack(refused);
+	return buildOnce();
+}
+
+/** "start": the commit that the ticket started from has to be tested. "elsewhere": it is not the ticket, what failed also fails without it. */
+export type AfterCi = { next: "green" | "red" | "retry" | "start" | "elsewhere" | "broken" | "choose"; waiting?: Waiting };
+
+/** The tests that failed on this commit and now pass, each of them once. */
+export function unreliableTests({ failed = [], passed = [] }: Waiting, answer: Answer): string[] {
+	if (answer.kind === "broken") return [];
+	return failed.filter((test) => !passed.includes(test) && (answer.kind === "green" || answer.passed.includes(test)));
+}
 
 /** An answer is used once: nothing waits for it after this, unless CI is asked to try again. */
 export function useAnswer(loop: Loop, waiting: Waiting, answer: Answer, redBeforeNewBuilder: number): AfterCi {
 	if (answer.kind === "broken")
 		return waiting.retried ? { next: "broken" } : { next: "retry", waiting: { ...waiting, used: answer.attempt, retried: true } };
+	if (waiting.before) return useStart(loop, waiting.before, answer, redBeforeNewBuilder);
 	if (answer.kind === "green") {
 		loop.red = 0;
 		loop.mistakes = undefined;
@@ -63,6 +90,30 @@ export function useAnswer(loop: Loop, waiting: Waiting, answer: Answer, redBefor
 		loop.atReview = !waiting.into;
 		return { next: "green" };
 	}
+	const failed = waiting.failed ?? [];
+	const isNew = (test: string) => !failed.includes(test);
+	if (answer.failed.some(isNew)) {
+		const passed = [...(waiting.passed ?? []), ...unreliableTests(waiting, answer)];
+		return { next: "retry", waiting: { ...waiting, used: answer.attempt, failed: [...failed, ...answer.failed.filter(isNew)], passed } };
+	}
+	if (answer.failed.length) return { next: "start" };
+	return useRed(loop, waiting, answer, redBeforeNewBuilder);
+}
+
+/** `red` is what CI said about the ticket, `answer` what it says about the commit that the ticket started from. */
+function useStart(loop: Loop, { waiting, answer: red }: NonNullable<Waiting["before"]>, answer: Answer, redBeforeNewBuilder: number): AfterCi {
+	const elsewhere = answer.kind === "red" ? red.failed.filter((test) => answer.failed.includes(test)) : [];
+	if (elsewhere.length === red.failed.length) {
+		loop.mistakes = undefined;
+		loop.lastRed = { commit: waiting.commit, run: red.run, attempt: red.attempt };
+		return { next: "elsewhere" };
+	}
+	const after = useRed(loop, waiting, red, redBeforeNewBuilder);
+	if (elsewhere.length) loop.mistakes = `These also fail without your ticket, leave them as they are: ${elsewhere.join(", ")}.\n\n${red.mistakes}`;
+	return after;
+}
+
+function useRed(loop: Loop, waiting: Waiting, answer: RedAnswer, redBeforeNewBuilder: number): AfterCi {
 	loop.red = (loop.red ?? 0) + 1;
 	loop.mistakes = answer.mistakes;
 	loop.lastRed = { commit: waiting.commit, run: answer.run, attempt: answer.attempt };
@@ -84,7 +135,8 @@ export function waitFor({ lastRed }: Loop, commit: string, branch: string): { wa
 	return { waiting: { commit, branch, used: lastRed.attempt }, again: lastRed.run };
 }
 
-export function builderPrompt({ failed, red, harder, open, mistakes, comeBack }: Loop, start: string): string {
+export function builderPrompt({ failed, red, harder, open, mistakes, comeBack, refused }: Loop, start: string): string {
+	if (refused) return `A script refused your work. Solve this. TICKET.md can have changed.\n\n${refused.join("\n")}`;
 	const another = `${BUILD_PROMPT}\n\nAnother builder made the commits in ${start}..HEAD, and it is not right yet.`;
 	const found = open.length ? `The reviewer found this. Solve it, or show with a test that it is right as it is, and commit. TICKET.md can have changed.\n\n${findingsText(open)}` : "";
 	if (mistakes || comeBack) {
