@@ -5,6 +5,8 @@
 	"refine_after_minutes": 15,
 	"quiet_minutes": 3,
 	"interrupt_after_minutes": 15,
+	"log_minutes": 5,
+	"log_model": "anthropic/claude-haiku-5-5:low",
 	"difficulties": {
 		"Simple": { "build": "anthropic/claude-haiku-5-5:medium", "review": "none" },
 		"Light": { "build": "anthropic/claude-sonnet-5-6:low", "review": "anthropic/claude-sonnet-5-6:medium" },

@@ -2,6 +2,7 @@
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { command } from "./github.ts";
+import type { Finding } from "./rules.ts";
 
 export const LINE_KINDS = ["decided", "chosen", "found", "question"] as const;
 const APPROVED = ["Approved", "Building", "Testing", "Done"];
@@ -28,6 +29,8 @@ export type Line = {
 	sentence?: string;
 	approvedIn?: number;
 	closes?: number;
+	/** How the builder came to the mistake that a reviewer found, or "new". */
+	pitfall?: string;
 };
 export type NumberedLine = Line & { number: number; closedBy?: number };
 
@@ -72,6 +75,12 @@ export function addLine(file: string, { ticket, kind, words, quote, approved_in,
 export const addScriptLine = (file: string, ticket: number, words: string) =>
 	append(file, { at: new Date().toISOString(), profile: "script", ticket, kind: "found", words });
 
+/** What a reviewer found, each with the pitfall that the reviewer gave it. */
+export function addFindings(file: string, ticket: number, profile: string, message: Line["message"], found: Pick<Finding, "wrong" | "pitfall">[]): void {
+	const at = new Date().toISOString();
+	for (const { wrong, pitfall } of found) append(file, { at, profile, ticket, kind: "found", words: wrong, message, pitfall });
+}
+
 function append(file: string, line: Line): void {
 	fs.mkdirSync(path.dirname(file), { recursive: true });
 	// One write at the end of the file, so processes that write at the same time do not mix.
@@ -86,10 +95,11 @@ export const closedQuestions = (lines: NumberedLine[]) => lines.filter((line) =>
 export const linesOf = (lines: NumberedLine[], ticket: number) => lines.filter((line) => line.ticket === ticket);
 
 export function showLines(lines: NumberedLine[]): string {
-	const show = ({ number, at, profile, ticket, kind, words, message, sentence, approvedIn, closes, closedBy }: NumberedLine) =>
+	const show = ({ number, at, profile, ticket, kind, words, message, sentence, approvedIn, closes, closedBy, pitfall }: NumberedLine) =>
 		[
 			`${number}. ${at} ${profile} #${ticket} ${kind}: ${words}`,
 			sentence && `(the user said: "${sentence}")`,
+			pitfall && `(pitfall: ${pitfall})`,
 			approvedIn !== undefined && `(approved in #${approvedIn})`,
 			closes !== undefined && `(closes ${closes})`,
 			closedBy !== undefined && `(closed by ${closedBy})`,

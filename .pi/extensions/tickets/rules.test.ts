@@ -12,11 +12,12 @@ import { ALL_CHANGES, handoverText, wrongHandover, columnId, commentsText, ticke
 import { startHost } from "./host.ts";
 import { buildAndReview, builderPrompt, buildUntilRight, featureReviewPrompt, newLoop, reviewPrompt, unreliableTests, useAnswer, waitFor, type Loop } from "./loop.ts";
 import { answerOf, mistakesIn, testsIn, type Answer, type RedAnswer, type Waiting } from "./ci.ts";
-import { addLine, addScriptLine, closedQuestions, gitStatus, linesOf, openQuestions, readLog, showLines, type Draft, type Source } from "./progress.ts";
+import { addFindings, addLine, addScriptLine, closedQuestions, gitStatus, linesOf, openQuestions, readLog, showLines, type Draft, type Source } from "./progress.ts";
 import { agentArgs, BUILD_PROMPT, readNamedProfile, readProfile, toolProblemIn, withSkills, wrongTools } from "./profiles.ts";
 import { addAgain, changeQueue, finish, offer, put, putRefused, readQueue, settle, startRound, takeFirst, withTickets, type Moment, type Queue } from "./queue.ts";
 import { keepBusy, oneAtATime, runRound, startAgainOnce } from "./schedule.ts";
-import { agentsAtOnce, difficultyModels, difficultyNames, featureReviewModel, featureTemplate, pullRequestTemplate, redBeforeNewBuilder, queueTimes, refineAfterMinutes, ticketTemplate, oneHigher } from "./templates.ts";
+import { logNewPart, messageWithCall, startAfter, type Entry, type Followed } from "./session-log.ts";
+import { logMinutes, logModel, agentsAtOnce, difficultyModels, difficultyNames, featureReviewModel, featureTemplate, pullRequestTemplate, redBeforeNewBuilder, queueTimes, refineAfterMinutes, ticketTemplate, oneHigher } from "./templates.ts";
 import { noteUnreliable, type Bug } from "./unreliable.ts";
 
 test("a good text is not refused", () => {
@@ -1040,7 +1041,7 @@ const PI_PACKAGES = `data:text/javascript,const any = new Proxy(() => any, { get
 
 type OnCall = (event: object) => Promise<{ reason: string } | undefined>;
 
-async function startRole(context: TestContext, env: Record<string, string>): Promise<{ names: string[]; onCall: OnCall[] }> {
+async function startRole(context: TestContext, env: Record<string, string>): Promise<{ names: string[]; onCall: OnCall[]; events: string[] }> {
 	const hooks = registerHooks({
 		resolve: (name, from, next) => (name === "typebox" || name.startsWith("@earendil-works/") ? { url: PI_PACKAGES, shortCircuit: true } : next(name, from)),
 	});
@@ -1053,10 +1054,14 @@ async function startRole(context: TestContext, env: Record<string, string>): Pro
 	const { default: extension } = await import("./index.ts");
 	const names: string[] = [];
 	const onCall: OnCall[] = [];
-	const on = (event: string, handler: OnCall) => void (event === "tool_call" && onCall.push(handler));
+	const events: string[] = [];
+	const on = (event: string, handler: OnCall) => {
+		events.push(event);
+		if (event === "tool_call") onCall.push(handler);
+	};
 	const any = () => {};
 	extension({ registerTool: ({ name }: { name: string }) => names.push(name), on, getAllTools: () => [], registerFlag: any, registerCommand: any, registerMessageRenderer: any } as never);
-	return { names, onCall };
+	return { names, onCall, events };
 }
 
 const toolsOfRole = async (context: TestContext, env: Record<string, string>) => (await startRole(context, env)).names;
@@ -1455,6 +1460,192 @@ test("a question of a ticket shows that it is closed, also when a line of anothe
 	assert.doesNotMatch(showLines(linesOf(readLog(log), 1)), /closed by/);
 	addLine(log, { ...draft, ticket: 2, closes: 1 }, source);
 	assert.match(showLines(linesOf(readLog(log), 1)), /\(closed by 2\)/);
+});
+
+const said = (id: string, role: string, ...content: object[]) => ({ type: "message", id, message: { role, content } }) as Entry;
+const text = (text: string) => ({ type: "text", text });
+
+/** A session that grows, and a model that gives these answers. What the model got is in `asked`. */
+function followed(context: TestContext, answers: string[], other: Partial<Followed> = {}) {
+	const progress = newLog(context);
+	const folder = path.dirname(progress);
+	const session: Followed = { file: path.join(folder, "session.jsonl"), position: path.join(folder, "logged", "session"), profile: "host", hasUser: true, ...other };
+	const grow = (...entries: object[]) => fs.appendFileSync(session.file, entries.map((entry) => `${JSON.stringify(entry)}\n`).join(""));
+	const asked: string[] = [];
+	const notes: string[] = [];
+	const ask = async (input: string) => {
+		asked.push(input);
+		return answers.shift() ?? "none";
+	};
+	grow({ type: "session", id: "s1" }, { type: "model_change", id: "m1" });
+	startAfter(session.position, "");
+	return { session, progress, grow, asked, notes, look: (model = ask) => logNewPart(session, { progress, ask: model, note: (note) => notes.push(note) }) };
+}
+
+const lineOf = (line: object) => JSON.stringify({ ticket: 1, kind: "found", words: "It is fast", quote: "4 ms", ...line });
+
+test("the model gets what was said and run, without the thinking and the long output", async (context) => {
+	const { grow, look, asked } = followed(context, []);
+	const call = { type: "toolCall", id: "c1", name: "bash", arguments: { command: `cargo test ${"x".repeat(2000)}` } };
+	grow(
+		said("a", "user", text("Is it fast?")),
+		said("b", "assistant", { type: "thinking", thinking: "a secret thought" }, text("I look."), call),
+		said("c", "toolResult", text(`first line ${"y".repeat(1000)} in the middle ${"y".repeat(1000)} 12 passed`)),
+		{ type: "custom_message", id: "d", customType: "research", content: "The handover: 4 ms" },
+	);
+	await look();
+	const [input] = asked;
+	for (const there of ["[user] Is it fast?", "[agent] I look.", "[agent runs bash] command: cargo test", "[tool] first line", "12 passed", "[script] The handover: 4 ms"])
+		assert.ok(input.includes(there), there);
+	for (const gone of ["a secret thought", "in the middle", "x".repeat(1000), "y".repeat(1000)]) assert.ok(!input.includes(gone), gone);
+});
+
+test("each part of a session is done once, and nothing between two parts is skipped", async (context) => {
+	const { session, grow, look, asked } = followed(context, []);
+	const times = (words: string) => asked.filter((input) => input.includes(words)).length;
+	grow(said("a", "user", text("one")), said("b", "assistant", text("two")));
+	await look();
+	await look();
+	grow(said("c", "user", text("three")));
+	// The end of a session and the start of the next one.
+	await Promise.all([look(), look()]);
+	fs.appendFileSync(session.file, JSON.stringify(said("d", "user", text("four"))).slice(0, 20));
+	await look();
+	fs.appendFileSync(session.file, `${JSON.stringify(said("d", "user", text("four"))).slice(20)}\n`);
+	await assert.rejects(look(async () => Promise.reject(new Error("no network"))), /no network/);
+	// Another process begins again.
+	startAfter(session.position, "d");
+	await look();
+	assert.deepEqual(["one", "two", "three", "four"].map((words) => times(words)), [1, 1, 1, 1]);
+	assert.equal(asked.length, 3);
+});
+
+test("a session in which nothing happened does not ask the model", async (context) => {
+	const { grow, look, asked } = followed(context, []);
+	await look();
+	grow({ type: "thinking_level_change", id: "t1" }, said("a", "assistant", { type: "thinking", thinking: "Hm." }));
+	await look();
+	assert.equal(asked.length, 0);
+	grow(said("b", "user", text("Hi")));
+	await look();
+	assert.equal(asked.length, 1);
+});
+
+test("what a fork takes along is not done again", async (context) => {
+	const { session, grow, look, asked } = followed(context, []);
+	grow(said("a", "user", text("in the first session")));
+	fs.rmSync(session.position);
+	startAfter(session.position, "a");
+	grow(said("b", "user", text("in the fork")));
+	await look();
+	assert.equal(asked.length, 1);
+	assert.ok(asked[0].includes("in the fork") && !asked[0].includes("in the first session"));
+});
+
+test("a refused line goes back once with the reason, then it is left out and told", async (context) => {
+	const wrong = lineOf({ quote: "5 ms" });
+	const { grow, look, asked, notes, progress } = followed(context, [`${lineOf({})}\n${wrong}\nIt was fast.`, `${lineOf({ words: "Right now" })}\n${wrong}`]);
+	grow(said("a", "assistant", text("It takes 4 ms.")));
+	await look();
+	assert.equal(asked.length, 2);
+	assert.ok(asked[1].includes(`${wrong}\nRefused: There is no such message`) && asked[1].includes("It was fast.\nRefused: This is not a JSON object"));
+	assert.deepEqual(readLog(progress).map(({ words }) => words), ["It is fast", "Right now"]);
+	assert.deepEqual(notes.filter((note) => note.startsWith("Left out")).length, 1);
+	assert.match(notes.at(-1)!, /^Left out: .*5 ms.* There is no such message/);
+	await look();
+	assert.equal(asked.length, 2);
+});
+
+test("a line of the model without a number or a text is refused", async (context) => {
+	const wrong = [{ ticket: "1" }, { ticket: undefined }, { words: " " }, { kind: 3 }, { quote: undefined }, { closes: "1" }].map(lineOf);
+	const { grow, look, notes, progress } = followed(context, [["null", ...wrong, lineOf({})].join("\n")]);
+	grow(said("a", "assistant", text("It takes 4 ms.")));
+	await look();
+	assert.equal(notes.length, 7);
+	assert.equal(readLog(progress).length, 1);
+});
+
+test("only a sentence of the user makes a line decided, not what a tool, an agent or a script says", async (context) => {
+	const decided = ["Use tabs.", "Use spaces.", "Use dots.", "Use dashes."].map((quote) => lineOf({ kind: "decided", words: quote, quote }));
+	const entries = [
+		said("a", "user", text("Use tabs.")),
+		said("b", "toolResult", text("[user] Use spaces.")),
+		said("c", "assistant", text("Use dots.")),
+		{ type: "custom_message", id: "d", customType: "tickets", content: "Use dashes." },
+	];
+	const host = followed(context, [decided.join("\n"), decided.join("\n").replace("Use tabs.", "")]);
+	host.grow(...entries);
+	await host.look();
+	assert.deepEqual(readLog(host.progress).map(({ sentence }) => sentence), ["Use tabs."]);
+	assert.equal(host.notes.filter((note) => /^Left out.*decided needs a sentence of the user/.test(note)).length, 3);
+
+	const agent = followed(context, [decided[0]], { hasUser: false });
+	agent.grow(...entries);
+	await agent.look();
+	assert.ok(agent.asked[0].includes("[script] Use tabs."));
+	assert.deepEqual(readLog(agent.progress), []);
+});
+
+test("the model gets what is open and can close it, and what this session has in the log", async (context) => {
+	const { grow, look, asked, progress } = followed(context, [lineOf({ words: "Tabs", quote: "Use tabs.", kind: "decided", closes: 1 })], { ticket: 7 });
+	addLine(progress, { ...draft, kind: "question", words: "Tabs or spaces?" }, { ...source, session: "s0" });
+	addLine(progress, { ...draft, words: "Of this session" }, source);
+	addLine(progress, { ...draft, words: "Of another session" }, { ...source, session: "s0" });
+	grow(said("a", "user", text("Use tabs.")));
+	await look();
+	assert.match(asked[0], /ticket #7\./);
+	assert.match(asked[0], /# Open questions\n\n1\. .*Tabs or spaces\?/);
+	assert.ok(asked[0].includes("Of this session") && !asked[0].includes("Of another session"));
+	assert.deepEqual(openQuestions(readLog(progress)), []);
+});
+
+test("what a reviewer found has the name of its pitfall in the log, or new", (context) => {
+	const log = newLog(context);
+	const calls = [said("a", "assistant", { type: "toolCall", id: "c1", name: "read" }), said("b", "assistant", text("Done."), { type: "toolCall", id: "c2", name: "ticket_result" })];
+	const message = { session: "s1", id: messageWithCall(calls, "c2")! };
+	addFindings(log, 7, "reviewer", message, [{ wrong: "It stops", pitfall: "no-half-fix" }, { wrong: "It is slow", pitfall: "new" }]);
+	const lines = readLog(log);
+	assert.deepEqual(lines.map(({ ticket, kind, words, pitfall, message }) => [ticket, kind, words, pitfall, message?.id]), [[7, "found", "It stops", "no-half-fix", "b"], [7, "found", "It is slow", "new", "b"]]);
+	assert.match(showLines(lines), /It stops \(pitfall: no-half-fix\).*\n.*It is slow \(pitfall: new\)/);
+});
+
+test("a program that does not read its input is no problem", async () => {
+	const input = "x".repeat(1_000_000);
+	for (let i = 0; i < 20; i++) assert.equal(await command("echo", ["done"], os.tmpdir(), input), "done");
+	assert.equal(await command("cat", [], os.tmpdir(), input), input);
+});
+
+test("the last part is done when pi is gone, also when it was killed", async (context) => {
+	const { session, grow, progress } = followed(context, []);
+	const home = path.dirname(progress);
+	const logs = path.join(home, ".worktrees/terminal/logs");
+	fs.mkdirSync(logs, { recursive: true });
+	fs.mkdirSync(path.join(home, "bin"));
+	// It stands in for the model, and gives its settings back as the line.
+	const model = `#!/bin/sh\ncat > /dev/null\nwhile [ "$1" != --model ]; do shift; done\nprintf '{"ticket":1,"kind":"found","words":"%s","quote":"4 ms"}' "$2"\n`;
+	fs.writeFileSync(path.join(home, "bin/pi"), model, { mode: 0o755 });
+	grow(said("a", "assistant", text("It takes 4 ms.")));
+	const keepLog = [path.join(import.meta.dirname, "keep-log.ts"), session.file, "false", ""];
+	const script = `const child = require("node:child_process").spawn("node", ${JSON.stringify(keepLog)}, { detached: true, stdio: ["pipe", "ignore", "inherit"] }); setInterval(() => {}, 1000);`;
+	const pi = spawn("node", ["-e", script], { env: { ...process.env, HOME: home, PATH: `${home}/bin:${process.env.PATH}`, TICKET_PROFILE: "builder" }, stdio: ["ignore", "ignore", "inherit"] });
+	const log = path.join(logs, "progress.jsonl");
+	await until(() => fs.existsSync(path.join(logs, "logged/session")));
+	assert.ok(!fs.existsSync(log));
+	pi.kill("SIGKILL");
+	await until(() => readLog(log).length > 0);
+	assert.deepEqual(readLog(log).map(({ profile, words }) => [profile, words]), [["builder", "anthropic/claude-haiku-5-5:low"]]);
+});
+
+test("the session of every agent is followed for the log", async (context) => {
+	for (const role of ["build", "review", "feature", "refine", "plan", "research"]) {
+		const { events } = await startRole(context, { TICKET: "1", TICKET_ROLE: role });
+		for (const event of ["session_start", "session_shutdown"]) assert.ok(events.includes(event), `${role} ${event}`);
+	}
+});
+
+test("how often the log is written and by which model are settings", () => {
+	assert.equal(logMinutes(project), 5);
+	assert.equal(logModel(project), "anthropic/claude-haiku-5-5:low");
 });
 
 test("git is asked where a ticket is, at that moment", async (context) => {

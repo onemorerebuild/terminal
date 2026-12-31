@@ -1,17 +1,19 @@
-import { spawn } from "node:child_process";
+import { type ChildProcess, spawn } from "node:child_process";
 import * as fs from "node:fs";
+import type { Socket } from "node:net";
 import * as path from "node:path";
 import { StringEnum } from "@earendil-works/pi-ai";
-import { SessionManager, type ExtensionAPI, type ExtensionCommandContext, type SessionEntry } from "@earendil-works/pi-coding-agent";
+import { SessionManager, type ExtensionAPI, type ExtensionContext, type ExtensionCommandContext } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
 import { checkAccount, closeAsSame, git, isAlive, isTaken, lock, logs, move, newBug, newTicket, nextMilestone, openTickets, placeInColumn, progressLog, progressOf, project, putUnder, readTicket, refineLock, report, root, sendBack, setDifficulty, setWaits, signal, tell, tidy, trees, waitingTickets, writeTicket, writeBody } from "./github.ts";
-import { addLine, closedQuestions, gitStatus, LINE_KINDS, linesOf, type Message, openQuestions, readLog, showLines } from "./progress.ts";
+import { addFindings, addLine, closedQuestions, gitStatus, LINE_KINDS, linesOf, openQuestions, readLog, showLines } from "./progress.ts";
 import { addAgain, changeQueue, finish, listQueue, offer, put, putRefused, readQueue, settle, startRound, takeFirst, withTickets, type Item } from "./queue.ts";
 import { approvedFeatures, commentsText, explain, fill, FOR_LATER, hasQuestion, LABELS, line, list, type News, outsiderNote, readNews, refused, STATUSES, toApprove, hasWorkForChain, toRefine, wrongBack, wrongClose, wrongDelivery, wrongFound, wrongNew, wrongOrder, wrongParts, wrongPlace, wrongToPlan, wrongUpdate, wrongWaits, WEIGHTS, findingsText, isSerious, wrongResult, withAnswer, wrongAnswer } from "./rules.ts";
 import { wrongTools, readNamedProfile } from "./profiles.ts";
 import { startHost } from "./host.ts";
 import { stopCommands } from "./commands.ts";
 import { handoverTool, researchTool } from "./research.ts";
+import { type Entry, messagesOf, messageWithCall } from "./session-log.ts";
 import { difficultyNames, featureTemplate, pullRequestTemplate, queueTimes, refineAfterMinutes, ticketTemplate } from "./templates.ts";
 
 const LOOK_AT_BOARD = 60_000;
@@ -29,21 +31,31 @@ function refuse(reason: string | undefined): void {
 }
 
 /** Starts a script that goes on without this window of pi. */
-function start(script: "chain" | "refine", args: number[] = []): void {
+function start(script: "chain" | "refine" | "keep-log", args: (string | number | boolean)[] = [], stdin: "ignore" | "pipe" = "ignore"): ChildProcess {
 	fs.mkdirSync(logs, { recursive: true });
 	const log = fs.openSync(path.join(logs, `${script}.log`), "a");
 	const file = path.join(import.meta.dirname, `${script}.ts`);
-	const child = spawn("node", [file, ...args.map(String)], { detached: true, stdio: ["ignore", log, log] });
+	const child = spawn("node", [file, ...args.map(String)], { detached: true, stdio: [stdin, log, log] });
+	fs.closeSync(log);
 	child.unref();
+	return child;
 }
 
-const messagesOf = (entries: SessionEntry[]): Message[] =>
-	entries.flatMap((entry) => {
-		if (entry.type !== "message" || !("content" in entry.message)) return [];
-		const { role, content } = entry.message;
-		const text = typeof content === "string" ? content : content.flatMap((part) => (part.type === "text" ? part.text : [])).join("\n");
-		return { id: entry.id, role, text };
+const entriesOf = (ctx: ExtensionContext) => ctx.sessionManager.getEntries() as Entry[];
+const profileName = () => process.env.TICKET_PROFILE ?? "host";
+
+/** The progress log is written next to the session, see keep-log.ts. */
+function followSession(pi: ExtensionAPI): void {
+	let follower: ChildProcess | undefined;
+	pi.on("session_start", async (_event, ctx) => {
+		const file = ctx.sessionManager.getSessionFile();
+		if (!file) return;
+		follower = start("keep-log", [file, ctx.hasUI, entriesOf(ctx).at(-1)?.id ?? ""], "pipe");
+		// pi does not wait for it.
+		(follower.stdin as Socket).unref();
 	});
+	pi.on("session_shutdown", async () => void follower?.stdin!.end());
+}
 
 function logTools(pi: ExtensionAPI): void {
 	pi.registerTool({
@@ -55,9 +67,9 @@ function logTools(pi: ExtensionAPI): void {
 		async execute(_id, draft, _signal, _onUpdate, ctx) {
 			const approvedStatus = draft.approved_in === undefined ? undefined : (await readTicket(draft.approved_in)).status;
 			addLine(progressLog, draft, {
-				profile: process.env.TICKET_PROFILE ?? "host",
+				profile: profileName(),
 				session: ctx.sessionManager.getSessionId(),
-				messages: messagesOf(ctx.sessionManager.getEntries()),
+				messages: messagesOf(entriesOf(ctx)),
 				hasUser: ctx.hasUI,
 				approvedStatus,
 			});
@@ -90,11 +102,13 @@ function resultTool(pi: ExtensionAPI, number: number): void {
 		description: `Give the result of your review. Call it once before you stop, also when you found nothing. found has everything you found, as many as there are, and is empty when there is nothing. weight: breaking is something that worked and is broken or lost, high is a line of the ticket that does not work in normal use, medium is a rare case or makes the next change harder, low can be nicer. wrong is what is wrong, one line of at most 72 characters, where is the file and line, seen is how you saw it, should is what has to happen, pitfall is the name of the pitfall or "new". Breaking and high go back to be solved, medium and low become tickets. Without breaking or high, parts is the text of the pull request: every part is required, write None when there is nothing to say, but not where it says never None. ${explain(pullRequestTemplate())}`,
 		promptSnippet: "Give what you found, and the text of the pull request",
 		parameters: Type.Object({ found: Found, parts: Type.Optional(Parts) }),
-		async execute(_id, { found, parts }) {
+		async execute(id, { found, parts }, _signal, _onUpdate, ctx) {
 			refuse(wrongResult(pullRequestTemplate(), found, parts));
 			const result = found.some(isSerious) ? undefined : parts;
 			const last = result ? fill(pullRequestTemplate(), [...result, { part: "Tickets", text: `#${number}` }]) : findingsText(found);
 			await report(number, { found, result, last });
+			const message = { session: ctx.sessionManager.getSessionId(), id: messageWithCall(entriesOf(ctx), id)! };
+			addFindings(progressLog, number, profileName(), message, found);
 			return answer(`The result of #${number} is saved.`);
 		},
 	});
@@ -546,7 +560,10 @@ function messages(pi: ExtensionAPI): void {
 
 export default function (pi: ExtensionAPI) {
 	// Only the agents that the ticket tools start have a role, the session of the user has none.
-	if (process.env.TICKET_ROLE) stopCommands(pi);
+	if (process.env.TICKET_ROLE) {
+		stopCommands(pi);
+		followSession(pi);
+	}
 	if (process.env.TICKET_ROLE === "research") {
 		checkTools(pi, process.env.TICKET_TOOLS?.split(",") ?? []);
 		return handoverTool(pi, process.env.RESEARCH_HANDOVER!);
@@ -577,6 +594,7 @@ export default function (pi: ExtensionAPI) {
 	// The session of a builder opens in its worktree, and what is built there can be broken.
 	if (path.dirname(root) === trees) return;
 	startHost(pi, readNamedProfile(root, "host"), process.argv, () => {
+		followSession(pi);
 		refiningTools(pi);
 		answerTool(pi);
 		logTools(pi);

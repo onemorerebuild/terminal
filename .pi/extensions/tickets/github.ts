@@ -34,9 +34,11 @@ export const tell = (kind: News["kind"], text: string, tickets: number[] = []) =
 
 const run = promisify(execFile);
 
-export async function command(program: string, args: string[], cwd = root): Promise<string> {
+export async function command(program: string, args: string[], cwd = root, input?: string): Promise<string> {
 	const running = run(program, args, { cwd, maxBuffer: 64 * 1024 * 1024 });
-	running.child.stdin?.end();
+	// A program can stop before it read everything, how it ended says enough.
+	running.child.stdin?.on("error", () => {});
+	running.child.stdin?.end(input);
 	return (await running).stdout.trim();
 }
 /** For a program that takes long. It is stopped with everything it started when it takes too long. */

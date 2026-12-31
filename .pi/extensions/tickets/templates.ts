@@ -39,6 +39,11 @@ export const stepProfile = (root: string, step: string): string | undefined => s
 /** How long nothing is added to Next before a round of refining starts. */
 export const refineAfterMinutes = (root: string): number => settings(root).refine_after_minutes;
 
+/** How often the new part of a session goes in the progress log. */
+export const logMinutes = (root: string): number => settings(root).log_minutes;
+
+export const logModel = (root: string): string => settings(root).log_model;
+
 /** When what waits for the user may come. */
 export const queueTimes = (root: string): { quietMinutes: number; interruptAfterMinutes: number } => {
 	const { quiet_minutes, interrupt_after_minutes } = settings(root);
