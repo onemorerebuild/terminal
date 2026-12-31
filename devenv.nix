@@ -8,11 +8,6 @@
 
 let
   checkCode = pkgs.writeShellScript "check-code" ''
-    # git also commits from a shell without devenv
-    if [ "$DEVENV_ROOT" != "$PWD" ]; then
-      exec devenv shell -- "$0"
-    fi
-
     failed=0
     if ! cargo fmt --all --check; then
       echo "Wrong format. Run 'cargo fmt' and add the changes."
@@ -32,6 +27,12 @@ let
       failed=1
     fi
     exit $failed
+  '';
+  # All worktrees share one hook. A branch from before the check has nothing to run,
+  # and a new worktree only gets its config from devenv shell.
+  preCommit = pkgs.writeShellScript "pre-commit" ''
+    grep -qs check-code devenv.nix || exit 0
+    exec devenv --quiet shell -- prek run
   '';
 in
 {
@@ -110,6 +111,9 @@ in
     pass_filenames = false;
     always_run = true;
   };
+  tasks."devenv:git-hooks:install".exec = lib.mkForce ''
+    install ${preCommit} "$(git rev-parse --path-format=absolute --git-path hooks)/pre-commit"
+  '';
 
   # See full reference at https://devenv.sh/reference/options/
 }
