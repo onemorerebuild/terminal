@@ -70,3 +70,5 @@ Resize:  window -> vt and pty
 # Checks
 
 The git hook of devenv refuses a commit that `cargo fmt` or `clippy` finds wrong, and `devenv test` runs the same hook. The lints are in the root `Cargo.toml`, their limits in `clippy.toml`. Every crate takes them over with `[lints] workspace = true`.
+
+A second hook, `.pi/extensions/tickets/commit-hook.ts`, refuses a new commit with a wrong name, without our signature, or with the path of a home folder. The rules are in `rules.ts`.

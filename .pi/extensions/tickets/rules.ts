@@ -180,6 +180,30 @@ export function personal(text: string): string | undefined {
 	return HOME_FOLDER.test(text) ? "Leave out the path in a home folder, everything is public." : undefined;
 }
 
+export type Commit = { message: string; signature: string; isMerge: boolean; diff: string };
+
+/** `signature` is what git gives for `%G? %GS`. */
+export const isSignedBy = (signature: string, email: string) => signature === `G ${email}`;
+
+function wrongName(message: string): string[] {
+	const [name] = message.split("\n");
+	const wrong = [];
+	if (!/^Ticket \d+: \S/.test(name)) wrong.push('It has the wrong name. Call it "Ticket <number>: <what>".');
+	if (name.length > TITLE_CHARACTERS)
+		wrong.push(`Its first line has ${name.length} characters. Make it at most ${TITLE_CHARACTERS}.`);
+	return wrong;
+}
+
+/** Gives every reason to refuse a commit, with what to do. */
+export function wrongCommit({ message, signature, isMerge, diff }: Commit, email: string): string[] {
+	const added = diff.split("\n").filter((line) => line.startsWith("+")).join("\n");
+	const wrong = isMerge ? [] : wrongName(message);
+	if (!isSignedBy(signature, email)) wrong.push(`It does not have the signature of ${email}. Commit with that account, and sign it.`);
+	if (personal(message)) wrong.push("Its text has the path of a home folder. Leave it out, everything is public.");
+	if (personal(added)) wrong.push("Its changes have the path of a home folder. Take it out, everything is public.");
+	return wrong;
+}
+
 type Buildable = Pick<Ticket, "number" | "status" | "author" | "difficulty" | "hasText" | "isFeature">;
 
 /** The parts of a template that are never None make the text. */
