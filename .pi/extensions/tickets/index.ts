@@ -10,6 +10,7 @@ import { addAgain, changeQueue, finish, listQueue, offer, put, putRefused, readQ
 import { approvedFeatures, commentsText, explain, fill, FOR_LATER, hasQuestion, LABELS, line, list, type News, outsiderNote, readNews, refused, STATUSES, toApprove, toBuild, toDeliver, toRefine, wrongBack, wrongClose, wrongDelivery, wrongFound, wrongNew, wrongOrder, wrongParts, wrongPlace, wrongToPlan, wrongUpdate, wrongWaits, WEIGHTS, findingsText, isSerious, wrongResult, withAnswer, wrongAnswer } from "./rules.ts";
 import { wrongTools, readNamedProfile } from "./profiles.ts";
 import { startHost } from "./host.ts";
+import { stopCommands } from "./commands.ts";
 import { handoverTool, researchTool } from "./research.ts";
 import { difficultyNames, featureTemplate, pullRequestTemplate, queueTimes, refineAfterMinutes, ticketTemplate } from "./templates.ts";
 
@@ -545,6 +546,8 @@ function messages(pi: ExtensionAPI): void {
 }
 
 export default function (pi: ExtensionAPI) {
+	// Only the agents that the ticket tools start have a role, the session of the user has none.
+	if (process.env.TICKET_ROLE) stopCommands(pi);
 	if (process.env.TICKET_ROLE === "research") {
 		checkTools(pi, process.env.TICKET_TOOLS?.split(",") ?? []);
 		return handoverTool(pi, process.env.RESEARCH_HANDOVER!);
