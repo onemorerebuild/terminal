@@ -25,6 +25,9 @@ export const trees = path.join(os.homedir(), ".worktrees", project.repo);
 export const logs = path.join(trees, "logs");
 export const signal = path.join(logs, "signal");
 export const progressLog = path.join(logs, "progress.jsonl");
+export const queueFile = path.join(logs, "queue.json");
+/** Holds the process of the keeper. */
+export const keepLock = path.join(logs, "keeping");
 /** Holds the process that is refining. */
 export const refineLock = path.join(logs, "refining");
 /** Holds the process that is building. */
@@ -145,7 +148,7 @@ export const logOfRun = (run: number) => gh("run", "view", String(run), "-R", RE
 
 export const runAgain = (run: number) => gh("run", "rerun", String(run), "-R", REPO);
 
-export async function openTickets(): Promise<Ticket[]> {
+export async function openTickets(): Promise<(Ticket & { body: string })[]> {
 	const data = await query(
 		`{ repository(owner: "${project.owner}", name: "${project.repo}") { issues(states: OPEN, first: 100, orderBy: { field: CREATED_AT, direction: ASC }) {
 			nodes { number title body author { login } ${LABEL_NAMES} issueType { name } ${BLOCKERS} ${FEATURE} ${STATUS} } } } }`,
@@ -153,6 +156,7 @@ export async function openTickets(): Promise<Ticket[]> {
 	return data.repository.issues.nodes.map((issue: any) => ({
 		number: issue.number,
 		title: issue.title,
+		body: issue.body,
 		author: issue.author?.login ?? "unknown",
 		...labelsOf(issue),
 		hasText: hasText(ticketTemplate(issue.issueType?.name), issue.body),
