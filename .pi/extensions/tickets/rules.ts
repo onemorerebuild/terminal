@@ -18,7 +18,13 @@ export const KINDS = ["stopped", "refused", "question", "refining", "approve", "
 export type WaitingKind = (typeof KINDS)[number];
 
 /** What is merged needs nothing from the user, the rest waits in the queue. */
-export type News = { kind: WaitingKind | "merged"; text: string; tickets?: number[] };
+export type News = {
+	kind: WaitingKind | "merged";
+	text: string;
+	tickets?: number[];
+	/** When the user wrote the comment that needs an answer under its ticket. */
+	comment?: string;
+};
 
 /** A line that we do not know may be a problem, so it is not thrown away. */
 export function readNews(line: string): News {
@@ -62,12 +68,17 @@ const LIST_NUMBER_OR_FENCE = /^\s*(\d+\. |```.*$)/gm;
 /** Markup, such as a dash, the number of a step or the line of a table, is not a word. */
 const countWords = (text: string) => text.replace(LIST_NUMBER_OR_FENCE, "\n").split(/\s+/).filter((word) => /[\p{L}\p{N}]/u.test(word)).length;
 
-export function wrongBody(body: string): string | undefined {
-	const words = countWords(body);
-	if (!words) return "The ticket is empty.";
-	if (words > TICKET_WORDS) return `The ticket has ${words} words, at most ${TICKET_WORDS} are allowed.`;
-	return personal(body);
+function wrongLength(what: string, text: string): string | undefined {
+	const words = countWords(text);
+	if (!words) return `The ${what} is empty.`;
+	if (words > TICKET_WORDS) return `The ${what} has ${words} words, at most ${TICKET_WORDS} are allowed.`;
+	return personal(text);
 }
+
+export const wrongBody = (body: string) => wrongLength("ticket", body);
+
+/** What is put under a ticket. */
+export const wrongComment = (text: string) => wrongLength("answer", text);
 
 export const wrongNew = (title: string, text: string) => wrongTitle(title) ?? wrongBody(text);
 
@@ -112,6 +123,19 @@ export function wrongParts({ words, parts }: Template, filled: Filled[]): string
 
 export const fill = ({ parts }: Template, filled: Filled[]) =>
 	parts.map(({ name }) => `## ${name}\n\n${filled.find(({ part }) => part === name)!.text.trim()}`).join("\n\n");
+
+const partsIn = (body: string): Filled[] =>
+	body.split(/^## /m).slice(1).map((part) => {
+		const [name, ...text] = part.split("\n");
+		return { part: name.trim(), text: text.join("\n") };
+	});
+
+/** What is in its template stays in it, a loose idea has only a limit. */
+export function wrongText(template: Template, before: string, after: string): string | undefined {
+	if (!hasText(template, before)) return wrongBody(after);
+	if (!after.startsWith("## ")) return "Start with the heading of the first part, the ticket is in its template.";
+	return wrongParts(template, partsIn(after));
+}
 
 export const WEIGHTS = ["breaking", "high", "medium", "low"] as const;
 
@@ -169,11 +193,32 @@ const BRANCH_LINE = /^Branch `(ticket|feature)\//m;
 
 const isUpdate = ({ author, body }: Comment, us: string) => author === us && (body.includes(AGENT_MARK) || BRANCH_LINE.test(body));
 
+/** The agents write with the account of the user, so what they say has their profile above it and in a mark. */
+export const asSaid = (profile: string, text: string) => `**${profile}**\n\n${text.trim()}\n\n<!-- said by ${profile} -->`;
+
+const SAID = /^\*\*(\S+)\*\*\s+([\s\S]*?)\s+<!-- said by \1 -->$/;
+
+const saidIn = ({ body }: Comment) => {
+	const [, by = "user", text = body] = body.trim().match(SAID) ?? [];
+	return { by, text };
+};
+
+export const isFromUser = (comment: Comment, us: string) => comment.author === us && !isUpdate(comment, us) && saidIn(comment).by === "user";
+
+export const isAnswered = (comments: Comment[], written: string, us: string) =>
+	comments.some((comment) => comment.author === us && comment.createdAt > written && saidIn(comment).by !== "user");
+
+export const quoted = (text: string) => text.trim().replace(/\r\n/g, "\n").replace(/^/gm, "> ");
+
 /** Quoted, so that nobody can write what looks like a comment of someone else. */
 export const commentsText = (comments: Comment[], us: string) =>
 	comments
 		.filter((comment) => !isUpdate(comment, us))
-		.map(({ author, body, createdAt }) => `\n\nComment of ${createdAt.slice(0, 10)}:${outsiderNote(author, us)}\n${body.trim().replace(/\r\n/g, "\n").replace(/^/gm, "> ")}`)
+		.map((comment) => {
+			const { author, body, createdAt } = comment;
+			const { by, text } = author === us ? saidIn(comment) : { by: author, text: body };
+			return `\n\nComment of ${createdAt.slice(0, 10)} by ${author === us ? "the " : ""}${by}:${outsiderNote(author, us)}\n${quoted(text)}`;
+		})
 		.join("");
 
 export const ticketFile = ({ number, title, body }: { number: number; title: string; body: string }) => `# Ticket ${number}: ${title}\n\n${body}\n`;
@@ -417,11 +462,17 @@ export function wrongOrder(number: number, waitsFor: number[], partOf: number | 
 const BEING_BUILT: string[] = ["Building", "Testing"];
 const CAN_GO_BACK: string[] = ["Refined", "Approved"];
 
+export const isBeingBuilt = (status: string) => BEING_BUILT.includes(status);
+
+/** The builder has the text already. */
+export const wrongToRewrite = (number: number, status: string) =>
+	isBeingBuilt(status) ? `#${number} is in ${status}, its text stays. Make a new ticket that names #${number} for what has to change.` : undefined;
+
 /** The refiner and the planner leave alone what is being built. */
 export function wrongToPlan(number: number, tickets: Pick<Ticket, "number" | "status">[]): string | undefined {
 	const ticket = tickets.find((ticket) => ticket.number === number);
 	if (!ticket) return `#${number} is not open.`;
-	if (BEING_BUILT.includes(ticket.status)) return `#${number} is in ${ticket.status}, it is not changed anymore.`;
+	if (isBeingBuilt(ticket.status)) return `#${number} is in ${ticket.status}, it is not changed anymore.`;
 }
 
 export function wrongWaits(number: number, waitsFor: number[], tickets: (Placed & Pick<Ticket, "status">)[]): string | undefined {

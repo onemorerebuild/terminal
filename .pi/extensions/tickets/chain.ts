@@ -333,11 +333,11 @@ async function stop(error: unknown, number?: number, isFeature = false): Promise
 	const written = number ? await report(number, { problem, ci: undefined }).then(() => [number], (error) => (console.error(error), [])) : [];
 	if (!number) return tell("stopped", `Stopped: ${problem}`);
 	if (error instanceof Question)
-		return tell("question", `#${number} waits for you: ${problem}. Ask the user, and put what they choose in the ticket with ticket_answer. Then it goes on where it was.`, written);
+		return tell("question", `#${number} waits for you: ${problem}. Ask the user, and put what they choose in the ticket with ticket_go_on. Then it goes on where it was.`, written);
 	// The same words for every ticket, so that the queue tells it once.
 	if (error instanceof NotTheTicket && written.length)
-		return error.tests.forEach((test) => tell("stopped", `The test \`${test}\` failed twice with a ticket, and also on the commit that the ticket started from, so it is not the ticket. Ask the user if the test is solved first, or what else has to happen, and put that in each ticket with ticket_answer. Then it goes on.`, written));
-	const goesOn = isFeature ? "Then ticket_deliver tries it again." : "Put that in the ticket with ticket_answer, then it goes on where it was.";
+		return error.tests.forEach((test) => tell("stopped", `The test \`${test}\` failed twice with a ticket, and also on the commit that the ticket started from, so it is not the ticket. Ask the user if the test is solved first, or what else has to happen, and put that in each ticket with ticket_go_on. Then it goes on.`, written));
+	const goesOn = isFeature ? "Then ticket_deliver tries it again." : "Put that in the ticket with ticket_go_on, then it goes on where it was.";
 	tell("stopped", `#${number} waits for you: ${problem}. Ask the user if it is tried again as it is, or what has to change. ${goesOn}`, written);
 }
 

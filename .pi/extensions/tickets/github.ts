@@ -3,10 +3,11 @@ import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 import { promisify } from "node:util";
-import { AGENT_MARK, type Comment, columnId, type Delivery, type Filled, type Finding, folderName, hasText, type News, orderChanges, section, type Status, type Ticket, ticketFile } from "./rules.ts";
+import { AGENT_MARK, asSaid, type Comment, columnId, type Delivery, type Filled, type Finding, folderName, hasText, type News, orderChanges, section, type Status, type Ticket, ticketFile } from "./rules.ts";
 import { ticketTemplate } from "./templates.ts";
 import type { Loop } from "./loop.ts";
 import type { Run, Waiting } from "./ci.ts";
+import type { Written } from "./comments.ts";
 import type { Bug } from "./unreliable.ts";
 
 /** The only place that says who the agents are on GitHub. */
@@ -25,12 +26,15 @@ export const trees = path.join(os.homedir(), ".worktrees", project.repo);
 export const logs = path.join(trees, "logs");
 export const signal = path.join(logs, "signal");
 export const progressLog = path.join(logs, "progress.jsonl");
-/** Holds the process that is refining. */
+/** Holds the process that is refining, a round or a comment. */
 export const refineLock = path.join(logs, "refining");
+export const commentsFile = path.join(logs, "comments.json");
+/** Holds the process that sorts the comments of the user. */
+export const sortLock = path.join(logs, "sorting");
 /** Holds the process that is building. */
 export const lock = path.join(logs, "building");
 
-export const tell = (kind: News["kind"], text: string, tickets: number[] = []) => fs.appendFileSync(signal, `${JSON.stringify({ kind, text, tickets })}\n`);
+export const tell = (kind: News["kind"], text: string, tickets: number[] = [], comment?: string) => fs.appendFileSync(signal, `${JSON.stringify({ kind, text, tickets, comment })}\n`);
 
 const run = promisify(execFile);
 
@@ -260,8 +264,8 @@ export async function newBug(title: string, text: string, label: string, foundIn
 	return number;
 }
 
-export async function closeAsSame(number: number, sameAs: number): Promise<void> {
-	const comment = `The same as #${sameAs}, everything that was asked is there.`;
+export async function closeAsSame(number: number, sameAs: number, profile: string): Promise<void> {
+	const comment = asSaid(profile, `The same as #${sameAs}, everything that was asked is there.`);
 	await gh("issue", "close", String(number), "-R", REPO, "--reason", "not planned", "--comment", comment);
 }
 
@@ -349,11 +353,32 @@ export async function placeInColumn(numbers: number[]): Promise<void> {
 	}
 }
 
-/** Without the mark of the agents, so that the refiner reads it. */
-export async function sendBack(number: number, reason: string): Promise<void> {
-	await gh("api", `repos/${REPO}/issues/${number}/comments`, "-f", `body=Back from the planner: ${reason}`);
+/** Puts what an agent says in the conversation under a ticket. */
+export async function say(number: number, profile: string, text: string): Promise<void> {
+	await gh("api", `repos/${REPO}/issues/${number}/comments`, "-f", `body=${asSaid(profile, text)}`);
+}
+
+export async function sendBack(number: number, profile: string, reason: string): Promise<void> {
+	await say(number, profile, `Back to the refiner: ${reason}`);
 	await move(number, "Next");
 }
+
+/** One question for all tickets, also what was changed since then. It does not count for the limit of the board. */
+export async function writtenSince(since: string): Promise<Written[]> {
+	const fields = `{ id, number: (.issue_url | split("/") | last | tonumber), author: (.user.login // "unknown"), body, createdAt: .created_at, hasEyes: (.reactions.eyes > 0) }`;
+	const lines = await gh("api", `repos/${REPO}/issues/comments?since=${since}&per_page=100`, "--paginate", "--jq", `.[] | ${fields} | tojson`);
+	return lines.split("\n").filter(Boolean).map((line) => JSON.parse(line));
+}
+
+/** Gives false when the user removed the comment. */
+export const giveEyes = (comment: number): Promise<boolean> =>
+	gh("api", `repos/${REPO}/issues/comments/${comment}/reactions`, "-f", "content=eyes").then(
+		() => true,
+		(error) => {
+			if (/HTTP 404/.test(error.message)) return false;
+			throw error;
+		},
+	);
 
 export async function writeTicket(number: number, body: string, label: string, difficulty: string, waitsFor: number[], partOf: number | undefined): Promise<void> {
 	const changes = blockerArgs(await allBlockers(number), waitsFor);

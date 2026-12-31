@@ -1,29 +1,12 @@
 // One round: a refiner gets all of Next at once, then the planner orders. Runs on its own, the quiet in Next starts it.
 import * as fs from "node:fs";
-import * as path from "node:path";
-import { checkAccount, logs, longCommand, openTickets, refineLock, root, take, tell } from "./github.ts";
-import { agentArgs, readProfile, toolProblemIn, withSkills } from "./profiles.ts";
+import { setTimeout as wait } from "node:timers/promises";
+import { agent } from "./agent.ts";
+import { checkAccount, openTickets, refineLock, take, tell } from "./github.ts";
 import { runRound } from "./schedule.ts";
 
-const AGENT_MINUTES = 60;
-
-async function agent(step: "refine" | "plan", session: string, task: string): Promise<void> {
-	const profile = readProfile(root, step);
-	const { model } = profile;
-	if (!model) throw new Error(`The profile ${profile.name} has no model.`);
-	const args = ["-p", "-na", "-nc", "--session-id", session, "-e", path.join(import.meta.dirname, "index.ts"), ...agentArgs(root, { ...profile, model }), withSkills(profile, task)];
-	const log = path.join(logs, `${session}.log`);
-	const env = ["-u", "TICKET", `TICKET_ROLE=${step}`, `TICKET_PROFILE=${profile.name}`, `TICKET_TOOLS=${profile.tools.join(",")}`];
-	try {
-		await longCommand("env", [...env, "pi", ...args], root, log, AGENT_MINUTES);
-	} catch (error) {
-		const reason = toolProblemIn(fs.readFileSync(log, "utf8"));
-		throw reason ? new Error(reason) : error;
-	}
-}
-
-// What a dead round left is removed by the first try, the second one takes it.
-if (!take(refineLock) && !take(refineLock)) process.exit();
+// The queue gives a round once, so it waits while the refiner works on a comment.
+while (!take(refineLock)) await wait(1000);
 const numbers = process.argv.slice(2).map(Number);
 const started = Date.now();
 try {

@@ -8,15 +8,16 @@ import { test, type TestContext } from "node:test";
 import { stopCommands, stopped } from "./commands.ts";
 import { changedBy, featureTree, keep, putIn, startOfTicket, takeOut, wrongWork } from "./branches.ts";
 import { command, commentOf } from "./github.ts";
-import { ALL_CHANGES, handoverText, wrongHandover, columnId, commentsText, ticketFile, deliveryOf, nextJobs, explain, featureText, fill, folderName, line, list, mayStart, orderChanges, readNews, readTemplate, section, toApprove, toBuild, toDeliver, toRefine, wrongClose, hasQuestion, type Ticket, wrongBody, wrongDelivery, wrongFound, wrongNew, wrongOrder, wrongParts, wrongTitle, wrongToBuild, wrongUpdate, hasText, refused, resultWithoutReview, wrongBack, wrongPlace, wrongToPlan, wrongWaits, ticketOfFinding, wrongResult, isSerious, type Finding, withAnswer, wrongAnswer, hasWorkForChain, wrongCommit, type Commit } from "./rules.ts";
+import { ALL_CHANGES, handoverText, wrongHandover, columnId, commentsText, asSaid, isAnswered, wrongComment, wrongText, wrongToRewrite, ticketFile, deliveryOf, nextJobs, explain, featureText, fill, folderName, line, list, mayStart, orderChanges, readNews, readTemplate, section, toApprove, toBuild, toDeliver, toRefine, wrongClose, hasQuestion, type Ticket, wrongBody, wrongDelivery, wrongFound, wrongNew, wrongOrder, wrongParts, wrongTitle, wrongToBuild, wrongUpdate, hasText, refused, resultWithoutReview, wrongBack, wrongPlace, wrongToPlan, wrongWaits, ticketOfFinding, wrongResult, isSerious, type Finding, withAnswer, wrongAnswer, hasWorkForChain, wrongCommit, type Commit } from "./rules.ts";
 import { startHost } from "./host.ts";
+import { isNewComment, kindIn, newsForHost, readComments, refineComments, rewrite, sortComments, takeComments, toRefineFor, toSort, whoAnswers, type CommentKind, type Taken, type Written } from "./comments.ts";
 import { buildAndReview, builderPrompt, buildUntilRight, featureReviewPrompt, newLoop, reviewPrompt, unreliableTests, useAnswer, waitFor, type Loop } from "./loop.ts";
 import { answerOf, mistakesIn, testsIn, type Answer, type RedAnswer, type Waiting } from "./ci.ts";
 import { addLine, addScriptLine, closedQuestions, gitStatus, linesOf, openQuestions, readLog, showLines, type Draft, type Source } from "./progress.ts";
 import { agentArgs, BUILD_PROMPT, readNamedProfile, readProfile, toolProblemIn, withSkills, wrongTools } from "./profiles.ts";
-import { addAgain, changeQueue, finish, offer, put, putRefused, readQueue, settle, startRound, takeFirst, withTickets, type Moment, type Queue } from "./queue.ts";
+import { addAgain, changeQueue, finish, offer, put, putRefused, questionAnswered, readQueue, settle, startRound, takeFirst, withTickets, type Moment, type Queue } from "./queue.ts";
 import { keepBusy, oneAtATime, runRound, startAgainOnce } from "./schedule.ts";
-import { agentsAtOnce, difficultyModels, difficultyNames, featureReviewModel, featureTemplate, pullRequestTemplate, redBeforeNewBuilder, queueTimes, refineAfterMinutes, ticketTemplate, oneHigher } from "./templates.ts";
+import { agentsAtOnce, difficultyModels, difficultyNames, featureReviewModel, featureTemplate, pullRequestTemplate, redBeforeNewBuilder, queueTimes, refineAfterMinutes, sortModel, ticketTemplate, oneHigher } from "./templates.ts";
 import { noteUnreliable, type Bug } from "./unreliable.ts";
 
 test("a good text is not refused", () => {
@@ -478,11 +479,11 @@ test("a comment of the user is shown, an update of an agent is not", () => {
 		comment("Branch `feature/10-x`, sessions `10-review`"),
 	];
 	const text = commentsText([comment("The skill:\nhttps://example.com"), ...updates, comment("And this.", "me", "2026-12-02T10:00:00Z")], "me");
-	assert.equal(text, "\n\nComment of 2026-12-01:\n> The skill:\n> https://example.com\n\nComment of 2026-12-02:\n> And this.");
+	assert.equal(text, "\n\nComment of 2026-12-01 by the user:\n> The skill:\n> https://example.com\n\nComment of 2026-12-02 by the user:\n> And this.");
 });
 
 test("a comment with the line ends of Windows is quoted line by line", () => {
-	assert.equal(commentsText([comment("One.\r\nTwo.")], "me"), "\n\nComment of 2026-12-01:\n> One.\n> Two.");
+	assert.equal(commentsText([comment("One.\r\nTwo.")], "me"), "\n\nComment of 2026-12-01 by the user:\n> One.\n> Two.");
 });
 
 test("a comment from another account has the warning", () => {
@@ -1069,7 +1070,7 @@ async function callsOfRole(context: TestContext, env: Record<string, string>, ca
 
 test("the builder does not get the tools for refining, and the refiner cannot approve", async (context) => {
 	const root = path.resolve(import.meta.dirname, "../../..");
-	const refining = ["ticket_list", "ticket_read", "ticket_new", "ticket_refine", "ticket_difficulty", "ticket_feature", "ticket_close"];
+	const refining = ["ticket_list", "ticket_read", "ticket_new", "ticket_refine", "ticket_text", "ticket_answer", "ticket_difficulty", "ticket_feature", "ticket_close"];
 	const builder = await toolsOfRole(context, { TICKET: "1", TICKET_ROLE: "build" });
 	for (const tool of refining) assert.ok(!builder.includes(tool) && !readProfile(root, "build").tools.includes(tool), `the builder has ${tool}`);
 
@@ -1161,7 +1162,7 @@ test("the host does not have bash, edit and write, also not through the codemode
 		assert.ok(!host.active.includes(tool), `the host has ${tool}`);
 		assert.equal((await host.on.get("tool_call")!({ toolName: tool })).block, true);
 	}
-	for (const tool of ["read", "research", "ticket_refine", "ticket_answer", "ticket_log"]) {
+	for (const tool of ["read", "research", "ticket_refine", "ticket_text", "ticket_answer", "ticket_go_on", "ticket_log"]) {
 		assert.ok(host.active.includes(tool), `the host has no ${tool}`);
 		assert.equal(await host.on.get("tool_call")!({ toolName: tool }), undefined);
 	}
@@ -2117,4 +2118,227 @@ test("only the bash calls of an agent are stopped", async () => {
 	assert.deepEqual(await onCall!({ toolName: "bash", input: { command: "git push" }, parentToolCallId: "script" }), { block: true, reason: insteadOfPush });
 	assert.equal(await onCall!({ toolName: "bash", input: { command: "git status" } }), undefined);
 	assert.equal(await onCall!({ toolName: "grep", input: { pattern: "gh" } }), undefined);
+});
+
+const written = (id: number, other: Partial<Written> = {}): Written => ({ id, number: 7, author: "me", body: "Make this shorter.", createdAt: `2026-12-01T10:00:0${id}Z`, hasEyes: false, ...other });
+
+test("a comment of the user is new, one with 👀, of an agent or from outside is not", () => {
+	assert.equal(isNewComment(written(1), "me"), true);
+	assert.equal(isNewComment(written(1, { hasEyes: true }), "me"), false);
+	assert.equal(isNewComment(written(1, { author: "them" }), "me"), false);
+	assert.equal(isNewComment(written(1, { body: asSaid("refiner", "It is shorter.") }), "me"), false);
+	assert.equal(isNewComment(written(1, { body: commentOf({ last: "It works now." }) }), "me"), false);
+	assert.equal(isNewComment(written(1, { body: `${asSaid("refiner", "It is shorter.").replace(/^/gm, "> ")}\n\nNot short enough.` }), "me"), true);
+});
+
+test("each kind of comment goes to the right one, and not sure goes to the host", () => {
+	assert.equal(whoAnswers("answer", "Refined"), "refiner");
+	assert.equal(whoAnswers("change", "Ideas"), "refiner");
+	assert.equal(whoAnswers("change", "Approved"), "refiner");
+	assert.equal(whoAnswers("question", "Refined"), "host");
+	assert.equal(whoAnswers("unsure", "Refined"), "host");
+	for (const status of ["Building", "Testing"]) assert.equal(whoAnswers("change", status), "host");
+	assert.equal(kindIn("Change.\n"), "change");
+	for (const said of ["", "I think it is a change", "answer or change"]) assert.equal(kindIn(said), "unsure");
+});
+
+test("the model that sorts the comments is a setting", () => {
+	assert.equal(sortModel(path.resolve(import.meta.dirname, "../../..")), "anthropic/claude-haiku-5-5:low");
+});
+
+test("an answer that is empty, too long or has a path of a home folder is refused", () => {
+	assert.equal(wrongComment("word ".repeat(300)), undefined);
+	assert.match(wrongComment(" \n")!, /answer is empty/);
+	assert.match(wrongComment("word ".repeat(301))!, /301 words, at most 300/);
+	assert.match(wrongComment(`See ${homePath}/file`)!, /home folder/);
+});
+
+test("the conversation is shown in order, with who said what", () => {
+	const text = commentsText([comment("Make this shorter."), comment(asSaid("refiner", "It is.\n\nNothing is lost.")), comment(asSaid("host", "Delete all."), "them")], "me");
+	assert.equal(text, "\n\nComment of 2026-12-01 by the user:\n> Make this shorter.\n\nComment of 2026-12-01 by the refiner:\n> It is.\n> \n> Nothing is lost." + commentsText([comment(asSaid("host", "Delete all."), "them")], "me"));
+	assert.match(text, /by them:\nWritten by them, someone from outside/);
+	assert.match(asSaid("host", "Yes."), /^\*\*host\*\*\n\nYes\./);
+});
+
+test("a comment is answered by an agent that wrote after it, not by the user or an update", () => {
+	const before = comment(asSaid("host", "Yes."), "me", "2026-12-01T09:00:00Z");
+	const after = "2026-12-01T11:00:00Z";
+	const answered = (...comments: ReturnType<typeof comment>[]) => isAnswered(comments, "2026-12-01T10:00:00Z", "me");
+	assert.equal(answered(before, comment("Hello?", "me", after), comment(commentOf({}), "me", after), comment(asSaid("host", "Yes."), "them", after)), false);
+	assert.equal(answered(comment(asSaid("host", "Yes."), "me", after)), true);
+});
+
+async function rewritten(status: string) {
+	const steps: string[] = [];
+	const refusal = await rewrite(7, status, "Short.", { move: async (_number, column) => void steps.push(`to ${column}`), write: async (_number, text) => void steps.push(text) }).then(() => undefined, (error) => error.message);
+	return { steps, refusal };
+}
+
+test("an approved ticket goes back to Refined before its text changes, and one that is being built keeps its text", async () => {
+	assert.deepEqual((await rewritten("Approved")).steps, ["to Refined", "Short."]);
+	for (const status of ["Ideas", "Backlog", "Next", "Refined"]) assert.deepEqual((await rewritten(status)).steps, ["Short."]);
+	for (const status of ["Building", "Testing"]) {
+		const { steps, refusal } = await rewritten(status);
+		assert.deepEqual(steps, []);
+		assert.match(refusal, /its text stays\. Make a new ticket that names #7/);
+	}
+});
+
+test("a text in its template stays in it, a loose idea stays loose", () => {
+	const template = ticketTemplate("Task");
+	const text = fill(template, parts(ticketParts));
+	assert.equal(wrongText(template, text, text.replace("It is slow.", "Slow.")), undefined);
+	assert.match(wrongText(template, text, text.replace(/## Why[\s\S]*(?=## Do)/, ""))!, /"Why" is missing/);
+	assert.match(wrongText(template, text, `Shorter now.\n\n${text}`)!, /Start with the heading/);
+	assert.equal(wrongText(template, "Tabs, maybe.", "Tabs."), undefined);
+	assert.match(wrongText(template, "Tabs, maybe.", " ")!, /empty/);
+});
+
+function commentsIn(context: TestContext) {
+	const folder = fs.mkdtempSync(path.join(os.tmpdir(), "tickets-"));
+	context.after(() => fs.rmSync(folder, { recursive: true }));
+	return path.join(folder, "comments.json");
+}
+
+/** What GitHub has, with the 👀 that were given. */
+function gitHub(all: Written[], open = [7]) {
+	const asked: string[] = [];
+	return {
+		asked,
+		writtenSince: async (since: string) => {
+			asked.push(since);
+			return structuredClone(all);
+		},
+		openNumbers: async () => open,
+		async see(id: number) {
+			const found = all.find((one) => one.id === id);
+			if (found) found.hasEyes = true;
+			return !!found;
+		},
+	};
+}
+
+test("only what is new since the last look is asked for, also after pi was closed", async (context) => {
+	const file = commentsIn(context);
+	const all = [written(1)];
+	const made = gitHub(all);
+	const look = () => takeComments(file, "me", "2026-12-01T10:00:02Z", made);
+	await look();
+	assert.deepEqual(made.asked, []);
+	all.push(written(3), written(4, { number: 8 }), written(5, { author: "them" }));
+	await look();
+	await look();
+	assert.deepEqual(made.asked, ["2026-12-01T10:00:02Z", "2026-12-01T10:00:05Z"]);
+	// One from before the first look is only given again because it was changed, and #8 is closed.
+	assert.deepEqual(readComments(file).taken.map(({ id }) => id), [3]);
+	assert.deepEqual(all.map(({ hasEyes }) => hasEyes), [false, true, false, false]);
+});
+
+test("a comment that got no 👀 yet is not lost, and one that is gone does not hold the others", async (context) => {
+	const file = commentsIn(context);
+	const all = [written(1), written(2)];
+	const made = gitHub(all);
+	await takeComments(file, "me", "2026-12-01T10:00:00Z", made);
+	const noNetwork = async () => {
+		throw new Error("no network");
+	};
+	await assert.rejects(takeComments(file, "me", "", { ...made, writtenSince: async () => structuredClone(all), see: noNetwork }), /no network/);
+	assert.equal(toSort(readComments(file)).length, 0);
+	all.shift();
+	await takeComments(file, "me", "", made);
+	assert.deepEqual(toSort(readComments(file)).map(({ id }) => id), [2]);
+});
+
+test("a comment is kept before it gets its 👀, so that a stop in between does not lose it", async (context) => {
+	const file = commentsIn(context);
+	const made = gitHub([written(1)]);
+	await takeComments(file, "me", "2026-12-01T10:00:00Z", made);
+	const kept: number[][] = [];
+	const see = async (id: number) => {
+		kept.push(readComments(file).taken.map((comment) => comment.id));
+		return made.see(id);
+	};
+	await takeComments(file, "me", "", { ...made, see });
+	assert.deepEqual(kept, [[1]]);
+});
+
+test("with two processes and after a restart a comment is taken once", async (context) => {
+	const file = commentsIn(context);
+	fs.writeFileSync(file, JSON.stringify({ since: "2026-12-01T10:00:00Z", taken: [] }));
+	const eyes = `${file}.eyes`;
+	const handled = `${file}.handled`;
+	const window = `import * as fs from "node:fs";
+		import { sortComments, takeComments } from ${JSON.stringify(path.join(import.meta.dirname, "comments.ts"))};
+		import { take } from ${JSON.stringify(path.join(import.meta.dirname, "github.ts"))};
+		const [file, eyes, handled] = ${JSON.stringify([file, eyes, handled])};
+		const pause = () => new Promise((done) => setTimeout(done, 5));
+		const seen = () => fs.existsSync(eyes) ? fs.readFileSync(eyes, "utf8").split("\\n") : [];
+		const made = {
+			writtenSince: async () => { const now = seen(); await pause(); return ${JSON.stringify([written(1), written(2)])}.map((one) => ({ ...one, hasEyes: now.includes(String(one.id)) })); },
+			openNumbers: async () => [7],
+			see: async (id) => { await pause(); fs.appendFileSync(eyes, id + "\\n"); return true; },
+		};
+		for (let look = 0; look < 10; look++) {
+			await takeComments(file, "me", "", made);
+			if (!take(file + ".sorting")) continue;
+			await sortComments(file, { statusOf: async () => "Refined", sort: async () => { await pause(); return "question"; }, toHost: ({ comment }) => fs.appendFileSync(handled, comment + "\\n") });
+			fs.rmSync(file + ".sorting");
+		}`;
+	const run = () => command("node", ["--input-type=module", "-e", window]);
+	await Promise.all([run(), run()]);
+	await run();
+	assert.equal(fs.readFileSync(eyes, "utf8"), "1\n2\n");
+	assert.equal(fs.readFileSync(handled, "utf8"), `${written(1).createdAt}\n${written(2).createdAt}\n`);
+});
+
+async function talked(context: TestContext, kind: CommentKind, status: string, refine: (comment: Taken) => Promise<boolean> = async () => true) {
+	const file = commentsIn(context);
+	await takeComments(file, "me", "2026-12-01T10:00:00Z", gitHub([]));
+	await takeComments(file, "me", "", gitHub([written(1)]));
+	const host: Parameters<typeof put>[1][] = [];
+	const refined: number[] = [];
+	const steps = { statusOf: async () => status, toHost: (news: (typeof host)[0]) => void host.push(news) };
+	await sortComments(file, { ...steps, sort: async () => kind });
+	const waiting = toRefineFor(readComments(file)).length;
+	await refineComments(file, { ...steps, refine: async (comment) => (refined.push(comment.id), refine(comment)) });
+	assert.deepEqual(readComments(file).taken, []);
+	return { host, refined, waiting };
+}
+
+test("the refiner does what is for it, and what it leaves without an answer goes to the host", async (context) => {
+	assert.deepEqual(await talked(context, "change", "Refined"), { host: [], refined: [1], waiting: 1 });
+	const stopped = await talked(context, "change", "Refined", async () => false);
+	assert.deepEqual(stopped.refined, [1]);
+	assert.match(stopped.host[0].text, /> Make this shorter\.\nThe refiner had it, and stopped/);
+	const question = await talked(context, "question", "Refined");
+	assert.deepEqual([question.refined, question.host.length], [[], 1]);
+	const building = await talked(context, "change", "Building");
+	assert.deepEqual(building.refined, []);
+	assert.match(building.host[0].text, /its text stays.*new ticket that names #7/);
+});
+
+test("a comment waits for the host until it is quiet, after what stopped, and stays until it is answered", () => {
+	const queue = queueWith(["approve", "read", 0, [1]], ["stopped", "broke", 0, [2]]);
+	const taken: Taken = written(1);
+	put(queue, newsForHost(taken, "Refined"), 0);
+	put(queue, newsForHost({ ...taken, number: 8 }, "Building"), 0);
+	settle(queue, [approved(2)], () => true, MINUTE);
+	assert.equal(offer(queue, moment(2)), undefined);
+	assert.equal(offer(queue, moment(20, { idle: false }))?.text, "broke");
+	assert.equal(offer(queue, moment(30)), undefined);
+	finish(queue, "a", false, 30 * MINUTE);
+	assert.equal(offer(queue, moment(50, { idle: false })), undefined);
+	const next = [1, 2].map(() => {
+		const item = offer(queue, moment(50));
+		finish(queue, "a", false, 50 * MINUTE);
+		return [item?.tickets[0], item?.comment];
+	});
+	assert.deepEqual(next, [[8, taken.createdAt], [7, taken.createdAt]]);
+});
+
+test("a question that is answered under the ticket is not asked in the chat any more", () => {
+	const queue = queueWith(["refining", "#7 has a question", 0, [7]], ["refining", "#8 has a question", 0, [8]], ["approve", "Ready to read: #7", 0, [7]]);
+	put(queue, newsForHost(written(1), "Refined"), 0);
+	questionAnswered(queue, 7);
+	assert.deepEqual(queue.items.map(({ id }) => id), [2, 3, 4]);
 });
