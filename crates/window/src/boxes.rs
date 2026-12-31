@@ -83,6 +83,7 @@ pub fn shapes(text: &str, width: f32, height: f32, light: f32) -> Option<Vec<Sha
 }
 
 /// The lines from the middle of the cell: up, right, down and left.
+#[expect(clippy::too_many_lines, reason = "#162")]
 fn arms(character: char) -> Option<[Line; 4]> {
     Some(match character {
         '─' => [N, L, N, L],

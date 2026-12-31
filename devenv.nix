@@ -6,6 +6,34 @@
   ...
 }:
 
+let
+  checkCode = pkgs.writeShellScript "check-code" ''
+    # git also commits from a shell without devenv
+    if [ "$DEVENV_ROOT" != "$PWD" ]; then
+      exec devenv shell -- "$0"
+    fi
+
+    failed=0
+    if ! cargo fmt --all --check; then
+      echo "Wrong format. Run 'cargo fmt' and add the changes."
+      failed=1
+    fi
+    if ! cargo clippy --workspace --all-targets -- -D warnings; then
+      cat <<'END'
+    What to do instead:
+      unwrap, expect     pass the error on with ?, or handle it. Tests may use them.
+      thrown away        handle the error or pass it on. When nothing has to be done,
+                         say for which failure, with a match or is_err().
+      switched off       solve the warning, else #[expect(<lint>, reason = "<why>")].
+      unfulfilled mark   remove the #[expect], it is not needed any more.
+      too many lines     split the function by what it does.
+    Examples: .pi/team/skills/writing-rust/rules/
+    END
+      failed=1
+    fi
+    exit $failed
+  '';
+in
 {
   # https://devenv.sh/basics/
   env.GREET = "devenv";
@@ -75,7 +103,13 @@
   '';
 
   # https://devenv.sh/git-hooks/
-  # git-hooks.hooks.shellcheck.enable = true;
+  git-hooks.hooks.check-code = {
+    enable = true;
+    name = "format and clippy";
+    entry = "${checkCode}";
+    pass_filenames = false;
+    always_run = true;
+  };
 
   # See full reference at https://devenv.sh/reference/options/
 }

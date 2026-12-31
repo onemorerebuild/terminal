@@ -456,6 +456,7 @@ fn keys_become_bytes() {
 }
 
 #[test]
+#[expect(clippy::too_many_lines, reason = "#162")]
 fn modified_keys_are_plain_until_the_program_asks_for_more() {
     let mut vt = Vt::new(
         3,

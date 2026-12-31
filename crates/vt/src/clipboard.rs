@@ -68,6 +68,7 @@ impl OnClipboardWrite for Effects {
         };
         let result = match text {
             Some(text) => {
+                #[expect(clippy::let_underscore_must_use, reason = "#134")]
                 let _ = self
                     .clipboard
                     .try_send(ClipboardRequest::Write { primary, text });
