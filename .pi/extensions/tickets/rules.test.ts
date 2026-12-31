@@ -8,7 +8,7 @@ import { test, type TestContext } from "node:test";
 import { stopCommands, stopped } from "./commands.ts";
 import { changedBy, featureTree, keep, putIn, startOfTicket, takeOut } from "./branches.ts";
 import { command, commentOf } from "./github.ts";
-import { handoverText, wrongHandover, columnId, commentsText, ticketFile, deliveryOf, nextJobs, explain, featureText, fill, folderName, line, list, mayStart, orderChanges, readNews, readTemplate, section, toApprove, toBuild, toDeliver, toRefine, wrongClose, hasQuestion, type Ticket, wrongBody, wrongDelivery, wrongFound, wrongNew, wrongOrder, wrongParts, wrongTitle, wrongToBuild, wrongUpdate, hasText, refused, resultWithoutReview, wrongBack, wrongPlace, wrongToPlan, wrongWaits, ticketOfFinding, wrongResult, isSerious, type Finding, withAnswer, wrongAnswer, wrongCommit, type Commit } from "./rules.ts";
+import { ALL_CHANGES, handoverText, wrongHandover, columnId, commentsText, ticketFile, deliveryOf, nextJobs, explain, featureText, fill, folderName, line, list, mayStart, orderChanges, readNews, readTemplate, section, toApprove, toBuild, toDeliver, toRefine, wrongClose, hasQuestion, type Ticket, wrongBody, wrongDelivery, wrongFound, wrongNew, wrongOrder, wrongParts, wrongTitle, wrongToBuild, wrongUpdate, hasText, refused, resultWithoutReview, wrongBack, wrongPlace, wrongToPlan, wrongWaits, ticketOfFinding, wrongResult, isSerious, type Finding, withAnswer, wrongAnswer, wrongCommit, type Commit } from "./rules.ts";
 import { startHost } from "./host.ts";
 import { buildAndReview, builderPrompt, featureReviewPrompt, newLoop, reviewPrompt, type Loop } from "./loop.ts";
 import { addLine, closedQuestions, gitStatus, linesOf, openQuestions, readLog, showLines, type Draft, type Source } from "./progress.ts";
@@ -326,6 +326,15 @@ async function repository(context: TestContext) {
 	};
 	return { folder, repo, git, ticketBranch };
 }
+
+test("a path of a home folder is seen in a binary file, and when git always gives colours", async (context) => {
+	const { folder, repo, git, ticketBranch } = await repository(context);
+	await git(repo, "config", "color.ui", "always");
+	await ticketBranch("text", "main", "notes", homePath);
+	await ticketBranch("binary", "main", "image", `\0${homePath}`);
+	for (const branch of ["text", "binary"])
+		assert.match(whyRefused({ diff: await git(path.join(folder, branch), "log", "-1", "--format=", ...ALL_CHANGES) }), /changes have the path/, branch);
+});
 
 const inFeature = { feature: 10, featureTitle: "Splits" };
 

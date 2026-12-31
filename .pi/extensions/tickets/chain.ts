@@ -7,7 +7,7 @@ import {
 	pullRequestOf, readTicket, report, root, sessions, take, tell, tidy, tidyFeature, treeOf, trees, waitingTickets, writeTicket, type FullTicket,
 } from "./github.ts";
 import { changedBy, featureTree, keep, putIn, startOfTicket, takeOut } from "./branches.ts";
-import { deliveryOf, featureText, fill, isSerious, isSignedBy, nextJobs, personal, resultWithoutReview, ticketOfFinding, type Finding, type Job, type Ticket } from "./rules.ts";
+import { ALL_CHANGES, deliveryOf, featureText, fill, isSerious, isSignedBy, nextJobs, personal, resultWithoutReview, ticketOfFinding, type Finding, type Job, type Ticket } from "./rules.ts";
 import { buildAndReview, builderPrompt, featureReviewPrompt, newLoop, reviewPrompt, type Loop } from "./loop.ts";
 import { agentArgs, readProfile, toolProblemIn, type Profile, type Step } from "./profiles.ts";
 import { keepBusy, oneAtATime } from "./schedule.ts";
@@ -167,7 +167,7 @@ async function check(tree: string, start: string, log: string): Promise<void> {
 	const signers = await here("log", "--format=%G? %GS", `${start}..HEAD`);
 	if (signers.split("\n").filter(Boolean).some((signer) => !isSignedBy(signer, project.email))) throw new Problem("a commit has the wrong signature");
 
-	const news = await here("log", "-p", "--diff-merges=remerge", "--format=+%B", `${start}..HEAD`);
+	const news = await here("log", ...ALL_CHANGES, "--format=+%B", `${start}..HEAD`);
 	if (personal(news.split("\n").filter((line) => line.startsWith("+")).join("\n"))) throw new Problem("a commit has the path of a home folder");
 }
 

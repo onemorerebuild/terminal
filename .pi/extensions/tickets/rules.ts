@@ -180,6 +180,9 @@ export function personal(text: string): string | undefined {
 	return HOME_FOLDER.test(text) ? "Leave out the path in a home folder, everything is public." : undefined;
 }
 
+/** Shows every changed line to `personal`, also of a binary file, and whatever the settings of git are. */
+export const ALL_CHANGES = ["-p", "--diff-merges=remerge", "--text", "--no-color", "--no-ext-diff", "--no-textconv"];
+
 export type Commit = { message: string; signature: string; isMerge: boolean; diff: string };
 
 /** `signature` is what git gives for `%G? %GS`. */

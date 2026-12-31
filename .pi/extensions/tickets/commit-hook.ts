@@ -1,7 +1,7 @@
 // The reference-transaction hook of git, see devenv.nix. A refused commit is not put on its branch.
 import * as fs from "node:fs";
 import { command, project } from "./github.ts";
-import { wrongCommit } from "./rules.ts";
+import { ALL_CHANGES, wrongCommit } from "./rules.ts";
 
 const git = (...args: string[]) => command("git", args, process.cwd());
 
@@ -26,7 +26,7 @@ for (const commit of commits.split("\n").filter(Boolean)) {
 			message,
 			signature: await show("%G? %GS"),
 			isMerge: (await show("%P")).includes(" "),
-			diff: await show("", "-p", "--diff-merges=remerge", "--no-ext-diff", "--no-textconv"),
+			diff: await show("", ...ALL_CHANGES),
 		},
 		project.email,
 	);
