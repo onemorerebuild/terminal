@@ -7,6 +7,7 @@ import { AGENT_MARK, type Comment, columnId, type Delivery, type Filled, type Fi
 import { ticketTemplate } from "./templates.ts";
 import type { Loop } from "./loop.ts";
 import type { Run, Waiting } from "./ci.ts";
+import type { Bug } from "./unreliable.ts";
 
 /** The only place that says who the agents are on GitHub. */
 export const project = {
@@ -23,6 +24,7 @@ export const root = path.resolve(import.meta.dirname, "../../..");
 export const trees = path.join(os.homedir(), ".worktrees", project.repo);
 export const logs = path.join(trees, "logs");
 export const signal = path.join(logs, "signal");
+export const progressLog = path.join(logs, "progress.jsonl");
 /** Holds the process that is refining. */
 export const refineLock = path.join(logs, "refining");
 /** Holds the process that is building. */
@@ -163,6 +165,15 @@ export async function openTickets(): Promise<Ticket[]> {
 		feel: !!section(issue.body, "Feel first"),
 		...deliveryStateOf(issue.number, issue.parent?.number),
 	}));
+}
+
+/** Only our own, someone from outside can write the name of a test in a bug too. */
+export async function openBugs(): Promise<Bug[]> {
+	const data = await query(
+		`{ repository(owner: "${project.owner}", name: "${project.repo}") { issues(states: OPEN, first: 100, orderBy: { field: CREATED_AT, direction: ASC }) {
+			nodes { number title body author { login } issueType { name } } } } }`,
+	);
+	return data.repository.issues.nodes.filter((issue: any) => issue.issueType?.name === "Bug" && issue.author?.login === project.agent);
 }
 
 function deliveryStateOf(number: number, feature: number | undefined) {
@@ -356,7 +367,7 @@ export async function writeTicket(number: number, body: string, label: string, d
 	await move(number, "Refined");
 }
 
-export type Progress = { comment?: number; branch?: string; build?: string; review?: string; built?: boolean; order?: string; problem?: string; last?: string; result?: Filled[]; found?: Finding[]; question?: string; loop?: Loop; ci?: Waiting; deliver?: boolean; holds?: number[]; delivery?: Delivery };
+export type Progress = { comment?: number; branch?: string; build?: string; review?: string; built?: boolean; order?: string; problem?: string; last?: string; result?: Filled[]; found?: Finding[]; question?: string; loop?: Loop; ci?: Waiting; deliver?: boolean; holds?: number[]; delivery?: Delivery; byItself?: string[] };
 
 export const progressOf = (number: number): Progress => {
 	const file = path.join(logs, `${number}.json`);
@@ -369,6 +380,7 @@ export function commentOf(progress: Progress): string {
 	const lines = [
 		progress.last,
 		progress.order && `**The order was wrong:** ${progress.order}`,
+		progress.byItself && `**Went on by itself:**\n\n${progress.byItself.map((words) => `- ${words}`).join("\n")}`,
 		progress.problem && `**Stopped:** ${progress.problem}`,
 		progress.branch ? `Branch \`${progress.branch}\`, sessions ${sessions(progress)}` : "No session yet.",
 	];

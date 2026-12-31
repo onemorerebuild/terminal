@@ -6,17 +6,18 @@ import * as os from "node:os";
 import * as path from "node:path";
 import { test, type TestContext } from "node:test";
 import { stopCommands, stopped } from "./commands.ts";
-import { changedBy, featureTree, keep, putIn, startOfTicket, takeOut } from "./branches.ts";
+import { changedBy, featureTree, keep, putIn, startOfTicket, takeOut, wrongWork } from "./branches.ts";
 import { command, commentOf } from "./github.ts";
 import { ALL_CHANGES, handoverText, wrongHandover, columnId, commentsText, ticketFile, deliveryOf, nextJobs, explain, featureText, fill, folderName, line, list, mayStart, orderChanges, readNews, readTemplate, section, toApprove, toBuild, toDeliver, toRefine, wrongClose, hasQuestion, type Ticket, wrongBody, wrongDelivery, wrongFound, wrongNew, wrongOrder, wrongParts, wrongTitle, wrongToBuild, wrongUpdate, hasText, refused, resultWithoutReview, wrongBack, wrongPlace, wrongToPlan, wrongWaits, ticketOfFinding, wrongResult, isSerious, type Finding, withAnswer, wrongAnswer, hasWorkForChain, wrongCommit, type Commit } from "./rules.ts";
 import { startHost } from "./host.ts";
-import { buildAndReview, builderPrompt, featureReviewPrompt, newLoop, reviewPrompt, useAnswer, waitFor, type Loop } from "./loop.ts";
-import { answerOf, mistakesIn, type Answer, type Waiting } from "./ci.ts";
-import { addLine, closedQuestions, gitStatus, linesOf, openQuestions, readLog, showLines, type Draft, type Source } from "./progress.ts";
+import { buildAndReview, builderPrompt, buildUntilRight, featureReviewPrompt, newLoop, reviewPrompt, unreliableTests, useAnswer, waitFor, type Loop } from "./loop.ts";
+import { answerOf, mistakesIn, testsIn, type Answer, type RedAnswer, type Waiting } from "./ci.ts";
+import { addLine, addScriptLine, closedQuestions, gitStatus, linesOf, openQuestions, readLog, showLines, type Draft, type Source } from "./progress.ts";
 import { agentArgs, BUILD_PROMPT, readNamedProfile, readProfile, toolProblemIn, withSkills, wrongTools } from "./profiles.ts";
-import { addAgain, changeQueue, finish, offer, put, putRefused, readQueue, settle, startRound, takeFirst, type Moment, type Queue } from "./queue.ts";
-import { keepBusy, oneAtATime, runRound } from "./schedule.ts";
+import { addAgain, changeQueue, finish, offer, put, putRefused, readQueue, settle, startRound, takeFirst, withTickets, type Moment, type Queue } from "./queue.ts";
+import { keepBusy, oneAtATime, runRound, startAgainOnce } from "./schedule.ts";
 import { agentsAtOnce, difficultyModels, difficultyNames, featureReviewModel, featureTemplate, pullRequestTemplate, redBeforeNewBuilder, queueTimes, refineAfterMinutes, ticketTemplate, oneHigher } from "./templates.ts";
+import { noteUnreliable, type Bug } from "./unreliable.ts";
 
 test("a good text is not refused", () => {
 	assert.equal(wrongUpdate("Tabs open and close."), undefined);
@@ -1536,7 +1537,7 @@ test("the line of a ticket has its difficulty", () => {
 const finding = (weight: Finding["weight"], wrong = "It stops"): Finding => ({ weight, wrong, where: "a.rs:1", seen: "a test fails", should: "It goes on.", pitfall: "new" });
 
 const green: Answer = { run: 7, attempt: 1, kind: "green" };
-const red: Answer = { run: 7, attempt: 1, kind: "red", mistakes: "error: it does not compile" };
+const red: RedAnswer = { run: 7, attempt: 1, kind: "red", mistakes: "error: it does not compile", failed: [], passed: [] };
 const broken: Answer = { run: 7, attempt: 1, kind: "broken" };
 const pushed: Waiting = { commit: "abc", branch: "ticket/1-a" };
 const intoFeature: Waiting = { ...pushed, into: { feature: "feature/10-splits", commit: "def" } };
@@ -1690,6 +1691,212 @@ test("a builder gets only the part of the log with the mistakes", () => {
 test("a builder gets why a test crashed", () => {
 	const log = ["error: test failed, to rerun pass `-p pty --lib`", "", "Caused by:", "  process didn't exit successfully (signal: 6, SIGABRT)", "✖ Tests failed :("];
 	assert.match(mistakesIn(log.join("\n")), /test failed.*SIGABRT/s);
+});
+
+test("the tests that failed and passed are read from the log", () => {
+	const log = [
+		"test tests::lines_wrap ... ok",
+		"test tests::stops - should panic ... ok",
+		"test tests::skipped ... ignored",
+		"test tests::the_bell_rings ... FAILED",
+		"---- tests::the_bell_rings stdout ----",
+		"test result: FAILED. 2 passed; 1 failed",
+		"error: test failed, to rerun pass `-p vt --lib`",
+		"✔ a good one (0.32ms)",
+		"✖ two (or more) stop (12.7ms)",
+		"✖ failing tests:",
+		"✖ two (or more) stop (12.7ms)",
+		"  +   '✖ x'",
+		"✖ Running tests in 20s",
+	];
+	const { failed, passed } = testsIn(log.map((line) => `devenv test\tRun devenv test\t2026-01-02T10:00:00.1Z   ${line}`).join("\n"));
+	assert.deepEqual(failed, ["the_bell_rings", "two (or more) stop"]);
+	assert.deepEqual(passed, ["lines_wrap", "stops", "a good one"]);
+});
+
+const fails = (...failed: string[]): RedAnswer => ({ ...red, mistakes: `failed: ${failed}`, failed, passed: ["a", "b", "c"].filter((test) => !failed.includes(test)) });
+const askedAgain = (loop: Loop, waiting: Waiting, answer: Answer) => {
+	const { next, waiting: again } = useAnswer(loop, waiting, answer, 3);
+	assert.equal(next, "retry");
+	return again!;
+};
+/** What comes after the same tests failed twice, and CI answered for the commit that the ticket started from. */
+const withStart = (loop: Loop, answer: Answer, twice = fails("a"), waiting = pushed) => {
+	const again = askedAgain(loop, waiting, twice);
+	assert.equal(useAnswer(loop, again, { ...twice, attempt: 2 }, 3).next, "start");
+	return useAnswer(loop, { commit: "old", branch: "ticket/1-a-start", before: { waiting: again, answer: { ...twice, attempt: 2 } } }, answer, 3);
+};
+
+test("a test that fails once and then passes goes on, without the builder", () => {
+	const loop = newLoop();
+	const again = askedAgain(loop, pushed, fails("a"));
+	assert.equal(again.used, 1);
+	assert.deepEqual(unreliableTests(again, { ...green, attempt: 2 }), ["a"]);
+	assert.equal(useAnswer(loop, again, { ...green, attempt: 2 }, 3).next, "green");
+	assert.equal(loop.atReview, true);
+	assert.equal(loop.red ?? 0, 0);
+});
+
+test("another test that fails the second time is tried again too, and each unreliable one is told once", () => {
+	const loop = newLoop();
+	const second = askedAgain(loop, pushed, fails("a"));
+	const both = { ...fails("b"), attempt: 2 };
+	assert.deepEqual(unreliableTests(second, both), ["a"]);
+	const third = askedAgain(loop, second, both);
+	assert.deepEqual(unreliableTests(third, { ...green, attempt: 3 }), ["b"]);
+	// Everything failed before now, so nothing is tried without end.
+	assert.equal(useAnswer(loop, third, { ...fails("a"), attempt: 3 }, 3).next, "start");
+	// A test that did not run is not one that passed.
+	assert.deepEqual(unreliableTests(second, { ...fails("b"), passed: [] }), []);
+});
+
+test("a test that also fails without the ticket does not go to the builder", () => {
+	const loop = newLoop();
+	assert.equal(withStart(loop, fails("a", "b")).next, "elsewhere");
+	assert.equal(loop.red ?? 0, 0);
+	assert.equal(loop.mistakes, undefined);
+	// After the user chose, the same commit is tested again.
+	assert.equal(waitFor(loop, pushed.commit, pushed.branch).again, red.run);
+});
+
+test("a test that only fails with the ticket goes to the builder", () => {
+	for (const start of [green, fails("b")]) {
+		const loop = newLoop();
+		assert.equal(withStart(loop, start).next, "red");
+		assert.equal(loop.red, 1);
+		assert.match(builderPrompt(loop, "main"), /^CI is red.*failed: a$/s);
+		assert.deepEqual(waitFor(loop, pushed.commit, pushed.branch), { waiting: { ...pushed, used: 2 }, again: red.run });
+	}
+	const loop = newLoop();
+	assert.equal(withStart(loop, fails("a"), fails("a", "b")).next, "red");
+	assert.match(builderPrompt(loop, "main"), /also fail without your ticket, leave them as they are: a\./);
+	const merged = newLoop();
+	assert.equal(withStart(merged, green, fails("a"), intoFeature).next, "red");
+	assert.equal(merged.comeBack!.wanted, "def");
+});
+
+test("CI itself that fails on the commit that the ticket started from is tried once more", () => {
+	const loop = newLoop();
+	const waiting: Waiting = { commit: "old", branch: "ticket/1-a-start", before: { waiting: pushed, answer: fails("a") } };
+	const again = askedAgain(loop, waiting, broken);
+	assert.deepEqual(again.before, waiting.before);
+	assert.equal(useAnswer(loop, again, broken, 3).next, "broken");
+});
+
+test("two tickets with the same test that is not theirs give one message, with both", () => {
+	const queue = queueWith(["stopped", "The test fails", 0, [14]], ["stopped", "The test fails", 1, [142]], ["stopped", "#14 waits", 2, [14]]);
+	assert.deepEqual(queue.items.map(withTickets), ["The test fails It is about #14, #142.", "#14 waits"]);
+	assert.equal(withTickets({ text: "#142 waits.", tickets: [14, 142] }), "#142 waits. It is about #14.");
+	settle(queue, [approved(14), approved(142)], (number) => number === 142, 5 * MINUTE);
+	assert.deepEqual(queue.items.map(({ text }) => text), ["The test fails"]);
+});
+
+/** The bugs on GitHub are the one thing that is not real. */
+function bugList(...open: Bug[]) {
+	return {
+		open,
+		tools: {
+			open: async () => open,
+			make: async (title: string, body: string) => open.push({ number: 100 + open.length, title, body }) && open.at(-1)!.number,
+			write: async (number: number, body: string) => void (open.find((bug) => bug.number === number)!.body = body),
+		},
+	};
+}
+
+test("an unreliable test has one bug, and the next time is added to it", async () => {
+	const { open, tools } = bugList();
+	const long = `a long one (${"x".repeat(80)})`;
+	assert.equal(await noteUnreliable("lines_wrap", 142, tools), 100);
+	assert.match(open[0].title, /lines_wrap/);
+	assert.match(open[0].body, /`lines_wrap`.*1 time, with #142\.$/s);
+	assert.equal(await noteUnreliable("lines_wrap", 148, tools), 100);
+	assert.equal(await noteUnreliable("lines_wrap", 142, tools), 100);
+	assert.match(open[0].body, /`lines_wrap`.*\n\nFailed and then passed 3 times, with #142, #148, #142\.$/s);
+	// Only a part of the name is another test.
+	assert.equal(await noteUnreliable("lines", 142, tools), 101);
+	assert.equal(await noteUnreliable("wrap", 142, tools), 102);
+	for (const ticket of [1, 2]) assert.equal(await noteUnreliable(long, ticket, tools), 103);
+	assert.equal(open[3].title.length, 72);
+	assert.equal(open.length, 4);
+});
+
+test("a bug that an agent found for the same test gets the next time", async () => {
+	const { open, tools } = bugList({ number: 188, title: "It is busy", body: "Fails in lines_wrap (tests.rs:370).\n\nFound in #132." });
+	assert.equal(await noteUnreliable("lines_wrap", 142, tools), 188);
+	assert.match(open[0].body, /^Fails in lines_wrap.*Found in #132\.\n\nFailed and then passed 1 time, with #142\.$/s);
+	assert.equal(open.length, 1);
+});
+
+test("each reason that a builder can solve goes back once with that reason, the second time it stops", async (context) => {
+	const { repo, git } = await repository(context);
+	const start = await git(repo, "rev-parse", "HEAD");
+	const key = path.join(repo, ".git", "key");
+	await command("ssh-keygen", ["-q", "-t", "ed25519", "-N", "", "-f", key]);
+	fs.writeFileSync(`${key}.signers`, `test@example.com ${fs.readFileSync(`${key}.pub`, "utf8")}`);
+	for (const [name, value] of [["gpg.format", "ssh"], ["user.signingkey", key], ["gpg.ssh.allowedSignersFile", `${key}.signers`]]) await git(repo, "config", name, value);
+	const commits = async (message: string, text = "new\n", ...options: string[]) => {
+		fs.writeFileSync(path.join(repo, "shared"), text);
+		await git(repo, "commit", "-q", "-a", "-m", message, ...options);
+	};
+	const good = () => commits("Ticket 1: it works", "new\n", "-S");
+	const reasons: [RegExp, () => Promise<unknown>][] = [
+		[/^Commit \w{7}: It has the wrong name\. Call it/, () => commits("It works", "new\n", "-S")],
+		[/^Commit \w{7}: It does not have the signature of test@example\.com\. Commit with/, () => commits("Ticket 1: it works")],
+		[/^Commit \w{7}: Its changes have the path of a home folder\. Take it out/, () => commits("Ticket 1: it works", `${homePath}\n`, "-S")],
+		[/^There are changes without a commit\. Commit/, async () => (await good(), fs.writeFileSync(path.join(repo, "added"), "new\n"))],
+		[/^There is no commit\. Commit/, async () => {}],
+	];
+	for (const [reason, wrongly] of reasons) {
+		for (const isSolved of [true, false]) {
+			const loop = newLoop();
+			const prompts: string[] = [];
+			const goneBack: string[] = [];
+			const left = await buildUntilRight(loop, {
+				build: async () => {
+					prompts.push(builderPrompt(loop, start));
+					await git(repo, "reset", "-q", "--hard", start);
+					await git(repo, "clean", "-q", "-fd");
+					await (isSolved && prompts.length === 2 ? good() : wrongly());
+				},
+				wrong: () => wrongWork(repo, start, "test@example.com"),
+				save: async () => {},
+				goesBack: async (refused) => void goneBack.push(...refused),
+			});
+			assert.equal(prompts.length, 2);
+			assert.equal(prompts[0], BUILD_PROMPT);
+			assert.equal(goneBack.length, 1);
+			assert.match(goneBack[0], reason);
+			assert.ok(prompts[1].includes(goneBack[0]));
+			assert.equal(left.length, isSolved ? 0 : 1, String(reason));
+			if (!isSolved) assert.match(left[0], reason);
+			// After the user chose, the builder still hears what is wrong.
+			assert.equal(/A script refused/.test(builderPrompt(loop, start)), !isSolved);
+		}
+	}
+});
+
+test("an agent that stopped halfway is started again once", async () => {
+	const run = async (stops: number) => {
+		const steps: string[] = [];
+		const start = async () => {
+			steps.push("start");
+			if (stops-- > 0) throw new Error("stopped");
+		};
+		const ended = await startAgainOnce(start, async () => void steps.push("told")).then(() => "done", (error) => error.message);
+		return [...steps, ended];
+	};
+	assert.deepEqual(await run(0), ["start", "done"]);
+	assert.deepEqual(await run(1), ["start", "told", "start", "done"]);
+	assert.deepEqual(await run(9), ["start", "told", "start", "stopped"]);
+});
+
+test("what went on by itself is under the ticket and in the log", (context) => {
+	const words = "The builder stopped halfway, and was started again.";
+	assert.match(commentOf({ byItself: ["One.", words] }), /by itself:\*\*\n\n- One\.\n- The builder stopped halfway/);
+	const file = newLog(context);
+	addScriptLine(file, 1, words);
+	addLine(file, draft, source);
+	assert.match(showLines(linesOf(readLog(file), 1)), /^1\. \S+ script #1 found: The builder stopped halfway, and was started again\.\n2\. .*\[message b of s1\]$/);
 });
 
 test("after a restart the watching goes on, and an answer is used once", async (context) => {
