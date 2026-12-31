@@ -5,17 +5,20 @@ import { wrongCommit } from "./rules.ts";
 
 const git = (...args: string[]) => command("git", args, process.cwd());
 
-const updated = fs
+const updates = fs
 	.readFileSync(0, "utf8")
 	.split("\n")
 	.map((line) => line.split(" "))
-	.filter(([, to, ref]) => (ref === "HEAD" || ref?.startsWith("refs/heads/")) && !/^(0+$|ref:)/.test(to))
-	.map(([, to]) => to);
+	.filter(([, to, ref]) => ref && !/^(0+$|ref:)/.test(to));
+const newValues = (of: RegExp) => updates.filter(([, , ref]) => of.test(ref)).map(([, to]) => to);
+const made = newValues(/^(HEAD$|refs\/heads\/)/);
+// A fetch can move a remote branch and our own together, those commits are not made here.
+const fetched = newValues(/^refs\/remotes\//);
 
 // What a branch already has is not checked again, such as a merge of GitHub that is fetched.
-const made = updated.length ? await git("rev-list", ...updated, "--not", "--all") : "";
+const commits = made.length ? await git("rev-list", ...made, "--not", "--all", ...fetched) : "";
 
-for (const commit of made.split("\n").filter(Boolean)) {
+for (const commit of commits.split("\n").filter(Boolean)) {
 	const show = (format: string, ...args: string[]) => git("log", "-1", "--no-show-signature", `--format=${format}`, ...args, commit);
 	const message = await show("%B");
 	const wrong = wrongCommit(
