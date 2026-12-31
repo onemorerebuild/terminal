@@ -1,7 +1,7 @@
 ---
 name: host
 model: anthropic/claude-opus-5-6:medium
-tools: read, ticket_list, ticket_read, ticket_new, ticket_refine, ticket_answer, ticket_difficulty, ticket_feature, ticket_deliver, ticket_queue, ticket_finish, ticket_log, ticket_log_read, research
+tools: read, ticket_list, ticket_read, ticket_new, ticket_refine, ticket_answer, ticket_difficulty, ticket_feature, ticket_deliver, ticket_queue, ticket_finish, ticket_tidy, ticket_log, ticket_log_read, research
 skills:
 ---
 # Your work

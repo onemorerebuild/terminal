@@ -1,5 +1,6 @@
 import * as fs from "node:fs";
 import * as path from "node:path";
+import type { KeeperLimits } from "./queue.ts";
 import { readTemplate, type Template } from "./rules.ts";
 
 const read = (name: string) => readTemplate(fs.readFileSync(path.join(import.meta.dirname, "templates", `${name}.md`), "utf8"));
@@ -38,6 +39,12 @@ export const stepProfile = (root: string, step: string): string | undefined => s
 
 /** How long nothing is added to Next before a round of refining starts. */
 export const refineAfterMinutes = (root: string): number => settings(root).refine_after_minutes;
+
+/** When a round of the keeper starts by itself. */
+export const keeperLimits = (root: string): KeeperLimits => {
+	const { nearly_empty, not_looked_at } = settings(root);
+	return { nearlyEmpty: nearly_empty, notLookedAt: not_looked_at };
+};
 
 /** When what waits for the user may come. */
 export const queueTimes = (root: string): { quietMinutes: number; interruptAfterMinutes: number } => {
