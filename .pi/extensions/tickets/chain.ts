@@ -8,7 +8,7 @@ import {
 } from "./github.ts";
 import { changedBy, featureTree, keep, putIn, startOfTicket, takeOut } from "./branches.ts";
 import { deliveryOf, featureText, fill, isSerious, nextJobs, personal, resultWithoutReview, ticketOfFinding, type Finding, type Job, type Ticket } from "./rules.ts";
-import { buildAndReview, builderPrompt, featureReviewPrompt, newLoop, reviewPrompt, useAnswer, type Loop } from "./loop.ts";
+import { buildAndReview, builderPrompt, featureReviewPrompt, newLoop, reviewPrompt, useAnswer, waitFor, type Loop } from "./loop.ts";
 import { answerOf, type Answer, type Waiting } from "./ci.ts";
 import { agentArgs, readProfile, toolProblemIn, type Profile, type Step } from "./profiles.ts";
 import { keepBusy, oneAtATime } from "./schedule.ts";
@@ -105,7 +105,9 @@ async function finish(ticket: FullTicket, start: string, loop: Loop): Promise<st
 			await checkCommits(tree, start);
 			if (!reviewModel) await takeUpdateAsResult(number);
 			loop.comeBack = undefined;
-			await handOver(ticket, await here("rev-parse", "HEAD"));
+			const { waiting, again } = waitFor(loop, await here("rev-parse", "HEAD"), branchOf(ticket));
+			await handOver(number, waiting);
+			if (again) await runAgain(again);
 		},
 		review: async () => (reviewModel ? review(ticket, start, reviewModel, loop.found) : []),
 		save: () => report(number, { loop }),
@@ -122,10 +124,9 @@ async function finish(ticket: FullTicket, start: string, loop: Loop): Promise<st
 }
 
 /** Pushes what CI has to test, the watching does the rest. */
-async function handOver(ticket: FullTicket, commit: string, into?: Waiting["into"]): Promise<void> {
-	const branch = branchOf(ticket);
-	await attempt(alone("git", () => git("push", "-q", "--force", "origin", `${commit}:refs/heads/${branch}`)), "the push was refused");
-	await report(ticket.number, { ci: { commit, branch, into } });
+async function handOver(number: number, waiting: Waiting): Promise<void> {
+	await attempt(alone("git", () => git("push", "-q", "--force", "origin", `${waiting.commit}:refs/heads/${waiting.branch}`)), "the push was refused");
+	await report(number, { ci: waiting });
 }
 
 /** Goes on where the ticket waited for CI. */
@@ -268,7 +269,7 @@ async function tryToPutIn(ticket: FullTicket, feature: string, tested?: Waiting)
 		}
 		const merged = await here("rev-parse", "HEAD");
 		await takeOut(tree, feature);
-		return void (await handOver(ticket, merged, { feature, commit: now }));
+		return void (await handOver(number, { commit: merged, branch, into: { feature, commit: now } }));
 	}
 	await keep(tree, feature, tested.commit);
 	await report(number, { built: true });
@@ -285,6 +286,8 @@ async function goBack(ticket: FullTicket, feature: string, why: string): Promise
 	const loop = progressOf(ticket.number).loop!;
 	// Other tickets can be put in while the builder works.
 	loop.comeBack = { why, feature, wanted: await git("rev-parse", feature) };
+	// The builder can stop, then it goes on with this.
+	await report(ticket.number, { loop });
 	await finish(ticket, feature, loop);
 }
 

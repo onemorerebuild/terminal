@@ -9,7 +9,7 @@ import { changedBy, featureTree, keep, putIn, startOfTicket, takeOut } from "./b
 import { command, commentOf } from "./github.ts";
 import { handoverText, wrongHandover, columnId, commentsText, ticketFile, deliveryOf, nextJobs, explain, featureText, fill, folderName, line, list, mayStart, orderChanges, readNews, readTemplate, section, toApprove, toBuild, toDeliver, toRefine, wrongClose, hasQuestion, type Ticket, wrongBody, wrongDelivery, wrongFound, wrongNew, wrongOrder, wrongParts, wrongTitle, wrongToBuild, wrongUpdate, hasText, refused, resultWithoutReview, wrongBack, wrongPlace, wrongToPlan, wrongWaits, ticketOfFinding, wrongResult, isSerious, type Finding, withAnswer, wrongAnswer, hasWorkForChain } from "./rules.ts";
 import { startHost } from "./host.ts";
-import { buildAndReview, builderPrompt, featureReviewPrompt, newLoop, reviewPrompt, useAnswer, type Loop } from "./loop.ts";
+import { buildAndReview, builderPrompt, featureReviewPrompt, newLoop, reviewPrompt, useAnswer, waitFor, type Loop } from "./loop.ts";
 import { answerOf, mistakesIn, type Answer, type Waiting } from "./ci.ts";
 import { addLine, closedQuestions, gitStatus, linesOf, openQuestions, readLog, showLines, type Draft, type Source } from "./progress.ts";
 import { agentArgs, BUILD_PROMPT, readNamedProfile, readProfile, toolProblemIn, withSkills, wrongTools } from "./profiles.ts";
@@ -1545,10 +1545,22 @@ test("red is no round of the reviewer, and the reviewer does not see it", async 
 test("the same builder gets only the mistakes of CI, a new one also the ticket and what was found", () => {
 	const loop = { ...newLoop(), open: [finding("high", "Found before")] };
 	useAnswer(loop, pushed, red, 3);
-	assert.equal(builderPrompt(loop, "main"), "CI is red. Solve this, and commit.\n\nerror: it does not compile");
+	assert.equal(builderPrompt(loop, "main"), "CI is red. Solve this, and commit. TICKET.md can have changed.\n\nerror: it does not compile");
 	useAnswer(loop, pushed, red, 3);
 	useAnswer(loop, pushed, red, 3);
 	assert.match(builderPrompt(loop, "main"), /Build TICKET.*main\.\.HEAD.*does not compile.*Found before/s);
+});
+
+test("a commit that was red and did not change is tested again, its old answer does not count twice", async () => {
+	const loop = newLoop();
+	useAnswer(loop, pushed, red, 3);
+	assert.deepEqual(waitFor(loop, "new", pushed.branch), { waiting: { ...pushed, commit: "new" } });
+	const { waiting, again } = waitFor(loop, pushed.commit, pushed.branch);
+	assert.equal(again, red.run);
+	assert.equal(await answerOf(waiting, ciOf("failure", "---- a stdout ----")), undefined);
+	assert.equal((await answerOf(waiting, ciOf("success", "", 2)))!.kind, "green");
+	useAnswer(loop, waiting, green, 3);
+	assert.equal(waitFor(loop, pushed.commit, pushed.branch).again, undefined);
 });
 
 test("red with the feature goes back to the builder to merge the feature", () => {
@@ -1588,6 +1600,8 @@ test("an answer of CI is green, a mistake of the code, or CI itself", async () =
 	assert.equal((await answerOf(pushed, ciOf("failure", "---- a stdout ----\ntest result: FAILED.")))!.kind, "red");
 	assert.equal((await answerOf(pushed, ciOf("failure", "error: unable to download 'https://cache.example': Couldn't resolve host")))!.kind, "broken");
 	assert.equal((await answerOf(pushed, ciOf("cancelled")))!.kind, "broken");
+	const withoutLog = { ...ciOf("failure"), logOf: () => Promise.reject(new Error("log not found")) };
+	assert.equal((await answerOf(pushed, withoutLog))!.kind, "broken");
 });
 
 test("a builder gets only the part of the log with the mistakes", () => {
@@ -1618,6 +1632,11 @@ test("a builder gets only the part of the log with the mistakes", () => {
 	const mistakes = mistakesIn(log.map((line) => `devenv test\tRun devenv test\t2026-01-02T10:00:00.1Z ${line}`).join("\n"));
 	for (const wanted of [/mismatched types\n +--> crates/, /could not compile/, /tests::wraps.*assertion failed.*FAILED/s, /a bad one.*1 !== 2/s]) assert.match(mistakes, wanted);
 	assert.doesNotMatch(mistakes, /Compiling|warning|fine|a good one|cleanup|2026|\x1b/);
+});
+
+test("a builder gets why a test crashed", () => {
+	const log = ["error: test failed, to rerun pass `-p pty --lib`", "", "Caused by:", "  process didn't exit successfully (signal: 6, SIGABRT)", "✖ Tests failed :("];
+	assert.match(mistakesIn(log.join("\n")), /test failed.*SIGABRT/s);
 });
 
 test("after a restart the watching goes on, and an answer is used once", async (context) => {
