@@ -18,6 +18,7 @@ pub enum Alert {
 
 impl OnBell for Effects {
     fn on_bell(&mut self, _: &Terminal<'_>) {
+        #[expect(clippy::let_underscore_must_use, reason = "#134")]
         let _ = self.alerts.try_send(Alert::Bell);
     }
 }
@@ -29,6 +30,7 @@ impl OnDesktopNotification for Effects {
         notification: DesktopNotification<'t>,
     ) {
         let text = |bytes| String::from_utf8_lossy(bytes).into_owned();
+        #[expect(clippy::let_underscore_must_use, reason = "#134")]
         let _ = self.alerts.try_send(Alert::Notification {
             title: text(notification.title()),
             body: text(notification.body()),

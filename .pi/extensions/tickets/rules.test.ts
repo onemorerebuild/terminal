@@ -5,16 +5,19 @@ import { registerHooks } from "node:module";
 import * as os from "node:os";
 import * as path from "node:path";
 import { test, type TestContext } from "node:test";
-import { changedBy, featureTree, keep, putIn, startOfTicket, takeOut } from "./branches.ts";
+import { stopCommands, stopped } from "./commands.ts";
+import { changedBy, featureTree, keep, putIn, startOfTicket, takeOut, wrongWork } from "./branches.ts";
 import { command, commentOf } from "./github.ts";
-import { handoverText, wrongHandover, columnId, commentsText, ticketFile, deliveryOf, nextJobs, explain, featureText, fill, folderName, line, list, mayStart, orderChanges, readNews, readTemplate, section, toApprove, toBuild, toDeliver, toRefine, wrongClose, hasQuestion, type Ticket, wrongBody, wrongDelivery, wrongFound, wrongNew, wrongOrder, wrongParts, wrongTitle, wrongToBuild, wrongUpdate, hasText, refused, resultWithoutReview, wrongBack, wrongPlace, wrongToPlan, wrongWaits, ticketOfFinding, wrongResult, isSerious, type Finding, withAnswer, wrongAnswer } from "./rules.ts";
+import { ALL_CHANGES, handoverText, wrongHandover, columnId, commentsText, ticketFile, deliveryOf, nextJobs, explain, featureText, fill, folderName, line, list, mayStart, orderChanges, readNews, readTemplate, section, toApprove, toBuild, toDeliver, toRefine, wrongClose, hasQuestion, type Ticket, wrongBody, wrongDelivery, wrongFound, wrongNew, wrongOrder, wrongParts, wrongTitle, wrongToBuild, wrongUpdate, hasText, refused, resultWithoutReview, wrongBack, wrongPlace, wrongToPlan, wrongWaits, ticketOfFinding, wrongResult, isSerious, type Finding, withAnswer, wrongAnswer, hasWorkForChain, wrongCommit, type Commit } from "./rules.ts";
 import { startHost } from "./host.ts";
-import { buildAndReview, builderPrompt, featureReviewPrompt, newLoop, reviewPrompt, type Loop } from "./loop.ts";
-import { addLine, closedQuestions, gitStatus, linesOf, openQuestions, readLog, showLines, type Draft, type Source } from "./progress.ts";
+import { buildAndReview, builderPrompt, buildUntilRight, featureReviewPrompt, newLoop, reviewPrompt, unreliableTests, useAnswer, waitFor, type Loop } from "./loop.ts";
+import { answerOf, mistakesIn, testsIn, type Answer, type RedAnswer, type Waiting } from "./ci.ts";
+import { addLine, addScriptLine, closedQuestions, gitStatus, linesOf, openQuestions, readLog, showLines, type Draft, type Source } from "./progress.ts";
 import { agentArgs, BUILD_PROMPT, readNamedProfile, readProfile, toolProblemIn, withSkills, wrongTools } from "./profiles.ts";
-import { addAgain, changeQueue, finish, offer, put, putRefused, readQueue, settle, startRound, takeFirst, type Moment, type Queue } from "./queue.ts";
-import { keepBusy, oneAtATime, runRound } from "./schedule.ts";
-import { agentsAtOnce, difficultyModels, difficultyNames, featureReviewModel, featureTemplate, pullRequestTemplate, queueTimes, refineAfterMinutes, ticketTemplate, oneHigher } from "./templates.ts";
+import { addAgain, changeQueue, finish, offer, put, putRefused, readQueue, settle, startRound, takeFirst, withTickets, type Moment, type Queue } from "./queue.ts";
+import { keepBusy, oneAtATime, runRound, startAgainOnce } from "./schedule.ts";
+import { agentsAtOnce, difficultyModels, difficultyNames, featureReviewModel, featureTemplate, pullRequestTemplate, redBeforeNewBuilder, queueTimes, refineAfterMinutes, ticketTemplate, oneHigher } from "./templates.ts";
+import { noteUnreliable, type Bug } from "./unreliable.ts";
 
 test("a good text is not refused", () => {
 	assert.equal(wrongUpdate("Tabs open and close."), undefined);
@@ -35,6 +38,36 @@ test("every reason to refuse is told", () => {
 	assert.match(wrongBody("\n")!, /empty/);
 	assert.match(wrongBody("word ".repeat(301))!, /301 words/);
 	assert.match(wrongBody("open /Users/someone/x")!, /home folder/);
+});
+
+const commit: Commit = { message: "Ticket 7: add splits\n", signature: "G us@example.com", isMerge: false, diff: "+a line" };
+const whyRefused = (changed: Partial<Commit>) => wrongCommit({ ...commit, ...changed }, "us@example.com").join("\n");
+const homePath = ["", "home", "someone"].join("/");
+
+test("a commit is called after its ticket, in at most 72 characters", () => {
+	assert.equal(whyRefused({}), "");
+	assert.equal(whyRefused({ message: `Ticket 7: ${"a".repeat(62)}\n\n${"b".repeat(100)}` }), "");
+	assert.match(whyRefused({ message: "Add splits" }), /wrong name.*Ticket <number>: <what>/);
+	assert.match(whyRefused({ message: "Ticket 7:" }), /wrong name/);
+	assert.match(whyRefused({ message: "ticket 7: add splits" }), /wrong name/);
+	assert.match(whyRefused({ message: `Ticket 7: ${"a".repeat(63)}` }), /73 characters.*at most 72/);
+});
+
+test("a merge commit keeps its own name, the rest still counts", () => {
+	const merge = { isMerge: true, message: `Merge branch '${"a".repeat(80)}'` };
+	assert.equal(whyRefused(merge), "");
+	assert.match(whyRefused({ ...merge, signature: "N " }), /signature/);
+});
+
+test("a commit needs the signature of our own account", () => {
+	for (const signature of ["N ", "G other@example.com", "U us@example.com", "B us@example.com"])
+		assert.match(whyRefused({ signature }), /signature of us@example\.com/);
+});
+
+test("a path of a home folder in the text or the changes of a commit is refused", () => {
+	assert.match(whyRefused({ message: `Ticket 7: add splits\n\nSeen in ${homePath}` }), /text has the path/);
+	assert.match(whyRefused({ diff: `+see ${homePath}` }), /changes have the path/);
+	assert.equal(whyRefused({ diff: `-see ${homePath}\n see ${homePath}` }), "");
 });
 
 test("an agent reports at most three short bugs in a session", () => {
@@ -295,6 +328,15 @@ async function repository(context: TestContext) {
 	};
 	return { folder, repo, git, ticketBranch };
 }
+
+test("a path of a home folder is seen in a binary file, and when git always gives colours", async (context) => {
+	const { folder, repo, git, ticketBranch } = await repository(context);
+	await git(repo, "config", "color.ui", "always");
+	await ticketBranch("text", "main", "notes", homePath);
+	await ticketBranch("binary", "main", "image", `\0${homePath}`);
+	for (const branch of ["text", "binary"])
+		assert.match(whyRefused({ diff: await git(path.join(folder, branch), "log", "-1", "--format=", ...ALL_CHANGES) }), /changes have the path/, branch);
+});
 
 const inFeature = { feature: 10, featureTitle: "Splits" };
 
@@ -996,7 +1038,9 @@ test("what the refiner made itself is ready to read too, and what was in Refined
 /** pi gives these packages to an extension, a test does not have them. */
 const PI_PACKAGES = `data:text/javascript,const any = new Proxy(() => any, { get: () => any }); export { any as StringEnum, any as Type, any as SessionManager };`;
 
-async function toolsOfRole(context: TestContext, env: Record<string, string>): Promise<string[]> {
+type OnCall = (event: object) => Promise<{ reason: string } | undefined>;
+
+async function startRole(context: TestContext, env: Record<string, string>): Promise<{ names: string[]; onCall: OnCall[] }> {
 	const hooks = registerHooks({
 		resolve: (name, from, next) => (name === "typebox" || name.startsWith("@earendil-works/") ? { url: PI_PACKAGES, shortCircuit: true } : next(name, from)),
 	});
@@ -1008,8 +1052,19 @@ async function toolsOfRole(context: TestContext, env: Record<string, string>): P
 	process.env = { ...before, TICKET: "", TICKET_ROLE: "", ...env };
 	const { default: extension } = await import("./index.ts");
 	const names: string[] = [];
-	extension({ registerTool: ({ name }: { name: string }) => names.push(name), on: () => {}, getAllTools: () => [] } as never);
-	return names;
+	const onCall: OnCall[] = [];
+	const on = (event: string, handler: OnCall) => void (event === "tool_call" && onCall.push(handler));
+	const any = () => {};
+	extension({ registerTool: ({ name }: { name: string }) => names.push(name), on, getAllTools: () => [], registerFlag: any, registerCommand: any, registerMessageRenderer: any } as never);
+	return { names, onCall };
+}
+
+const toolsOfRole = async (context: TestContext, env: Record<string, string>) => (await startRole(context, env)).names;
+
+/** Gives the reasons why the call is stopped. */
+async function callsOfRole(context: TestContext, env: Record<string, string>, call: object): Promise<string[]> {
+	const { onCall } = await startRole(context, env);
+	return (await Promise.all(onCall.map((handler) => handler(call)))).flatMap((stop) => (stop ? [stop.reason] : []));
 }
 
 test("the builder does not get the tools for refining, and the refiner cannot approve", async (context) => {
@@ -1481,19 +1536,416 @@ test("the line of a ticket has its difficulty", () => {
 
 const finding = (weight: Finding["weight"], wrong = "It stops"): Finding => ({ weight, wrong, where: "a.rs:1", seen: "a test fails", should: "It goes on.", pitfall: "new" });
 
-/** Runs the loop with reviews that find what is given, and tells the steps it took. */
+const green: Answer = { run: 7, attempt: 1, kind: "green" };
+const red: RedAnswer = { run: 7, attempt: 1, kind: "red", mistakes: "error: it does not compile", failed: [], passed: [] };
+const broken: Answer = { run: 7, attempt: 1, kind: "broken" };
+const pushed: Waiting = { commit: "abc", branch: "ticket/1-a" };
+const intoFeature: Waiting = { ...pushed, into: { feature: "feature/10-splits", commit: "def" } };
+
+/** Runs the loop with a CI that is green and reviews that find what is given, and tells the steps it took. */
 async function looped(reviews: Finding[][], loop: Loop = newLoop()) {
 	const steps: string[] = [];
-	const outcome = await buildAndReview(loop, {
-		build: async () => void steps.push(loop.harder ? "harder builder" : "builder"),
-		review: async () => {
-			steps.push("review");
-			return reviews.shift()!;
-		},
-		save: async () => {},
-	});
+	const go = () =>
+		buildAndReview(loop, {
+			build: async () => void steps.push(loop.harder ? "harder builder" : "builder"),
+			review: async () => {
+				steps.push("review");
+				return reviews.shift()!;
+			},
+			save: async () => {},
+		});
+	let outcome = await go();
+	for (; outcome === "ci"; outcome = await go()) useAnswer(loop, pushed, green, 3);
 	return { outcome, steps, loop };
 }
+
+test("the reviewer does not start before CI is green", async () => {
+	const steps: string[] = [];
+	const loop = newLoop();
+	const work = { build: async () => void steps.push("builder"), review: async () => (steps.push("review"), []), save: async () => {} };
+	assert.equal(await buildAndReview(loop, work), "ci");
+	assert.deepEqual(steps, ["builder"]);
+	assert.equal(useAnswer(loop, pushed, green, 3).next, "green");
+	assert.equal(await buildAndReview(loop, work), "good");
+	assert.deepEqual(steps, ["builder", "review"]);
+});
+
+test("red goes back to the builder, after three times to a new one, and after three more to the user", () => {
+	const loop = newLoop();
+	const next = () => [useAnswer(loop, pushed, red, 3).next, !!loop.harder];
+	assert.deepEqual([next(), next()], [["red", false], ["red", false]]);
+	assert.deepEqual(next(), ["red", true]);
+	assert.deepEqual([next(), next(), next()], [["red", true], ["red", true], ["choose", true]]);
+	// After the user chose, one more red stops again.
+	assert.deepEqual(next(), ["choose", true]);
+});
+
+test("green ends the row of red ones", () => {
+	const loop = newLoop();
+	for (const answer of [red, red, green, red, red]) useAnswer(loop, pushed, answer, 3);
+	assert.equal(loop.harder, undefined);
+});
+
+test("red is no round of the reviewer, and the reviewer does not see it", async () => {
+	const loop = newLoop();
+	for (let time = 0; time < 3; time++) useAnswer(loop, pushed, red, 3);
+	assert.equal(loop.failed, 0);
+	assert.deepEqual(loop.found, []);
+	const { outcome, steps } = await looped([[finding("high")], []], loop);
+	assert.equal(outcome, "good");
+	assert.deepEqual(steps, ["harder builder", "review", "harder builder", "review"]);
+});
+
+test("the same builder gets only the mistakes of CI, a new one also the ticket and what was found", () => {
+	const loop = { ...newLoop(), open: [finding("high", "Found before")] };
+	useAnswer(loop, pushed, red, 3);
+	assert.equal(builderPrompt(loop, "main"), "CI is red. Solve this, and commit. TICKET.md can have changed.\n\nerror: it does not compile");
+	useAnswer(loop, pushed, red, 3);
+	useAnswer(loop, pushed, red, 3);
+	assert.match(builderPrompt(loop, "main"), /Build TICKET.*main\.\.HEAD.*does not compile.*Found before/s);
+});
+
+test("a commit that was red and did not change is tested again, its old answer does not count twice", async () => {
+	const loop = newLoop();
+	useAnswer(loop, pushed, red, 3);
+	assert.deepEqual(waitFor(loop, "new", pushed.branch), { waiting: { ...pushed, commit: "new" } });
+	const { waiting, again } = waitFor(loop, pushed.commit, pushed.branch);
+	assert.equal(again, red.run);
+	assert.equal(await answerOf(waiting, ciOf("failure", "---- a stdout ----")), undefined);
+	assert.equal((await answerOf(waiting, ciOf("success", "", 2)))!.kind, "green");
+	useAnswer(loop, waiting, green, 3);
+	assert.equal(waitFor(loop, pushed.commit, pushed.branch).again, undefined);
+});
+
+test("red with the feature goes back to the builder to merge the feature", () => {
+	const loop = newLoop();
+	assert.equal(useAnswer(loop, intoFeature, red, 3).next, "red");
+	assert.equal(loop.comeBack!.wanted, "def");
+	assert.match(builderPrompt(loop, "feature/10-splits"), /red with your branch in feature\/10-splits\. Merge feature\/10-splits.*does not compile/s);
+});
+
+test("green with the feature needs no new review", () => {
+	const loop = newLoop();
+	assert.equal(useAnswer(loop, intoFeature, green, 3).next, "green");
+	assert.equal(loop.atReview, false);
+});
+
+test("CI itself is tried once more without an agent, then it stops for the user", () => {
+	const loop = newLoop();
+	const first = useAnswer(loop, pushed, broken, 3);
+	assert.deepEqual(first, { next: "retry", waiting: { ...pushed, used: 1, retried: true } });
+	assert.deepEqual(useAnswer(loop, first.waiting!, { ...broken, attempt: 2 }, 3), { next: "broken" });
+	assert.deepEqual(loop, newLoop());
+});
+
+test("how often CI is red before a new builder is a setting", () => {
+	assert.equal(redBeforeNewBuilder(project), 3);
+});
+
+const ciOf = (conclusion: string, log = "", attempt = 1, status = "completed") => ({
+	runOf: async () => ({ databaseId: 7, status, conclusion, attempt }),
+	logOf: async () => log,
+});
+
+test("an answer of CI is green, a mistake of the code, or CI itself", async () => {
+	assert.equal(await answerOf(pushed, ciOf("", "", 1, "in_progress")), undefined);
+	assert.equal(await answerOf(pushed, { ...ciOf(""), runOf: async () => undefined }), undefined);
+	assert.deepEqual(await answerOf(pushed, ciOf("success")), green);
+	assert.equal((await answerOf(pushed, ciOf("failure", "---- a stdout ----\ntest result: FAILED.")))!.kind, "red");
+	assert.equal((await answerOf(pushed, ciOf("failure", "error: unable to download 'https://cache.example': Couldn't resolve host")))!.kind, "broken");
+	assert.equal((await answerOf(pushed, ciOf("cancelled")))!.kind, "broken");
+	const withoutLog = { ...ciOf("failure"), logOf: () => Promise.reject(new Error("log not found")) };
+	assert.equal((await answerOf(pushed, withoutLog))!.kind, "broken");
+});
+
+test("a builder gets only the part of the log with the mistakes", () => {
+	const log = [
+		"• Running tests",
+		"     Compiling vt v0.1.0",
+		"  \x1b[1m\x1b[31merror[E0308]\x1b[0m: mismatched types",
+		"   --> crates/vt/src/lib.rs:3:5",
+		"  ",
+		"warning: unused import",
+		"  --> crates/vt/src/lib.rs:1:1",
+		"",
+		"error: could not compile `vt` (lib) due to 1 previous error",
+		"",
+		"running 2 tests",
+		"test tests::fine ... ok",
+		"---- tests::wraps stdout ----",
+		"",
+		"assertion failed",
+		"test result: FAILED. 1 passed; 1 failed",
+		"  ✔ a good one (1ms)",
+		"  ✖ failing tests:",
+		"  ✖ a bad one (1ms)",
+		"    AssertionError: 1 !== 2",
+		"✖ Running tests in 20s",
+		"Post job cleanup",
+	];
+	const mistakes = mistakesIn(log.map((line) => `devenv test\tRun devenv test\t2026-01-02T10:00:00.1Z ${line}`).join("\n"));
+	for (const wanted of [/mismatched types\n +--> crates/, /could not compile/, /tests::wraps.*assertion failed.*FAILED/s, /a bad one.*1 !== 2/s]) assert.match(mistakes, wanted);
+	assert.doesNotMatch(mistakes, /Compiling|warning|fine|a good one|cleanup|2026|\x1b/);
+});
+
+test("a builder gets why a test crashed", () => {
+	const log = ["error: test failed, to rerun pass `-p pty --lib`", "", "Caused by:", "  process didn't exit successfully (signal: 6, SIGABRT)", "✖ Tests failed :("];
+	assert.match(mistakesIn(log.join("\n")), /test failed.*SIGABRT/s);
+});
+
+test("the tests that failed and passed are read from the log", () => {
+	const log = [
+		"test tests::lines_wrap ... ok",
+		"test tests::stops - should panic ... ok",
+		"test tests::skipped ... ignored",
+		"test tests::the_bell_rings ... FAILED",
+		"---- tests::the_bell_rings stdout ----",
+		"test result: FAILED. 2 passed; 1 failed",
+		"error: test failed, to rerun pass `-p vt --lib`",
+		"✔ a good one (0.32ms)",
+		"✖ two (or more) stop (12.7ms)",
+		"✖ failing tests:",
+		"✖ two (or more) stop (12.7ms)",
+		"  +   '✖ x'",
+		"✖ Running tests in 20s",
+	];
+	const { failed, passed } = testsIn(log.map((line) => `devenv test\tRun devenv test\t2026-01-02T10:00:00.1Z   ${line}`).join("\n"));
+	assert.deepEqual(failed, ["the_bell_rings", "two (or more) stop"]);
+	assert.deepEqual(passed, ["lines_wrap", "stops", "a good one"]);
+});
+
+const fails = (...failed: string[]): RedAnswer => ({ ...red, mistakes: `failed: ${failed}`, failed, passed: ["a", "b", "c"].filter((test) => !failed.includes(test)) });
+const askedAgain = (loop: Loop, waiting: Waiting, answer: Answer) => {
+	const { next, waiting: again } = useAnswer(loop, waiting, answer, 3);
+	assert.equal(next, "retry");
+	return again!;
+};
+/** What comes after the same tests failed twice, and CI answered for the commit that the ticket started from. */
+const withStart = (loop: Loop, answer: Answer, twice = fails("a"), waiting = pushed) => {
+	const again = askedAgain(loop, waiting, twice);
+	assert.equal(useAnswer(loop, again, { ...twice, attempt: 2 }, 3).next, "start");
+	return useAnswer(loop, { commit: "old", branch: "ticket/1-a-start", before: { waiting: again, answer: { ...twice, attempt: 2 } } }, answer, 3);
+};
+
+test("a test that fails once and then passes goes on, without the builder", () => {
+	const loop = newLoop();
+	const again = askedAgain(loop, pushed, fails("a"));
+	assert.equal(again.used, 1);
+	assert.deepEqual(unreliableTests(again, { ...green, attempt: 2 }), ["a"]);
+	assert.equal(useAnswer(loop, again, { ...green, attempt: 2 }, 3).next, "green");
+	assert.equal(loop.atReview, true);
+	assert.equal(loop.red ?? 0, 0);
+});
+
+test("another test that fails the second time is tried again too, and each unreliable one is told once", () => {
+	const loop = newLoop();
+	const second = askedAgain(loop, pushed, fails("a"));
+	const both = { ...fails("b"), attempt: 2 };
+	assert.deepEqual(unreliableTests(second, both), ["a"]);
+	const third = askedAgain(loop, second, both);
+	assert.deepEqual(unreliableTests(third, { ...green, attempt: 3 }), ["b"]);
+	// Everything failed before now, so nothing is tried without end.
+	assert.equal(useAnswer(loop, third, { ...fails("a"), attempt: 3 }, 3).next, "start");
+	// A test that did not run is not one that passed.
+	assert.deepEqual(unreliableTests(second, { ...fails("b"), passed: [] }), []);
+});
+
+test("a test that also fails without the ticket does not go to the builder", () => {
+	const loop = newLoop();
+	assert.equal(withStart(loop, fails("a", "b")).next, "elsewhere");
+	assert.equal(loop.red ?? 0, 0);
+	assert.equal(loop.mistakes, undefined);
+	// After the user chose, the same commit is tested again.
+	assert.equal(waitFor(loop, pushed.commit, pushed.branch).again, red.run);
+});
+
+test("a test that only fails with the ticket goes to the builder", () => {
+	for (const start of [green, fails("b")]) {
+		const loop = newLoop();
+		assert.equal(withStart(loop, start).next, "red");
+		assert.equal(loop.red, 1);
+		assert.match(builderPrompt(loop, "main"), /^CI is red.*failed: a$/s);
+		assert.deepEqual(waitFor(loop, pushed.commit, pushed.branch), { waiting: { ...pushed, used: 2 }, again: red.run });
+	}
+	const loop = newLoop();
+	assert.equal(withStart(loop, fails("a"), fails("a", "b")).next, "red");
+	assert.match(builderPrompt(loop, "main"), /also fail without your ticket, leave them as they are: a\./);
+	const merged = newLoop();
+	assert.equal(withStart(merged, green, fails("a"), intoFeature).next, "red");
+	assert.equal(merged.comeBack!.wanted, "def");
+});
+
+test("CI itself that fails on the commit that the ticket started from is tried once more", () => {
+	const loop = newLoop();
+	const waiting: Waiting = { commit: "old", branch: "ticket/1-a-start", before: { waiting: pushed, answer: fails("a") } };
+	const again = askedAgain(loop, waiting, broken);
+	assert.deepEqual(again.before, waiting.before);
+	assert.equal(useAnswer(loop, again, broken, 3).next, "broken");
+});
+
+test("two tickets with the same test that is not theirs give one message, with both", () => {
+	const queue = queueWith(["stopped", "The test fails", 0, [14]], ["stopped", "The test fails", 1, [142]], ["stopped", "#14 waits", 2, [14]]);
+	assert.deepEqual(queue.items.map(withTickets), ["The test fails It is about #14, #142.", "#14 waits"]);
+	assert.equal(withTickets({ text: "#142 waits.", tickets: [14, 142] }), "#142 waits. It is about #14.");
+	settle(queue, [approved(14), approved(142)], (number) => number === 142, 5 * MINUTE);
+	assert.deepEqual(queue.items.map(({ text }) => text), ["The test fails"]);
+});
+
+/** The bugs on GitHub are the one thing that is not real. */
+function bugList(...open: Bug[]) {
+	return {
+		open,
+		tools: {
+			open: async () => open,
+			make: async (title: string, body: string) => open.push({ number: 100 + open.length, title, body }) && open.at(-1)!.number,
+			write: async (number: number, body: string) => void (open.find((bug) => bug.number === number)!.body = body),
+		},
+	};
+}
+
+test("an unreliable test has one bug, and the next time is added to it", async () => {
+	const { open, tools } = bugList();
+	const long = `a long one (${"x".repeat(80)})`;
+	assert.equal(await noteUnreliable("lines_wrap", 142, tools), 100);
+	assert.match(open[0].title, /lines_wrap/);
+	assert.match(open[0].body, /`lines_wrap`.*1 time, with #142\.$/s);
+	assert.equal(await noteUnreliable("lines_wrap", 148, tools), 100);
+	assert.equal(await noteUnreliable("lines_wrap", 142, tools), 100);
+	assert.match(open[0].body, /`lines_wrap`.*\n\nFailed and then passed 3 times, with #142, #148, #142\.$/s);
+	// Only a part of the name is another test.
+	assert.equal(await noteUnreliable("lines", 142, tools), 101);
+	assert.equal(await noteUnreliable("wrap", 142, tools), 102);
+	for (const ticket of [1, 2]) assert.equal(await noteUnreliable(long, ticket, tools), 103);
+	assert.equal(open[3].title.length, 72);
+	assert.equal(open.length, 4);
+});
+
+test("a bug that an agent found for the same test gets the next time", async () => {
+	const { open, tools } = bugList({ number: 188, title: "It is busy", body: "Fails in lines_wrap (tests.rs:370).\n\nFound in #132." });
+	assert.equal(await noteUnreliable("lines_wrap", 142, tools), 188);
+	assert.match(open[0].body, /^Fails in lines_wrap.*Found in #132\.\n\nFailed and then passed 1 time, with #142\.$/s);
+	assert.equal(open.length, 1);
+});
+
+test("each reason that a builder can solve goes back once with that reason, the second time it stops", async (context) => {
+	const { repo, git } = await repository(context);
+	const start = await git(repo, "rev-parse", "HEAD");
+	const key = path.join(repo, ".git", "key");
+	await command("ssh-keygen", ["-q", "-t", "ed25519", "-N", "", "-f", key]);
+	fs.writeFileSync(`${key}.signers`, `test@example.com ${fs.readFileSync(`${key}.pub`, "utf8")}`);
+	for (const [name, value] of [["gpg.format", "ssh"], ["user.signingkey", key], ["gpg.ssh.allowedSignersFile", `${key}.signers`]]) await git(repo, "config", name, value);
+	const commits = async (message: string, text = "new\n", ...options: string[]) => {
+		fs.writeFileSync(path.join(repo, "shared"), text);
+		await git(repo, "commit", "-q", "-a", "-m", message, ...options);
+	};
+	const good = () => commits("Ticket 1: it works", "new\n", "-S");
+	const reasons: [RegExp, () => Promise<unknown>][] = [
+		[/^Commit \w{7}: It has the wrong name\. Call it/, () => commits("It works", "new\n", "-S")],
+		[/^Commit \w{7}: It does not have the signature of test@example\.com\. Commit with/, () => commits("Ticket 1: it works")],
+		[/^Commit \w{7}: Its changes have the path of a home folder\. Take it out/, () => commits("Ticket 1: it works", `${homePath}\n`, "-S")],
+		[/^There are changes without a commit\. Commit/, async () => (await good(), fs.writeFileSync(path.join(repo, "added"), "new\n"))],
+		[/^There is no commit\. Commit/, async () => {}],
+	];
+	for (const [reason, wrongly] of reasons) {
+		for (const isSolved of [true, false]) {
+			const loop = newLoop();
+			const prompts: string[] = [];
+			const goneBack: string[] = [];
+			const left = await buildUntilRight(loop, {
+				build: async () => {
+					prompts.push(builderPrompt(loop, start));
+					await git(repo, "reset", "-q", "--hard", start);
+					await git(repo, "clean", "-q", "-fd");
+					await (isSolved && prompts.length === 2 ? good() : wrongly());
+				},
+				wrong: () => wrongWork(repo, start, "test@example.com"),
+				save: async () => {},
+				goesBack: async (refused) => void goneBack.push(...refused),
+			});
+			assert.equal(prompts.length, 2);
+			assert.equal(prompts[0], BUILD_PROMPT);
+			assert.equal(goneBack.length, 1);
+			assert.match(goneBack[0], reason);
+			assert.ok(prompts[1].includes(goneBack[0]));
+			assert.equal(left.length, isSolved ? 0 : 1, String(reason));
+			if (!isSolved) assert.match(left[0], reason);
+			// After the user chose, the builder still hears what is wrong.
+			assert.equal(/A script refused/.test(builderPrompt(loop, start)), !isSolved);
+		}
+	}
+});
+
+test("an agent that stopped halfway is started again once", async () => {
+	const run = async (stops: number) => {
+		const steps: string[] = [];
+		const start = async () => {
+			steps.push("start");
+			if (stops-- > 0) throw new Error("stopped");
+		};
+		const ended = await startAgainOnce(start, async () => void steps.push("told")).then(() => "done", (error) => error.message);
+		return [...steps, ended];
+	};
+	assert.deepEqual(await run(0), ["start", "done"]);
+	assert.deepEqual(await run(1), ["start", "told", "start", "done"]);
+	assert.deepEqual(await run(9), ["start", "told", "start", "stopped"]);
+});
+
+test("what went on by itself is under the ticket and in the log", (context) => {
+	const words = "The builder stopped halfway, and was started again.";
+	assert.match(commentOf({ byItself: ["One.", words] }), /by itself:\*\*\n\n- One\.\n- The builder stopped halfway/);
+	const file = newLog(context);
+	addScriptLine(file, 1, words);
+	addLine(file, draft, source);
+	assert.match(showLines(linesOf(readLog(file), 1)), /^1\. \S+ script #1 found: The builder stopped halfway, and was started again\.\n2\. .*\[message b of s1\]$/);
+});
+
+test("after a restart the watching goes on, and an answer is used once", async (context) => {
+	const folder = fs.mkdtempSync(path.join(os.tmpdir(), "tickets-"));
+	context.after(() => fs.rmSync(folder, { recursive: true }));
+	const file = path.join(folder, "1.json");
+	const save = (waiting?: Waiting) => fs.writeFileSync(file, JSON.stringify({ ci: waiting }));
+	const read = (): { ci?: Waiting } => JSON.parse(fs.readFileSync(file, "utf8"));
+	save(pushed);
+	const ticket = approved(1, [], { status: "Building", atCi: !!read().ci });
+	assert.equal(hasWorkForChain([ticket], [ticket], "me"), true);
+	assert.equal(hasWorkForChain([{ ...ticket, atCi: false }], [ticket], "me"), false);
+
+	const made = ciOf("failure");
+	const answer = (await answerOf(read().ci!, made))!;
+	save(useAnswer(newLoop(), read().ci!, answer, 3).waiting);
+	// CI still shows the try that was used, until the new one starts.
+	assert.equal(await answerOf(read().ci!, made), undefined);
+	save(useAnswer(newLoop(), read().ci!, (await answerOf(read().ci!, ciOf("success", "", 2)))!, 3).waiting);
+	assert.equal(read().ci, undefined);
+});
+
+test("what CI answered goes before a new build, and counts for the limit", () => {
+	const answered = [{ number: 5, review: false, answer: green }];
+	assert.deepEqual(nextJobs([approved(1), approved(2)], [], "me", [], 2, answered), [...answered, { number: 1, review: false }]);
+	assert.deepEqual(nextJobs([], [], "me", [8, 9], 2, answered), []);
+});
+
+test("the next ticket starts while CI tests, and it goes on until CI has answered", async () => {
+	const ran: number[] = [];
+	let atCi: number[] = [];
+	let looks = 0;
+	await keepBusy(
+		async (busy) => {
+			if (!ran.length) return nextJobs([approved(1), approved(2)], [], "me", busy, 1);
+			if (ran.length === 1) return [{ number: 2, review: false }];
+			// CI answers the first one on a later look.
+			if (++looks < 3 || !atCi.length) return [];
+			return [{ number: atCi.shift()!, review: false, answer: green }];
+		},
+		async ({ number, answer }) => {
+			ran.push(number);
+			if (!answer && number === 1) atCi = [1];
+		},
+		1,
+		() => atCi.length > 0,
+	);
+	assert.deepEqual(ran, [1, 2, 1]);
+});
 
 test("good the first time goes on after one review", async () => {
 	const { outcome, steps } = await looped([[]]);
@@ -1606,4 +2058,63 @@ test("what a builder asks stays in the queue until its ticket goes on", () => {
 	assert.equal(queue.items.length, 1);
 	settle(queue, building, () => false, 10);
 	assert.equal(queue.items.length, 0);
+});
+
+const insteadOfGh = 'Use the ticket tools. What needs the real board goes in "To try"';
+const insteadOfPush = "Commit, a script pushes it";
+const insteadOfScreen = "Use `hidden <command>`";
+
+test("an agent is told what to do instead of gh, alone and in a longer command", () => {
+	for (const script of ["gh issue list", "cd /tmp && gh pr create", "ls; /usr/bin/gh api x", "x=$(gh issue list)", 'echo "$(gh issue list)"', "true || GH_PAGER= gh pr list | head", "devenv shell -- gh issue list", "bash -lc 'gh issue list'", "timeout 60 gh run watch", "if true; then\n\tgh issue list\nfi", "cat <<EOF > a\ntext\nEOF\ngh issue list", "gh>/tmp/list", "2>/dev/null gh issue list", "bash <<'EOF'\ngh issue list\nEOF", "case $x in\na) gh issue list;;\nesac"])
+		assert.equal(stopped(script), insteadOfGh, script);
+});
+
+test("an agent is told what to do instead of git push, alone and in a longer command", () => {
+	for (const script of ["git push", "git commit -m x && git push -u origin HEAD", "git -C ../other push", "git -c a.b=c --no-pager push", "devenv shell -- git push"])
+		assert.equal(stopped(script), insteadOfPush, script);
+});
+
+test("an agent does not open our terminal without hidden, alone and in a longer command", () => {
+	for (const script of ["start", "start dev", "devenv shell -- start", "cargo run", "cargo run --release -p terminal", "devenv shell -- cargo run -p terminal -- -x", "./target/debug/terminal", "cargo build && target/release/terminal &", "timeout 5 devenv shell start", "hidden true; start"])
+		assert.equal(stopped(script), insteadOfScreen, script);
+});
+
+test("what only looks like one of these is not stopped", () => {
+	for (const script of [
+		"hidden start",
+		"devenv shell -- hidden cargo run -p terminal",
+		"devenv shell -- hidden target/debug/terminal",
+		"devenv shell -- hidden bash -c 'start dev'",
+		"git commit -m 'Ticket 1: no gh; git push'",
+		"grep -rn gh .",
+		'rg "a|gh|git push" docs',
+		"git log --grep push",
+		"echo start # gh",
+		"command -v gh",
+		"cargo test -p terminal",
+		"cargo run -p vt --example dump",
+		"ls crates/terminal",
+		"cat > notes.md <<'EOF'\ngh issue list\nstart\nEOF\nls",
+		"cat > notes.md <<\\EOF\ngh issue list\nEOF",
+		"cat > notes.md <<'THE-END'\ngh issue list\nTHE-END",
+		"echo x > gh",
+		"case $1 in\nstart) echo;;\ngh) echo;;\nesac",
+		"cargo run --package=vt --example=dump",
+	])
+		assert.equal(stopped(script), undefined, script);
+});
+
+test("every agent of the ticket tools is stopped, the session of the user is not", async (context) => {
+	const push = { toolName: "bash", input: { command: "git push" } };
+	for (const role of ["build", "review", "feature", "refine", "plan", "research"])
+		assert.ok((await callsOfRole(context, { TICKET: "1", TICKET_ROLE: role }, push)).includes(insteadOfPush), role);
+	assert.ok(!(await callsOfRole(context, {}, push)).includes(insteadOfPush));
+});
+
+test("only the bash calls of an agent are stopped", async () => {
+	let onCall: (event: object) => Promise<unknown>;
+	stopCommands({ on: (_name: string, handler: typeof onCall) => (onCall = handler) } as any);
+	assert.deepEqual(await onCall!({ toolName: "bash", input: { command: "git push" }, parentToolCallId: "script" }), { block: true, reason: insteadOfPush });
+	assert.equal(await onCall!({ toolName: "bash", input: { command: "git status" } }), undefined);
+	assert.equal(await onCall!({ toolName: "grep", input: { pattern: "gh" } }), undefined);
 });

@@ -82,8 +82,10 @@ impl OnPtyWrite for Effects {
     fn on_pty_write<'t>(&mut self, _: &'t Terminal<'_>, reply: &'t [u8]) {
         // Only a question about the clipboard is answered like this.
         if let Some(question) = ClipboardQuestion::from_empty_answer(reply) {
+            #[expect(clippy::let_underscore_must_use, reason = "#134")]
             let _ = self.clipboard.try_send(ClipboardRequest::Read(question));
         } else {
+            #[expect(clippy::let_underscore_must_use, reason = "#134")]
             let _ = self.replies.send(reply.to_vec());
         }
     }
@@ -95,6 +97,7 @@ impl OnRenderHold for Effects {
         camera.release();
         if held {
             // A panic here stops the whole program. Without a hold we draw as usual.
+            #[expect(clippy::let_underscore_must_use, reason = "#134")]
             let _ = camera.hold(terminal);
         }
     }
@@ -163,6 +166,7 @@ impl Vt {
     pub fn write(&mut self, bytes: &[u8]) {
         self.terminal.vt_write(bytes);
         if self.scrollback.bottom_on_output {
+            #[expect(clippy::let_underscore_must_use, reason = "#134")]
             let _ = self.terminal.scroll_viewport(ScrollViewport::Bottom);
         }
     }
@@ -175,6 +179,7 @@ impl Vt {
 
     pub fn typed(&mut self) {
         if self.scrollback.bottom_on_typing {
+            #[expect(clippy::let_underscore_must_use, reason = "#134")]
             let _ = self.terminal.scroll_viewport(ScrollViewport::Bottom);
         }
     }

@@ -9,30 +9,38 @@ Tickets are issues on GitHub. Their status is the column on the [board](https://
 | Next | user | Start here: the main agent works it out, from top to bottom |
 | Refined | main agent | Writes the ticket in the template of its kind, and which tickets it waits for. The user reads it |
 | Approved | user | Only these are built, by themselves while pi is open, several at the same time. From top to bottom, but what others wait for goes first. Approve with `/ticket` or on the board. A feature that is approved approves its tickets in Refined, and moves to Building |
-| Building | by itself | Sonnet builds, a fresh Opus reviews and fixes. A ticket of a feature stays here when it is built |
+| Building | by itself | Sonnet builds, CI tests, a fresh Opus reviews. A ticket of a feature stays here when it is built |
 | Testing | user | A pull request waits. It says what to try. Merge it with a merge commit |
 | Done | by itself | Worktree and branch are removed |
 
 **At the same time**
 
-- Up to `agents_at_once` agents work, set in `.pi/team/settings.json`. Builders and reviewers count together. A ticket keeps its place from the builder until its test is done, so its review never waits behind a new build.
+- Up to `agents_at_once` agents work, set in `.pi/team/settings.json`. Builders and reviewers count together. A ticket has no place while CI tests it, so the next one starts. When CI answers, it goes before a new build.
 - When something is approved and not blocked, and there is room, the next one starts. The review of a feature goes before a new build.
 - Only one agent works in a worktree. Tickets are put in the branch of a feature one at a time, and not while that feature is reviewed.
 - One that stops does not stop the others. A ticket starts once, also with two windows of pi and after a restart. One that was running when the computer stopped is not started again by itself.
+
+**CI**
+
+- A ticket goes: builder, CI, reviewer, and then the branch of its feature, or its pull request. When the builder is done, a script checks the commits and pushes the branch. A script watches CI, also after pi is closed and opened again.
+- Green: the reviewer starts. Red: back to the same session of the builder, with only the mistakes. That is no round of the reviewer.
+- After `red_before_new_builder` times red (in `.pi/team/settings.json`) a new builder gets it, one difficulty higher. When that one is red as often, it stops for the user.
+- When CI itself fails, such as a network that is gone, it is tried once more without an agent. Then it stops for the user.
+- What changed after a review goes through CI again first.
 
 **A ticket of a feature**
 
 - The feature has a branch, made from `main` when its first ticket starts. Every ticket of it has its own branch and worktree, made from that branch.
 - A ticket can be approved by itself, before the rest is worked out. When one stops, only what waits for it waits.
-- After the review and the full test, a script merges the ticket with the branch of the feature, and runs the full test on that. Only when it passes, the branch gets the merge commit, so no other ticket starts from something untested. The ticket stays in Building, `ticket_list` shows `(built)`. Its worktree and branch are removed.
-- When it collides with another ticket, it goes back to the same session of the builder, with the files that collide. The comment of the agents says that the order was wrong. Then it is reviewed and tested again.
-- When that full test fails, the branch stays as it was, and the ticket goes back to its builder.
+- After the review, a script merges the ticket with the branch of the feature, and CI tests that. Only when it is green, the branch gets the merge commit, so no other ticket starts from something untested. The ticket stays in Building, `ticket_list` shows `(built)`. Its worktree and branch are removed.
+- When it collides with another ticket, it goes back to the same session of the builder, with the files that collide. The comment of the agents says that the order was wrong. Then it is tested and reviewed again.
+- When CI is red on that, the branch stays as it was, and the ticket goes back to its builder.
 - It can start when what it waits for in the same feature is built, or in Testing. What it waits for outside of the feature has to be merged in `main`.
 - A ticket without a feature starts from `main` and gets its own pull request.
 
 **The pull request of a feature**
 
-- One to `main`, when all its open tickets are built. First a new reviewer, set with `feature_review` in `.pi/team/settings.json`, reads all commits together, and the full test runs.
+- One to `main`, when all its open tickets are built. First a new reviewer, set with `feature_review` in `.pi/team/settings.json`, reads all commits together. CI was green on each commit that the branch got.
 - What the reviewer can not repair becomes a ticket in the feature, in Refined. The reviewer says if the pull request waits for it.
 - It closes the feature and all its tickets. They go to Testing together, and to Done after the merge. Only the user merges.
 - It comes earlier when the user says so (`ticket_deliver`), or when a built ticket has something under "Feel first". It then closes only what is in it, and the feature stays open. After "Feel first" is built, no more of the rest starts until the merge. What already runs beside it is still finished.
@@ -55,7 +63,7 @@ Tickets are issues on GitHub. Their status is the column on the [board](https://
 
 - Follow their profile in `.pi/team/profiles`, and see all files. AGENTS.md and this file are not rules for them, they only change them when the ticket asks for it.
 - Do not try what needs the real board, that goes in "To try" of the pull request.
-- Test what the ticket touches. The full test is for CI. Until CI is there, the chain runs it.
+- Test what the ticket touches. The full test is for CI.
 - Solve what belongs to their ticket. The rest they report with `ticket_found`, as a bug in Ideas.
 - The reviewer does the last check, and gives the text of the pull request with `ticket_result`.
 - Only one agent works in a worktree. The worktrees and logs are in `~/.worktrees/terminal`.

@@ -66,3 +66,9 @@ Resize:  window -> vt and pty
 - main and reader send bytes for the shell to writer through a channel.
 - reader tells main when there is something new to draw, what programs want from the clipboard, and their bell and notifications.
 - waiter tells main when the shell has exited, also when background processes still run.
+
+# Checks
+
+The git hook of devenv refuses a commit that `cargo fmt` or `clippy` finds wrong, and `devenv test` runs the same hook. The lints are in the root `Cargo.toml`, their limits in `clippy.toml`. Every crate takes them over with `[lints] workspace = true`.
+
+A second hook, `.pi/extensions/tickets/commit-hook.ts`, refuses a new commit with a wrong name, without our signature, or with the path of a home folder. The rules are in `rules.ts`.

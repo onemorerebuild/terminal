@@ -23,7 +23,8 @@ export type Line = {
 	ticket: number;
 	kind: (typeof LINE_KINDS)[number];
 	words: string;
-	message: { session: string; id: string };
+	/** What a script did by itself has none. */
+	message?: { session: string; id: string };
 	sentence?: string;
 	approvedIn?: number;
 	closes?: number;
@@ -64,6 +65,14 @@ export function addLine(file: string, { ticket, kind, words, quote, approved_in,
 		approvedIn: approved_in,
 		closes,
 	};
+	append(file, line);
+}
+
+/** What a script did without asking anyone. */
+export const addScriptLine = (file: string, ticket: number, words: string) =>
+	append(file, { at: new Date().toISOString(), profile: "script", ticket, kind: "found", words });
+
+function append(file: string, line: Line): void {
 	fs.mkdirSync(path.dirname(file), { recursive: true });
 	// One write at the end of the file, so processes that write at the same time do not mix.
 	fs.appendFileSync(file, `${JSON.stringify(line)}\n`);
@@ -84,7 +93,7 @@ export function showLines(lines: NumberedLine[]): string {
 			approvedIn !== undefined && `(approved in #${approvedIn})`,
 			closes !== undefined && `(closes ${closes})`,
 			closedBy !== undefined && `(closed by ${closedBy})`,
-			`[message ${message.id} of ${message.session}]`,
+			message && `[message ${message.id} of ${message.session}]`,
 		]
 			.filter(Boolean)
 			.join(" ");

@@ -32,6 +32,8 @@ export const featureReviewModel = (root: string): string => settings(root).featu
 
 export const agentsAtOnce = (root: string): number => settings(root).agents_at_once;
 
+export const redBeforeNewBuilder = (root: string): number => settings(root).red_before_new_builder;
+
 export const stepProfile = (root: string, step: string): string | undefined => settings(root).steps?.[step];
 
 /** How long nothing is added to Next before a round of refining starts. */

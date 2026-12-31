@@ -2,7 +2,7 @@
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { command } from "./github.ts";
-import { folderName } from "./rules.ts";
+import { ALL_CHANGES, folderName, wrongCommit } from "./rules.ts";
 
 /** The branch of a feature is found by its number, the title can change. */
 async function featureBranch(repo: string, number: number, title: string): Promise<string> {
@@ -20,13 +20,13 @@ export async function startOfTicket(repo: string, { feature, featureTitle }: { f
 export async function featureTree(repo: string, trees: string, branch: string): Promise<string> {
 	const tree = path.join(trees, branch.replace("/", "-"));
 	if (!fs.existsSync(tree)) await command("git", ["worktree", "add", "-q", tree, branch], repo);
-	// A full test that was cut off leaves the worktree beside the branch.
+	// A merge that was cut off leaves the worktree beside the branch.
 	await command("git", ["checkout", "-q", branch], tree);
 	return tree;
 }
 
 /**
- * Merges beside the branch of the feature, so that nothing starts from it before the full test. `keep` or `takeOut` ends it.
+ * Merges beside the branch of the feature, so that nothing starts from it before it is tested. `keep` or `takeOut` ends it.
  * When the two collide, the files that collide are given, and nothing is left to end.
  */
 export async function putIn(tree: string, feature: string, branch: string, message: string): Promise<string[]> {
@@ -44,8 +44,8 @@ export async function putIn(tree: string, feature: string, branch: string, messa
 	return [];
 }
 
-export async function keep(tree: string, feature: string): Promise<void> {
-	await command("git", ["checkout", "-q", "-B", feature], tree);
+export async function keep(tree: string, feature: string, commit = "HEAD"): Promise<void> {
+	await command("git", ["checkout", "-q", "-B", feature, commit], tree);
 }
 
 export async function takeOut(tree: string, feature: string): Promise<void> {
@@ -69,4 +69,29 @@ export async function changedBy(tree: string, work: () => Promise<void>): Promis
 		}
 	}
 	return changed;
+}
+
+/** Gives every reason to refuse a commit, with what to do. */
+export async function wrongInCommit(repo: string, commit: string, email: string): Promise<string[]> {
+	const show = (format: string, ...args: string[]) => command("git", ["log", "-1", "--no-show-signature", `--format=${format}`, ...args, commit], repo);
+	return wrongCommit(
+		{
+			message: await show("%B"),
+			signature: await show("%G? %GS"),
+			isMerge: (await show("%P")).includes(" "),
+			diff: await show("", ...ALL_CHANGES),
+		},
+		email,
+	);
+}
+
+/** What has to be true of the work of a builder before it goes further. Gives what is wrong, with what to do. */
+export async function wrongWork(tree: string, start: string, email: string): Promise<string[]> {
+	const git = (...args: string[]) => command("git", args, tree);
+	const wrong = (await git("status", "--porcelain")) ? ["There are changes without a commit. Commit what belongs to the ticket, and take out the rest."] : [];
+	const commits = (await git("rev-list", "--reverse", `${start}..HEAD`)).split("\n").filter(Boolean);
+	if (!commits.length) wrong.push("There is no commit. Commit what you made for the ticket.");
+	// Not by its name: that can have the path of a home folder, and this is told on GitHub.
+	for (const commit of commits) wrong.push(...(await wrongInCommit(tree, commit, email)).map((why) => `Commit ${commit.slice(0, 7)}: ${why}`));
+	return wrong;
 }

@@ -19,8 +19,10 @@ use vt::{
 };
 use window::{Bell, GridSize, InactiveCursor, Modifier, Session, Shortcut, Shortcuts, Style};
 
+#[expect(clippy::too_many_lines, reason = "#162")]
 fn main() {
     let named = env::var_os("TERMINAL_CONFIG").map(PathBuf::from);
+    #[expect(clippy::unwrap_used, reason = "#134")]
     let usual = env::home_dir()
         .unwrap()
         .join(".config/terminal/config.toml");
@@ -106,6 +108,7 @@ fn shortcuts(shortcuts: &[settings::Shortcut]) -> Vec<Shortcut> {
         .collect()
 }
 
+#[expect(clippy::too_many_lines, reason = "#134")]
 fn start_session(settings: &Settings, size: GridSize) -> Session {
     let mut palette = [0; 16];
     palette[..8].copy_from_slice(&settings.colors.normal);
@@ -135,6 +138,7 @@ fn start_session(settings: &Settings, size: GridSize) -> Session {
     };
     let (clipboard_sender, clipboard) = async_channel::unbounded();
     let (alert_sender, alerts) = async_channel::unbounded();
+    #[expect(clippy::unwrap_used, reason = "#134")]
     let vt = Vt::new(
         size.rows,
         size.columns,
@@ -151,8 +155,10 @@ fn start_session(settings: &Settings, size: GridSize) -> Session {
     .unwrap();
     let vt = SharedVt::new(vt);
 
+    #[expect(clippy::unwrap_used, reason = "#134")]
     let (pty, shell) = pty::open().unwrap();
     let pty = Arc::new(pty);
+    #[expect(clippy::unwrap_used, reason = "#134")]
     pty.resize(pty_size(size)).unwrap();
     let command = pty::shell_command(&settings.shell.program, &settings.shell.term);
     let mut child = pty::spawn(shell, command)
@@ -171,17 +177,23 @@ fn start_session(settings: &Settings, size: GridSize) -> Session {
     let (exit_sender, exit) = async_channel::bounded(1);
     let close_on_exit = settings.shell.close_on_exit;
     thread::spawn(move || {
+        #[expect(clippy::unwrap_used, reason = "#134")]
         child.wait().unwrap();
         if close_on_exit {
+            #[expect(clippy::let_underscore_must_use, reason = "#134")]
             let _ = exit_sender.send_blocking(());
         }
     });
 
     let wait = Duration::from_millis(settings.drawing.wait_milliseconds);
+    #[expect(clippy::unwrap_used, reason = "#134")]
     let mut keyboard = Keyboard::new().unwrap();
+    #[expect(clippy::unwrap_used, reason = "#134")]
     let mut wheel_keyboard = Keyboard::new().unwrap();
+    #[expect(clippy::unwrap_used, reason = "#134")]
     let mut mouse = Mouse::new().unwrap();
     let programs = settings.mouse.programs;
+    #[expect(clippy::unwrap_used, reason = "#134")]
     let mut selector = Selector::new(&settings.selection.word_separators).unwrap();
     let clear_on_typing = settings.selection.clear_on_typing;
     let confirm = match settings.paste.confirm {
@@ -195,10 +207,12 @@ fn start_session(settings: &Settings, size: GridSize) -> Session {
     let ignore_case = settings.search.ignore_case;
     let bottom_on_close = settings.search.bottom_on_close;
     Session {
+        #[expect(clippy::unwrap_used, reason = "#134")]
         capture: Box::new({
             let vt = vt.clone();
             move || vt::capture(vt.lock(), wait).unwrap()
         }),
+        #[expect(clippy::unwrap_used, reason = "#134")]
         title: Box::new({
             let vt = vt.clone();
             move || vt.lock().title().unwrap().filter(|_| title_from_programs)
@@ -206,24 +220,30 @@ fn start_session(settings: &Settings, size: GridSize) -> Session {
         resize: Box::new({
             let vt = vt.clone();
             move |size| {
+                #[expect(clippy::unwrap_used, reason = "#134")]
                 vt.lock().resize(size.rows, size.columns).unwrap();
+                #[expect(clippy::unwrap_used, reason = "#134")]
                 pty.resize(pty_size(size)).unwrap();
             }
         }),
         press_key: Box::new({
             let (vt, input_sender) = (vt.clone(), input_sender.clone());
             move |press| {
+                #[expect(clippy::unwrap_used, reason = "#134")]
                 let bytes = keyboard.encode(vt.lock(), &press).unwrap();
                 if !bytes.is_empty() {
                     let mut vt = vt.lock();
                     vt.typed();
                     if clear_on_typing {
+                        #[expect(clippy::unwrap_used, reason = "#134")]
                         vt.clear_selection().unwrap();
                     }
                 }
+                #[expect(clippy::let_underscore_must_use, reason = "#134")]
                 let _ = input_sender.send(bytes);
             }
         }),
+        #[expect(clippy::unwrap_used, reason = "#134")]
         program_takes_mouse: Box::new({
             let vt = vt.clone();
             move || programs && vt.lock().program_takes_mouse().unwrap()
@@ -231,17 +251,22 @@ fn start_session(settings: &Settings, size: GridSize) -> Session {
         mouse: Box::new({
             let (vt, input_sender) = (vt.clone(), input_sender.clone());
             move |event| {
+                #[expect(clippy::unwrap_used, reason = "#134")]
                 let bytes = mouse.encode(vt.lock(), &event).unwrap();
+                #[expect(clippy::let_underscore_must_use, reason = "#134")]
                 let _ = input_sender.send(bytes);
             }
         }),
         focus: Box::new({
             let (vt, input_sender) = (vt.clone(), input_sender.clone());
             move |active| {
+                #[expect(clippy::unwrap_used, reason = "#134")]
                 let bytes = vt.lock().focus(active).unwrap();
+                #[expect(clippy::let_underscore_must_use, reason = "#134")]
                 let _ = input_sender.send(bytes);
             }
         }),
+        #[expect(clippy::unwrap_used, reason = "#134")]
         link: Box::new({
             let vt = vt.clone();
             move |row, column| vt.lock().link_at(row, column).unwrap()
@@ -251,28 +276,35 @@ fn start_session(settings: &Settings, size: GridSize) -> Session {
         answer_clipboard: Box::new({
             let input_sender = input_sender.clone();
             move |bytes| {
+                #[expect(clippy::let_underscore_must_use, reason = "#134")]
                 let _ = input_sender.send(bytes);
             }
         }),
         scroll: Box::new({
             let vt = vt.clone();
             move |scroll| {
+                #[expect(clippy::unwrap_used, reason = "#134")]
                 let bytes = wheel_keyboard.scroll(vt.lock(), scroll).unwrap();
+                #[expect(clippy::let_underscore_must_use, reason = "#134")]
                 let _ = input_sender.send(bytes);
             }
         }),
+        #[expect(clippy::unwrap_used, reason = "#134")]
         find: Box::new({
             let vt = vt.clone();
             move |find| vt.lock().find(find, ignore_case, bottom_on_close).unwrap()
         }),
+        #[expect(clippy::unwrap_used, reason = "#134")]
         select: Box::new({
             let vt = vt.clone();
             move |select| selector.select(vt.lock(), select).unwrap()
         }),
+        #[expect(clippy::unwrap_used, reason = "#134")]
         selected_text: Box::new({
             let vt = vt.clone();
             move || vt.lock().selected_text().unwrap()
         }),
+        #[expect(clippy::unwrap_used, reason = "#134")]
         paste_needs_confirmation: Box::new({
             let vt = vt.clone();
             move |text| vt.lock().paste_needs_confirmation(text, confirm).unwrap()
@@ -281,8 +313,10 @@ fn start_session(settings: &Settings, size: GridSize) -> Session {
             let mut vt = vt.lock();
             vt.typed();
             if clear_on_typing {
+                #[expect(clippy::unwrap_used, reason = "#134")]
                 vt.clear_selection().unwrap();
             }
+            #[expect(clippy::unwrap_used, reason = "#134")]
             vt.paste(text).unwrap();
         }),
         clipboard,
@@ -304,11 +338,13 @@ fn start(program: &str, arguments: &[&str]) {
 fn read_output(pty: &Pty, vt: &SharedVt, redraw: &Sender<()>) {
     let mut buffer = [0; 64 * 1024];
     loop {
+        #[expect(clippy::unwrap_used, reason = "#134")]
         let length = pty.read(&mut buffer).unwrap();
         if length == 0 {
             break;
         }
         vt.write(&buffer[..length]);
+        #[expect(clippy::let_underscore_must_use, reason = "#134")]
         let _ = redraw.try_send(());
     }
 }

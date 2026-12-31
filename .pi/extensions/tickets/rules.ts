@@ -1,3 +1,5 @@
+import type { Answer } from "./ci.ts";
+
 export const STATUSES = ["Ideas", "Backlog", "Next", "Refined", "Approved", "Building", "Testing", "Done"] as const;
 export type Status = (typeof STATUSES)[number];
 
@@ -6,7 +8,7 @@ export const FOR_LATER = ["Ideas", "Backlog"] as const;
 
 export const LABELS = ["pty", "vt", "window", "settings", "core", "tools", "docs"] as const;
 
-export type Ticket = { number: number; title: string; status: string; label: string; type: string; author: string; difficulty?: string; hasText: boolean; blockers: number[]; feature?: number; featureBlockers?: number[]; isFeature?: boolean; built?: boolean } & FeatureState;
+export type Ticket = { number: number; title: string; status: string; label: string; type: string; author: string; difficulty?: string; hasText: boolean; blockers: number[]; feature?: number; featureBlockers?: number[]; isFeature?: boolean; built?: boolean; atCi?: boolean } & FeatureState;
 
 /** What the delivery of a feature knows about a ticket under it. */
 type FeatureState = { feel?: boolean; holds?: boolean; asked?: boolean; featureStopped?: boolean };
@@ -29,7 +31,7 @@ export function readNews(line: string): News {
 
 const FOUND_IN_A_SESSION = 3;
 const UPDATE_CHARACTERS = 280;
-const TITLE_CHARACTERS = 72;
+export const TITLE_CHARACTERS = 72;
 const TICKET_WORDS = 300;
 const HOME_FOLDER = /\/(home|Users)\/\w+/;
 
@@ -180,6 +182,33 @@ export function personal(text: string): string | undefined {
 	return HOME_FOLDER.test(text) ? "Leave out the path in a home folder, everything is public." : undefined;
 }
 
+/** Shows every changed line to `personal`, also of a binary file, and whatever the settings of git are. */
+export const ALL_CHANGES = ["-p", "--diff-merges=remerge", "--text", "--no-color", "--no-ext-diff", "--no-textconv"];
+
+export type Commit = { message: string; signature: string; isMerge: boolean; diff: string };
+
+/** `signature` is what git gives for `%G? %GS`. */
+export const isSignedBy = (signature: string, email: string) => signature === `G ${email}`;
+
+function wrongName(message: string): string[] {
+	const [name] = message.split("\n");
+	const wrong = [];
+	if (!/^Ticket \d+: \S/.test(name)) wrong.push('It has the wrong name. Call it "Ticket <number>: <what>".');
+	if (name.length > TITLE_CHARACTERS)
+		wrong.push(`Its first line has ${name.length} characters. Make it at most ${TITLE_CHARACTERS}.`);
+	return wrong;
+}
+
+/** Gives every reason to refuse a commit, with what to do. */
+export function wrongCommit({ message, signature, isMerge, diff }: Commit, email: string): string[] {
+	const added = diff.split("\n").filter((line) => line.startsWith("+")).join("\n");
+	const wrong = isMerge ? [] : wrongName(message);
+	if (!isSignedBy(signature, email)) wrong.push(`It does not have the signature of ${email}. Commit with that account, and sign it.`);
+	if (personal(message)) wrong.push("Its text has the path of a home folder. Leave it out, everything is public.");
+	if (personal(added)) wrong.push("Its changes have the path of a home folder. Take it out, everything is public.");
+	return wrong;
+}
+
 type Buildable = Pick<Ticket, "number" | "status" | "author" | "difficulty" | "hasText" | "isFeature">;
 
 /** The parts of a template that are never None make the text. */
@@ -304,16 +333,20 @@ export function toDeliver(tickets: Ticket[]): number[] {
 	});
 }
 
-export type Job = { number: number; review: boolean };
+export type Job = { number: number; review: boolean; answer?: Answer };
 
-/** What starts now: a place is for one agent, builder or reviewer. A review that waits goes before a new build. */
-export function nextJobs(waiting: Ticket[], all: Ticket[], us: string, busy: number[], atOnce: number): Job[] {
+/** What starts now: a place is for one agent, builder or reviewer. What is further goes before a new build. */
+export function nextJobs(waiting: Ticket[], all: Ticket[], us: string, busy: number[], atOnce: number, answered: Job[] = []): Job[] {
 	const reviews = toDeliver(all).map((number) => ({ number, review: true }));
 	const builds = toBuild(waiting, us)
 		.filter((number) => mayStart(waiting.find((ticket) => ticket.number === number)!, all, us))
 		.map((number) => ({ number, review: false }));
-	return [...reviews, ...builds].filter(({ number }) => !busy.includes(number)).slice(0, Math.max(0, atOnce - busy.length));
+	return [...reviews, ...answered, ...builds].filter(({ number }) => !busy.includes(number)).slice(0, Math.max(0, atOnce - busy.length));
 }
+
+/** Also what waited when pi was closed. */
+export const hasWorkForChain = (waiting: Ticket[], all: Ticket[], us: string) =>
+	!!toBuild(waiting, us).length || !!toDeliver(all).length || waiting.some((ticket) => ticket.atCi);
 
 export type Delivery = { tickets: number[]; closesFeature: boolean };
 
