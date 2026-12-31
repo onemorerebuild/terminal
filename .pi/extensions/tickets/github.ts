@@ -3,7 +3,9 @@ import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 import { promisify } from "node:util";
-import { columnId, type Delivery, type Filled, folderName, orderChanges, section, type Status, type Ticket } from "./rules.ts";
+import { AGENT_MARK, type Comment, columnId, type Delivery, type Filled, type Finding, folderName, hasText, type News, orderChanges, section, type Status, type Ticket, ticketFile } from "./rules.ts";
+import { ticketTemplate } from "./templates.ts";
+import type { Loop } from "./loop.ts";
 
 /** The only place that says who the agents are on GitHub. */
 export const project = {
@@ -20,8 +22,12 @@ export const root = path.resolve(import.meta.dirname, "../../..");
 export const trees = path.join(os.homedir(), ".worktrees", project.repo);
 export const logs = path.join(trees, "logs");
 export const signal = path.join(logs, "signal");
+/** Holds the process that is refining. */
+export const refineLock = path.join(logs, "refining");
 /** Holds the process that is building. */
 export const lock = path.join(logs, "building");
+
+export const tell = (kind: News["kind"], text: string, tickets: number[] = []) => fs.appendFileSync(signal, `${JSON.stringify({ kind, text, tickets })}\n`);
 
 const run = promisify(execFile);
 
@@ -46,20 +52,33 @@ export function longCommand(program: string, args: string[], cwd: string, log: s
 	});
 }
 
-export function isTaken(file: string): boolean {
-	if (!fs.existsSync(file)) return false;
+export function isAlive(pid: number): boolean {
 	try {
-		return process.kill(Number(fs.readFileSync(file, "utf8")), 0);
+		return process.kill(pid, 0);
 	} catch {
 		return false;
 	}
 }
 
+function holderOf(file: string): number | undefined {
+	try {
+		return Number(fs.readFileSync(file, "utf8"));
+	} catch {
+		// It can be given free at any moment.
+		return undefined;
+	}
+}
+
+export function isTaken(file: string): boolean {
+	const holder = holderOf(file);
+	return holder !== undefined && isAlive(holder);
+}
+
 /** Only one process that is alive can have the file. What a dead one left is only removed, the next try can take it. */
 export function take(file: string): boolean {
-	if (isTaken(file)) return false;
-	if (fs.existsSync(file)) {
-		fs.rmSync(file, { force: true });
+	const holder = holderOf(file);
+	if (holder !== undefined) {
+		if (!isAlive(holder)) fs.rmSync(file, { force: true });
 		return false;
 	}
 	try {
@@ -102,16 +121,29 @@ const featureOf = (issue: any) => ({
 	isFeature: issue.subIssues.totalCount > 0,
 });
 
+const DIFFICULTY_LABEL = "difficulty: ";
+const LABEL_NAMES = "labels(first: 20) { nodes { name } }";
+
+/** The difficulty is a label too, beside the one that says which part it is. */
+function labelsOf(issue: any): { label: string; difficulty?: string } {
+	const names: string[] = issue.labels.nodes.map((label: any) => label.name);
+	return {
+		label: names.find((name) => !name.startsWith(DIFFICULTY_LABEL)) ?? "-",
+		difficulty: names.find((name) => name.startsWith(DIFFICULTY_LABEL))?.slice(DIFFICULTY_LABEL.length),
+	};
+}
+
 export async function openTickets(): Promise<Ticket[]> {
 	const data = await query(
 		`{ repository(owner: "${project.owner}", name: "${project.repo}") { issues(states: OPEN, first: 100, orderBy: { field: CREATED_AT, direction: ASC }) {
-			nodes { number title body author { login } labels(first: 20) { nodes { name } } issueType { name } ${BLOCKERS} ${FEATURE} ${STATUS} } } } }`,
+			nodes { number title body author { login } ${LABEL_NAMES} issueType { name } ${BLOCKERS} ${FEATURE} ${STATUS} } } } }`,
 	);
 	return data.repository.issues.nodes.map((issue: any) => ({
 		number: issue.number,
 		title: issue.title,
 		author: issue.author?.login ?? "unknown",
-		label: issue.labels.nodes[0]?.name ?? "-",
+		...labelsOf(issue),
+		hasText: hasText(ticketTemplate(issue.issueType?.name), issue.body),
 		type: issue.issueType?.name ?? "-",
 		blockers: openBlockers(issue),
 		...featureOf(issue),
@@ -123,8 +155,8 @@ export async function openTickets(): Promise<Ticket[]> {
 }
 
 function deliveryStateOf(number: number, feature: number | undefined) {
-	const { holds, later, deliver, problem } = feature ? progressOf(feature) : ({} as Progress);
-	return { holds: !!holds?.includes(number), canWait: !!later?.includes(number), asked: !!deliver, featureStopped: !!problem };
+	const { holds, deliver, problem } = feature ? progressOf(feature) : ({} as Progress);
+	return { holds: !!holds?.includes(number), asked: !!deliver, featureStopped: !!problem };
 }
 
 /** What is in Next, Approved, Building or Testing, in the order of the board. What is built there is not waited for in its feature. */
@@ -139,12 +171,14 @@ export async function waitingTickets(): Promise<Ticket[]> {
 	return numbers.flatMap((number) => tickets.filter((ticket) => ticket.number === number));
 }
 
-export type FullTicket = { number: number; title: string; body: string; type: string; author: string; status: string; blockers: number[]; feature?: number; featureTitle?: string; featureBlockers: number[]; isFeature: boolean };
+export type FullTicket = { number: number; title: string; body: string; type: string; author: string; difficulty?: string; status: string; label: string; blockers: number[]; feature?: number; featureTitle?: string; featureBlockers: number[]; isFeature: boolean; comments: Comment[] };
 
 export async function readTicket(number: number): Promise<FullTicket> {
 	const data = await query(
 		`query($number: Int!) { repository(owner: "${project.owner}", name: "${project.repo}") { issue(number: $number) {
-			title body author { login } issueType { name } ${BLOCKERS} ${FEATURE} ${STATUS} } } }`,
+			title body author { login } issueType { name } comments(last: 100) { nodes { author { login } body createdAt } }
+			${LABEL_NAMES}
+			${BLOCKERS} ${FEATURE} ${STATUS} } } }`,
 		{ number },
 	);
 	const issue = data.repository.issue;
@@ -154,9 +188,11 @@ export async function readTicket(number: number): Promise<FullTicket> {
 		body: issue.body,
 		type: issue.issueType?.name ?? "-",
 		author: issue.author?.login ?? "unknown",
+		...labelsOf(issue),
 		status: card(issue)?.fieldValueByName?.name ?? "-",
 		blockers: openBlockers(issue),
 		...featureOf(issue),
+		comments: issue.comments.nodes.map(({ author, body, createdAt }: any) => ({ author: author?.login ?? "unknown", body, createdAt })),
 	};
 }
 
@@ -167,7 +203,7 @@ export async function makeWorktree(ticket: FullTicket, base: string): Promise<st
 	const tree = treeOf(ticket);
 	// After a problem the work goes on where it stopped.
 	if (!fs.existsSync(tree)) await git("worktree", "add", "-q", tree, "-b", branchOf(ticket), base);
-	fs.writeFileSync(path.join(tree, "TICKET.md"), `# Ticket ${ticket.number}: ${ticket.title}\n\n${ticket.body}\n`);
+	fs.writeFileSync(path.join(tree, "TICKET.md"), ticketFile(ticket));
 	return tree;
 }
 
@@ -200,6 +236,11 @@ export async function newBug(title: string, text: string, label: string, foundIn
 	const number = Number(url.split("/").pop());
 	await move(number, "Ideas");
 	return number;
+}
+
+export async function closeAsSame(number: number, sameAs: number): Promise<void> {
+	const comment = `The same as #${sameAs}, everything that was asked is there.`;
+	await gh("issue", "close", String(number), "-R", REPO, "--reason", "not planned", "--comment", comment);
 }
 
 /** Also the closed ones, GitHub refuses to add those again. */
@@ -236,20 +277,75 @@ export async function putUnder(number: number, feature: number | undefined): Pro
 	}
 }
 
-/** The milestone is the first one that is still open. */
-export async function writeTicket(number: number, body: string, label: string, waitsFor: number[], partOf: number | undefined): Promise<void> {
-	const { added, removed } = orderChanges(await allBlockers(number), waitsFor);
-	const milestone = await gh("api", `repos/${REPO}/milestones`, "--jq", ".[0].title");
-	await gh(
-		...["issue", "edit", String(number), "-R", REPO, "--body", body, "--add-label", label, "--milestone", milestone],
+export async function setDifficulty(number: number, difficulty: string): Promise<void> {
+	const wanted = `${DIFFICULTY_LABEL}${difficulty}`;
+	const names: string[] = JSON.parse(await gh("issue", "view", String(number), "-R", REPO, "--json", "labels")).labels.map((label: any) => label.name);
+	const old = names.filter((name) => name.startsWith(DIFFICULTY_LABEL) && name !== wanted);
+	// It fails when the label is there already.
+	await gh("label", "create", wanted, "-R", REPO).catch(() => {});
+	await gh("issue", "edit", String(number), "-R", REPO, "--add-label", wanted, ...old.flatMap((name) => ["--remove-label", name]));
+}
+
+export async function writeBody(number: number, body: string): Promise<void> {
+	await gh("issue", "edit", String(number), "-R", REPO, "--body", body);
+}
+
+export async function setWaits(number: number, waitsFor: number[]): Promise<void> {
+	const changes = blockerArgs(await allBlockers(number), waitsFor);
+	if (changes.length) await gh("issue", "edit", String(number), "-R", REPO, ...changes);
+}
+
+function blockerArgs(now: number[], waitsFor: number[]): string[] {
+	const { added, removed } = orderChanges(now, waitsFor);
+	return [
 		...added.flatMap((other) => ["--add-blocked-by", String(other)]),
 		...removed.flatMap((other) => ["--remove-blocked-by", String(other)]),
+	];
+}
+
+/** The milestone is the first one that is still open. */
+const firstMilestone = (field: string) => gh("api", `repos/${REPO}/milestones`, "--jq", `.[0] | ${field}`);
+
+export const nextMilestone = () => firstMilestone(`"\\(.title): \\(.description)"`);
+
+/** From the top of their column, in this order. */
+export async function placeInColumn(numbers: number[]): Promise<void> {
+	const data = await query(
+		`{ organization(login: "${project.owner}") { projectV2(number: ${project.board}) {
+			id items(first: 100, query: "is:open") { nodes { id content { ... on Issue { number } } } } } } }`,
 	);
+	const { id, items } = data.organization.projectV2;
+	let above: string | undefined;
+	for (const number of numbers) {
+		const item: string | undefined = items.nodes.find((node: any) => node.content?.number === number)?.id;
+		if (!item) throw new Error(`#${number} is not on the board.`);
+		await query(
+			`mutation($project: ID!, $item: ID!, $above: ID) { updateProjectV2ItemPosition(input: { projectId: $project, itemId: $item, afterId: $above }) { clientMutationId } }`,
+			{ project: id, item, ...(above && { above }) },
+		);
+		above = item;
+	}
+}
+
+/** Without the mark of the agents, so that the refiner reads it. */
+export async function sendBack(number: number, reason: string): Promise<void> {
+	await gh("api", `repos/${REPO}/issues/${number}/comments`, "-f", `body=Back from the planner: ${reason}`);
+	await move(number, "Next");
+}
+
+export async function writeTicket(number: number, body: string, label: string, difficulty: string, waitsFor: number[], partOf: number | undefined): Promise<void> {
+	const changes = blockerArgs(await allBlockers(number), waitsFor);
+	const milestone = await firstMilestone(".title");
+	await gh(
+		...["issue", "edit", String(number), "-R", REPO, "--body", body, "--add-label", label, "--milestone", milestone],
+		...changes,
+	);
+	await setDifficulty(number, difficulty);
 	await putUnder(number, partOf);
 	await move(number, "Refined");
 }
 
-export type Progress = { comment?: number; branch?: string; build?: string; review?: string; built?: boolean; order?: string; problem?: string; last?: string; result?: Filled[]; deliver?: boolean; holds?: number[]; later?: number[]; delivery?: Delivery };
+export type Progress = { comment?: number; branch?: string; build?: string; review?: string; built?: boolean; order?: string; problem?: string; last?: string; result?: Filled[]; found?: Finding[]; question?: string; loop?: Loop; deliver?: boolean; holds?: number[]; delivery?: Delivery };
 
 export const progressOf = (number: number): Progress => {
 	const file = path.join(logs, `${number}.json`);
@@ -265,7 +361,7 @@ export function commentOf(progress: Progress): string {
 		progress.problem && `**Stopped:** ${progress.problem}`,
 		progress.branch ? `Branch \`${progress.branch}\`, sessions ${sessions(progress)}` : "No session yet.",
 	];
-	return lines.filter(Boolean).join("\n\n");
+	return [...lines.filter(Boolean), AGENT_MARK].join("\n\n");
 }
 
 /** A ticket has one comment of the agents, which is edited. */

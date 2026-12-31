@@ -1,4 +1,19 @@
 {
 	"feature_review": "anthropic/claude-opus-5-6:high",
-	"agents_at_once": 3
+	"agents_at_once": 3,
+	"refine_after_minutes": 15,
+	"quiet_minutes": 3,
+	"interrupt_after_minutes": 15,
+	"difficulties": {
+		"Simple": { "build": "anthropic/claude-haiku-5-5:medium", "review": "none" },
+		"Light": { "build": "anthropic/claude-sonnet-5-6:low", "review": "anthropic/claude-sonnet-5-6:medium" },
+		"Normal": { "build": "anthropic/claude-sonnet-5-6:medium", "review": "anthropic/claude-opus-5-6:medium" },
+		"Heavy": { "build": "anthropic/claude-opus-5-6:high", "review": "anthropic/claude-opus-5-6:high" }
+	},
+	"steps": {
+		"build": "builder",
+		"review": "reviewer",
+		"refine": "refiner",
+		"plan": "planner"
+	}
 }

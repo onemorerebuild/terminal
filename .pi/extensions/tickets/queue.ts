@@ -1,0 +1,166 @@
+// What needs the user waits here, one thing at a time, for all windows of pi.
+import * as fs from "node:fs";
+import * as path from "node:path";
+import { take } from "./github.ts";
+import { KINDS, type News, type Ticket, type WaitingKind } from "./rules.ts";
+
+export type Item = { id: number; kind: WaitingKind; text: string; tickets: number[]; since: number; waitsSince: number };
+export type Window = { window: number; session: string };
+export type Queue = {
+	items: Item[];
+	open?: Item & Window;
+	lastId: number;
+	/** Put back just now, so the next one goes first. */
+	putBack?: number;
+	talked?: { at: number; window: number };
+	inNext: number[];
+	/** When the last ticket was added to Next. */
+	addedAt: number;
+	/** The tickets in Next that a round of refining had. */
+	given: number[];
+	/** The reasons why tickets are not built that are told already. */
+	refused: string[];
+};
+
+const empty = (): Queue => ({ items: [], lastId: 0, inNext: [], addedAt: 0, given: [], refused: [] });
+
+export const inOrder = (items: Item[]) =>
+	[...items].sort((a, b) => KINDS.indexOf(a.kind) - KINDS.indexOf(b.kind) || a.since - b.since || a.id - b.id);
+
+export function put(queue: Queue, { kind, text, tickets = [] }: News, now: number): void {
+	// What is open can happen again after it was talked about, so that one does not count.
+	if (kind === "merged" || queue.items.some((item) => item.kind === kind && item.text === text)) return;
+	queue.items.push({ id: ++queue.lastId, kind, text, tickets, since: now, waitsSince: now });
+}
+
+/** Gives all of Next when a round of refining has to start now. What no round had yet starts one, once. */
+export function startRound(queue: Queue, inNext: number[], now: number, afterMinutes: number, isRunning: boolean): number[] | undefined {
+	if (inNext.some((number) => !queue.inNext.includes(number))) queue.addedAt = now;
+	queue.inNext = inNext;
+	queue.given = queue.given.filter((number) => inNext.includes(number));
+	const hasNew = inNext.some((number) => !queue.given.includes(number));
+	if (isRunning || !hasNew || now - queue.addedAt < afterMinutes * 60_000) return;
+	queue.given = inNext;
+	return inNext;
+}
+
+/** A ticket that goes back to Next is new there, also when no window saw it leave. */
+export function addAgain(queue: Queue, number: number): void {
+	queue.inNext = queue.inNext.filter((other) => other !== number);
+	queue.given = queue.given.filter((other) => other !== number);
+}
+
+export function putRefused(queue: Queue, refused: { number: number; text: string }[], now: number): void {
+	for (const { number, text } of refused.filter(({ text }) => !queue.refused.includes(text)))
+		put(queue, { kind: "refused", text, tickets: [number] }, now);
+	queue.refused = refused.map(({ text }) => text);
+	queue.items = queue.items.filter(({ kind, text }) => kind !== "refused" || queue.refused.includes(text));
+}
+
+function close(queue: Queue): Item | undefined {
+	if (!queue.open) return;
+	const { window: _window, session: _session, ...item } = queue.open;
+	queue.open = undefined;
+	queue.items.push(item);
+	return item;
+}
+
+function openItem(queue: Queue, item: Item, here: Window): Item {
+	queue.items = queue.items.filter((other) => other.id !== item.id);
+	queue.open = { ...item, ...here };
+	queue.putBack = undefined;
+	return item;
+}
+
+/** What is open in a window that is gone goes back, unless its session goes on here. */
+function release(queue: Queue, here: Window, isAlive: (window: number) => boolean): void {
+	const { open } = queue;
+	if (!open || (open.window !== here.window && isAlive(open.window))) return;
+	if (open.session === here.session) open.window = here.window;
+	else close(queue);
+}
+
+export type Moment = Window & {
+	now: number;
+	/** When this window opened. */
+	opened: number;
+	idle: boolean;
+	isAlive: (window: number) => boolean;
+	quietMinutes: number;
+	interruptAfterMinutes: number;
+};
+
+/** Gives what this window has to tell now, and opens it. */
+export function offer(queue: Queue, moment: Moment): Item | undefined {
+	const { window, session, now, opened, idle, isAlive, quietMinutes, interruptAfterMinutes } = moment;
+	release(queue, { window, session }, isAlive);
+	const { talked } = queue;
+	if (queue.open || (talked && talked.window !== window && isAlive(talked.window))) return;
+	const isQuiet = idle && now - Math.max(opened, talked?.at ?? 0) >= quietMinutes * 60_000;
+	const waiting = inOrder(queue.items).filter((item) => isQuiet || (item.kind === "stopped" && now - item.waitsSince > interruptAfterMinutes * 60_000));
+	const item = waiting.find((item) => item.id !== queue.putBack) ?? waiting[0];
+	return item && openItem(queue, item, { window, session });
+}
+
+/** Ends what is open in this session, and gives it. */
+export function finish(queue: Queue, session: string, back: boolean, now: number): Item | undefined {
+	if (queue.open?.session !== session) return;
+	const item = close(queue)!;
+	if (back) {
+		item.waitsSince = now;
+		queue.putBack = item.id;
+	} else queue.items = queue.items.filter((other) => other !== item);
+	return item;
+}
+
+/** The user wants this one first, also when it is open in another window. */
+export function takeFirst(queue: Queue, id: number, here: Window): Item | undefined {
+	if (queue.open?.id !== id && !queue.items.some((item) => item.id === id)) return;
+	close(queue);
+	return openItem(queue, queue.items.find((item) => item.id === id)!, here);
+}
+
+function isSolved({ kind, tickets }: Item, all: Ticket[], hasProblem: (number: number) => boolean): boolean {
+	if (!tickets.length) return false;
+	const still = (number: number) => {
+		const status = all.find((ticket) => ticket.number === number)?.status;
+		if (!status) return false;
+		// A builder stops to ask, a refiner asks in the text of a refined ticket.
+		if (kind === "stopped" || kind === "question") return hasProblem(number);
+		if (kind === "refining" || kind === "approve") return status === "Refined";
+		if (kind === "test") return status === "Testing";
+		return true;
+	};
+	return !tickets.some(still);
+}
+
+/** `all` are the open tickets as they were at `asked`, what came later is not judged by them. What is open stays until the agent finishes it. */
+export function settle(queue: Queue, all: Ticket[], hasProblem: (number: number) => boolean, asked: number): void {
+	queue.items = queue.items.filter((item) => item.since >= asked || !isSolved(item, all, hasProblem));
+}
+
+export function listQueue(queue: Queue): string {
+	const line = (item: Item) => `${item.id} ${item.kind}: ${item.text}`;
+	const lines = [...(queue.open ? [`${line(queue.open)} (open)`] : []), ...inOrder(queue.items).map(line)];
+	return lines.join("\n") || "Nothing waits.";
+}
+
+export const readQueue = (file: string): Queue => ({ ...empty(), ...(fs.existsSync(file) && JSON.parse(fs.readFileSync(file, "utf8"))) });
+
+const pause = () => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 5);
+
+/** Only one window changes the queue at a time. */
+export function changeQueue<T>(file: string, work: (queue: Queue) => T): T {
+	fs.mkdirSync(path.dirname(file), { recursive: true });
+	const lock = `${file}.lock`;
+	while (!take(lock)) pause();
+	try {
+		const queue = readQueue(file);
+		const result = work(queue);
+		fs.writeFileSync(`${file}.new`, JSON.stringify(queue));
+		fs.renameSync(`${file}.new`, file);
+		return result;
+	} finally {
+		fs.rmSync(lock);
+	}
+}

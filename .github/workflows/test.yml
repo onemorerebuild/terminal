@@ -1,0 +1,49 @@
+name: Test
+
+on:
+  push:
+    branches: ["ticket/**", "feature/**"]
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: test-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    name: devenv test
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: cachix/install-nix-action@v32
+
+      - name: Keep the Nix store
+        uses: nix-community/cache-nix-action@v7
+        with:
+          primary-key: nix-${{ runner.os }}-${{ hashFiles('devenv.nix', 'devenv.yaml', 'devenv.lock', '.github/workflows/test.yml') }}
+          restore-prefixes-first-match: nix-${{ runner.os }}-
+
+      - name: Keep what Cargo downloaded and built
+        uses: actions/cache@v6
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+          key: cargo-${{ runner.os }}-${{ hashFiles('Cargo.lock', 'devenv.nix', 'devenv.lock') }}
+          restore-keys: cargo-${{ runner.os }}-
+
+      - uses: cachix/cachix-action@v18
+        with:
+          name: devenv
+
+      # devenv 2.4.1, the same build as on our own computer
+      - name: Install devenv
+        run: nix profile add github:cachix/devenv/16e9fae1ebbb34c5a8d5a80722a89ad012d45ce5#devenv
+
+      - run: devenv test

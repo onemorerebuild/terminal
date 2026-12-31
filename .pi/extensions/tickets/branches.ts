@@ -51,3 +51,22 @@ export async function keep(tree: string, feature: string): Promise<void> {
 export async function takeOut(tree: string, feature: string): Promise<void> {
 	await command("git", ["checkout", "-q", "--force", feature], tree);
 }
+
+/** A reviewer only judges. When it changed the files or the commits, that is put back and this gives true. */
+export async function changedBy(tree: string, work: () => Promise<void>): Promise<boolean> {
+	const git = (...args: string[]) => command("git", args, tree);
+	const state = async () => [await git("rev-parse", "--abbrev-ref", "HEAD"), await git("rev-parse", "HEAD"), await git("status", "--porcelain")];
+	const [branch, head, files] = await state();
+	let changed = false;
+	try {
+		await work();
+	} finally {
+		changed = (await state()).join("\n") !== [branch, head, files].join("\n");
+		if (changed) {
+			await git("checkout", "-q", "--force", branch);
+			await git("reset", "-q", "--hard", head);
+			await git("clean", "-q", "-fd");
+		}
+	}
+	return changed;
+}

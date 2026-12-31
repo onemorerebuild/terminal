@@ -1,0 +1,103 @@
+// The progress log. Lines are only added, so the number of a line stays its name.
+import * as fs from "node:fs";
+import * as path from "node:path";
+import { command } from "./github.ts";
+
+export const LINE_KINDS = ["decided", "chosen", "found", "question"] as const;
+const APPROVED = ["Approved", "Building", "Testing", "Done"];
+
+export type Message = { id: string; role: string; text: string };
+export type Draft = { ticket: number; kind: string; words: string; quote: string; approved_in?: number; closes?: number };
+export type Source = {
+	profile: string;
+	session: string;
+	messages: Message[];
+	/** Nobody types in a session without a screen, its prompts are from a script. */
+	hasUser: boolean;
+	/** The status on the board of the ticket in `approved_in`. */
+	approvedStatus?: string;
+};
+export type Line = {
+	at: string;
+	profile: string;
+	ticket: number;
+	kind: (typeof LINE_KINDS)[number];
+	words: string;
+	message: { session: string; id: string };
+	sentence?: string;
+	approvedIn?: number;
+	closes?: number;
+};
+export type NumberedLine = Line & { number: number; closedBy?: number };
+
+export function readLog(file: string): NumberedLine[] {
+	if (!fs.existsSync(file)) return [];
+	const lines: Line[] = fs.readFileSync(file, "utf8").split("\n").filter(Boolean).map((line) => JSON.parse(line));
+	const closers = new Map(lines.map((line, index) => [line.closes, index + 1]));
+	return lines.map((line, index) => ({ ...line, number: index + 1, closedBy: closers.get(index + 1) }));
+}
+
+export function addLine(file: string, { ticket, kind, words, quote, approved_in, closes }: Draft, source: Source): void {
+	if (!LINE_KINDS.some((known) => known === kind)) throw new Error(`There is no kind "${kind}". The kinds are: ${LINE_KINDS.join(", ")}.`);
+	const found = quote.trim() ? source.messages.filter((message) => message.text.includes(quote)) : [];
+	if (!found.length) throw new Error("There is no such message: no message of this session has the words of quote.");
+	let message = found.at(-1)!;
+	let sentence: string | undefined;
+	if (kind === "decided" && approved_in === undefined) {
+		const said = source.hasUser ? found.findLast((other) => other.role === "user") : undefined;
+		if (!said) throw new Error("decided needs a sentence of the user as quote, or an approved ticket in approved_in.");
+		message = said;
+		sentence = quote;
+	}
+	if (approved_in !== undefined && !APPROVED.includes(source.approvedStatus ?? ""))
+		throw new Error(`#${approved_in} is not a ticket that the user approved.`);
+	if (closes !== undefined && !openQuestions(readLog(file)).some((line) => line.number === closes))
+		throw new Error(`Line ${closes} is not an open question.`);
+	const line: Line = {
+		at: new Date().toISOString(),
+		profile: source.profile,
+		ticket,
+		kind: kind as Line["kind"],
+		words,
+		message: { session: source.session, id: message.id },
+		sentence,
+		approvedIn: approved_in,
+		closes,
+	};
+	fs.mkdirSync(path.dirname(file), { recursive: true });
+	// One write at the end of the file, so processes that write at the same time do not mix.
+	fs.appendFileSync(file, `${JSON.stringify(line)}\n`);
+}
+
+export const openQuestions = (lines: NumberedLine[]) => lines.filter((line) => line.kind === "question" && line.closedBy === undefined);
+
+/** The questions that are closed, and the lines that closed them. */
+export const closedQuestions = (lines: NumberedLine[]) => lines.filter((line) => line.closedBy !== undefined || line.closes !== undefined);
+
+export const linesOf = (lines: NumberedLine[], ticket: number) => lines.filter((line) => line.ticket === ticket);
+
+export function showLines(lines: NumberedLine[]): string {
+	const show = ({ number, at, profile, ticket, kind, words, message, sentence, approvedIn, closes, closedBy }: NumberedLine) =>
+		[
+			`${number}. ${at} ${profile} #${ticket} ${kind}: ${words}`,
+			sentence && `(the user said: "${sentence}")`,
+			approvedIn !== undefined && `(approved in #${approvedIn})`,
+			closes !== undefined && `(closes ${closes})`,
+			closedBy !== undefined && `(closed by ${closedBy})`,
+			`[message ${message.id} of ${message.session}]`,
+		]
+			.filter(Boolean)
+			.join(" ");
+	return lines.map(show).join("\n") || "No lines.";
+}
+
+/** What git knows about a ticket now: its branches, and where its last commit is. */
+export async function gitStatus(repo: string, ticket: number): Promise<string> {
+	const git = (...args: string[]) => command("git", args, repo);
+	const names = async (...args: string[]) => (await git("branch", "--format=%(refname:short)", ...args)).split("\n").filter(Boolean).join(", ");
+	const branches = await names("--list", `ticket/${ticket}-*`, `feature/${ticket}-*`);
+	const last = await git("log", "--all", "-1", `--grep=^Ticket ${ticket}:`, "--format=%H");
+	const inIt = last && (await names("-a", "--contains", last, "--list", "main", "origin/main", "feature/*"));
+	const where = last ? `Its last commit ${last.slice(0, 7)} is in ${inIt || "no main and no feature"}.` : "No commit of it.";
+	return `${branches ? `Branches: ${branches}.` : "No branch of its own."} ${where}`;
+}
