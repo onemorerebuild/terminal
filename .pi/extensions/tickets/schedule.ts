@@ -38,12 +38,17 @@ export async function runRound(numbers: number[], { refine, plan, tickets, tell,
 	if (ready.length) tell("approve", `Ready to read in Refined: ${named(ready)}`, ready);
 }
 
-/** Starts what is due and looks again when something ends, until nothing runs and nothing is due. A job never throws. */
-export async function keepBusy(due: (busy: number[]) => Promise<Job[]>, run: (job: Job) => Promise<void>, lookAgain: number): Promise<void> {
+/** Starts what is due and looks again when something ends, until nothing runs, waits or is due. A job never throws. */
+export async function keepBusy(due: (busy: number[]) => Promise<Job[]>, run: (job: Job) => Promise<void>, lookAgain: number, waits = () => false): Promise<void> {
 	const running = new Map<number, Promise<unknown>>();
 	while (true) {
-		for (const job of await due([...running.keys()])) running.set(job.number, run(job).finally(() => running.delete(job.number)));
-		if (!running.size) return;
+		const busy = [...running.keys()];
+		for (const job of await due(busy)) running.set(job.number, run(job).finally(() => running.delete(job.number)));
+		if (!running.size && !waits()) {
+			// What ended while it looked can have made something due.
+			if (busy.length) continue;
+			return;
+		}
 		let clock: NodeJS.Timeout | undefined;
 		await Promise.race([...running.values(), new Promise((done) => (clock = setTimeout(done, lookAgain)))]);
 		clearTimeout(clock);
