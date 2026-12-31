@@ -26,7 +26,7 @@ Rust that compiles and passes its test can still stop the whole terminal at one 
    ```
 5. **Read your diff** with the "Check yourself" list of every rule it touches. Only your own lines: what was already there is not yours to change.
 
-What the linter reports, the rules here only show how to do right. It checks only what it is set to check: no warning does not mean that there is no `unwrap`.
+What the linter reports, the rules here only show how to do right. It checks only what it is set to check, see `Cargo.toml`: it does not see indexing or slicing that can panic.
 
 ## Errors
 

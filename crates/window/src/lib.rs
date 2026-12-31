@@ -671,6 +671,7 @@ impl TerminalView {
         let answer = window.prompt(PromptLevel::Warning, message, None, &answers, cx);
         cx.spawn(async move |view, cx| {
             if answer.await == Ok(0) {
+                #[expect(clippy::let_underscore_must_use, reason = "#134")]
                 let _ = view.update(cx, |view, cx| view.send_paste(&text, cx));
             }
         })
@@ -941,6 +942,7 @@ fn draw_frame(
                 let line = shape(&cells[columns.clone()], part[0], text, window);
                 let mask = (!one_color).then_some(ContentMask { bounds: area });
                 window.with_content_mask(mask, |window| {
+                    #[expect(clippy::unwrap_used, reason = "#134")]
                     line.paint(origin, size.height, TextAlign::Left, None, window, cx)
                         .unwrap();
                 });
@@ -1001,6 +1003,7 @@ fn draw_box(
                 path
             }
         };
+        #[expect(clippy::unwrap_used, reason = "#134")]
         window.paint_path(path.build().unwrap(), color);
     }
     true
@@ -1310,11 +1313,13 @@ fn cell_size(style: &TextStyle, window: &Window) -> Size<Pixels> {
     let font = text.resolve_font(&style.font);
 
     Size {
+        #[expect(clippy::unwrap_used, reason = "#134")]
         width: text.ch_advance(font, style.font_size).unwrap(),
         height: text.ascent(font, style.font_size) - text.descent(font, style.font_size),
     }
 }
 
+#[expect(clippy::too_many_lines, reason = "#162")]
 pub fn run(style: Style, start: impl FnOnce(GridSize) -> Session + 'static) {
     gpui_platform::application().run(move |cx: &mut App| {
         cx.set_cursor_hide_mode(if style.hide_pointer_while_typing {
@@ -1405,6 +1410,7 @@ pub fn run(style: Style, start: impl FnOnce(GridSize) -> Session + 'static) {
                 }
             })
         });
+        #[expect(clippy::unwrap_used, reason = "#134")]
         cx.spawn(async move |_| window.await.unwrap()).detach();
     });
 }
@@ -1467,6 +1473,7 @@ fn without_markup(text: &str) -> String {
 fn redraw_after(time: Duration, cx: &mut Context<TerminalView>) -> Task<()> {
     cx.spawn(async move |view, cx| {
         cx.background_executor().timer(time).await;
+        #[expect(clippy::let_underscore_must_use, reason = "#134")]
         let _ = view.update(cx, |_, cx| cx.notify());
     })
 }
@@ -1509,6 +1516,7 @@ fn scroll_along(interval: Duration, cx: &mut Context<TerminalView>) -> Task<()> 
 fn close_when_told(exit: Receiver<()>, window: &Window, cx: &mut Context<TerminalView>) {
     cx.spawn_in(window, async move |_, cx| {
         if exit.recv().await.is_ok() {
+            #[expect(clippy::let_underscore_must_use, reason = "#134")]
             let _ = cx.update(|window, _| window.remove_window());
         }
     })

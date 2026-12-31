@@ -207,6 +207,7 @@ pub fn capture(vt: impl Deref<Target = Vt>, wait: Duration) -> Result<Capture> {
     })
 }
 
+#[expect(clippy::too_many_lines, reason = "#162")]
 fn read_frame(
     snapshot: &Snapshot<'static, '_>,
     rows: &mut RowIterator<'static>,

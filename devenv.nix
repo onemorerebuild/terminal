@@ -6,6 +6,35 @@
   ...
 }:
 
+let
+  checkCode = pkgs.writeShellScript "check-code" ''
+    failed=0
+    if ! cargo fmt --all --check; then
+      echo "Wrong format. Run 'cargo fmt' and add the changes."
+      failed=1
+    fi
+    if ! cargo clippy --workspace --all-targets -- -D warnings; then
+      cat <<'END'
+    What to do instead:
+      unwrap, expect     pass the error on with ?, or handle it. Tests may use them.
+      thrown away        handle the error or pass it on. When nothing has to be done,
+                         say for which failure, with a match or is_err().
+      switched off       solve the warning, else #[expect(<lint>, reason = "<why>")].
+      unfulfilled mark   remove the #[expect], it is not needed any more.
+      too many lines     split the function by what it does.
+    Examples: .pi/team/skills/writing-rust/rules/
+    END
+      failed=1
+    fi
+    exit $failed
+  '';
+  # All worktrees share one hook. A branch from before the check has nothing to run,
+  # and a new worktree only gets its config from devenv shell.
+  preCommit = pkgs.writeShellScript "pre-commit" ''
+    grep -qs check-code devenv.nix || exit 0
+    exec devenv --quiet shell -- prek run
+  '';
+in
 {
   # https://devenv.sh/basics/
   env.GREET = "devenv";
@@ -75,7 +104,16 @@
   '';
 
   # https://devenv.sh/git-hooks/
-  # git-hooks.hooks.shellcheck.enable = true;
+  git-hooks.hooks.check-code = {
+    enable = true;
+    name = "format and clippy";
+    entry = "${checkCode}";
+    pass_filenames = false;
+    always_run = true;
+  };
+  tasks."devenv:git-hooks:install".exec = lib.mkForce ''
+    install ${preCommit} "$(git rev-parse --path-format=absolute --git-path hooks)/pre-commit"
+  '';
 
   # See full reference at https://devenv.sh/reference/options/
 }

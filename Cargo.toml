@@ -19,3 +19,11 @@ settings = { path = "crates/settings" }
 toml = "=0.9.8"
 vt = { path = "crates/vt" }
 window = { path = "crates/window" }
+
+[workspace.lints.clippy]
+allow_attributes_without_reason = "warn"
+expect_used = "warn"
+let_underscore_must_use = "warn"
+too_many_lines = "warn"
+unused_result_ok = "warn"
+unwrap_used = "warn"
