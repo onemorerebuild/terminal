@@ -8,7 +8,7 @@ import { test, type TestContext } from "node:test";
 import { stopCommands, stopped } from "./commands.ts";
 import { changedBy, featureTree, keep, putIn, startOfTicket, takeOut } from "./branches.ts";
 import { command, commentOf } from "./github.ts";
-import { handoverText, wrongHandover, columnId, commentsText, ticketFile, deliveryOf, nextJobs, explain, featureText, fill, folderName, line, list, mayStart, orderChanges, readNews, readTemplate, section, toApprove, toBuild, toDeliver, toRefine, wrongClose, hasQuestion, type Ticket, wrongBody, wrongDelivery, wrongFound, wrongNew, wrongOrder, wrongParts, wrongTitle, wrongToBuild, wrongUpdate, hasText, refused, resultWithoutReview, wrongBack, wrongPlace, wrongToPlan, wrongWaits, ticketOfFinding, wrongResult, isSerious, type Finding, withAnswer, wrongAnswer, hasWorkForChain } from "./rules.ts";
+import { ALL_CHANGES, handoverText, wrongHandover, columnId, commentsText, ticketFile, deliveryOf, nextJobs, explain, featureText, fill, folderName, line, list, mayStart, orderChanges, readNews, readTemplate, section, toApprove, toBuild, toDeliver, toRefine, wrongClose, hasQuestion, type Ticket, wrongBody, wrongDelivery, wrongFound, wrongNew, wrongOrder, wrongParts, wrongTitle, wrongToBuild, wrongUpdate, hasText, refused, resultWithoutReview, wrongBack, wrongPlace, wrongToPlan, wrongWaits, ticketOfFinding, wrongResult, isSerious, type Finding, withAnswer, wrongAnswer, hasWorkForChain, wrongCommit, type Commit } from "./rules.ts";
 import { startHost } from "./host.ts";
 import { buildAndReview, builderPrompt, featureReviewPrompt, newLoop, reviewPrompt, useAnswer, waitFor, type Loop } from "./loop.ts";
 import { answerOf, mistakesIn, type Answer, type Waiting } from "./ci.ts";
@@ -37,6 +37,36 @@ test("every reason to refuse is told", () => {
 	assert.match(wrongBody("\n")!, /empty/);
 	assert.match(wrongBody("word ".repeat(301))!, /301 words/);
 	assert.match(wrongBody("open /Users/someone/x")!, /home folder/);
+});
+
+const commit: Commit = { message: "Ticket 7: add splits\n", signature: "G us@example.com", isMerge: false, diff: "+a line" };
+const whyRefused = (changed: Partial<Commit>) => wrongCommit({ ...commit, ...changed }, "us@example.com").join("\n");
+const homePath = ["", "home", "someone"].join("/");
+
+test("a commit is called after its ticket, in at most 72 characters", () => {
+	assert.equal(whyRefused({}), "");
+	assert.equal(whyRefused({ message: `Ticket 7: ${"a".repeat(62)}\n\n${"b".repeat(100)}` }), "");
+	assert.match(whyRefused({ message: "Add splits" }), /wrong name.*Ticket <number>: <what>/);
+	assert.match(whyRefused({ message: "Ticket 7:" }), /wrong name/);
+	assert.match(whyRefused({ message: "ticket 7: add splits" }), /wrong name/);
+	assert.match(whyRefused({ message: `Ticket 7: ${"a".repeat(63)}` }), /73 characters.*at most 72/);
+});
+
+test("a merge commit keeps its own name, the rest still counts", () => {
+	const merge = { isMerge: true, message: `Merge branch '${"a".repeat(80)}'` };
+	assert.equal(whyRefused(merge), "");
+	assert.match(whyRefused({ ...merge, signature: "N " }), /signature/);
+});
+
+test("a commit needs the signature of our own account", () => {
+	for (const signature of ["N ", "G other@example.com", "U us@example.com", "B us@example.com"])
+		assert.match(whyRefused({ signature }), /signature of us@example\.com/);
+});
+
+test("a path of a home folder in the text or the changes of a commit is refused", () => {
+	assert.match(whyRefused({ message: `Ticket 7: add splits\n\nSeen in ${homePath}` }), /text has the path/);
+	assert.match(whyRefused({ diff: `+see ${homePath}` }), /changes have the path/);
+	assert.equal(whyRefused({ diff: `-see ${homePath}\n see ${homePath}` }), "");
 });
 
 test("an agent reports at most three short bugs in a session", () => {
@@ -297,6 +327,15 @@ async function repository(context: TestContext) {
 	};
 	return { folder, repo, git, ticketBranch };
 }
+
+test("a path of a home folder is seen in a binary file, and when git always gives colours", async (context) => {
+	const { folder, repo, git, ticketBranch } = await repository(context);
+	await git(repo, "config", "color.ui", "always");
+	await ticketBranch("text", "main", "notes", homePath);
+	await ticketBranch("binary", "main", "image", `\0${homePath}`);
+	for (const branch of ["text", "binary"])
+		assert.match(whyRefused({ diff: await git(path.join(folder, branch), "log", "-1", "--format=", ...ALL_CHANGES) }), /changes have the path/, branch);
+});
 
 const inFeature = { feature: 10, featureTitle: "Splits" };
 

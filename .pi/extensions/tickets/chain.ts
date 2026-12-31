@@ -7,7 +7,7 @@ import {
 	pullRequestOf, readTicket, report, root, runAgain, runOf, sessions, take, tell, tidy, tidyFeature, treeOf, trees, waitingTickets, writeTicket, type FullTicket,
 } from "./github.ts";
 import { changedBy, featureTree, keep, putIn, startOfTicket, takeOut } from "./branches.ts";
-import { deliveryOf, featureText, fill, isSerious, nextJobs, personal, resultWithoutReview, ticketOfFinding, type Finding, type Job, type Ticket } from "./rules.ts";
+import { ALL_CHANGES, deliveryOf, featureText, fill, isSerious, isSignedBy, nextJobs, personal, resultWithoutReview, ticketOfFinding, type Finding, type Job, type Ticket } from "./rules.ts";
 import { buildAndReview, builderPrompt, featureReviewPrompt, newLoop, reviewPrompt, useAnswer, waitFor, type Loop } from "./loop.ts";
 import { answerOf, type Answer, type Waiting } from "./ci.ts";
 import { agentArgs, readProfile, toolProblemIn, type Profile, type Step } from "./profiles.ts";
@@ -185,9 +185,9 @@ async function checkCommits(tree: string, start: string): Promise<void> {
 	await allCommitted(tree);
 
 	const signers = await here("log", "--format=%G? %GS", `${start}..HEAD`);
-	if (signers.split("\n").filter(Boolean).some((signer) => signer !== `G ${project.email}`)) throw new Problem("a commit has the wrong signature");
+	if (signers.split("\n").filter(Boolean).some((signer) => !isSignedBy(signer, project.email))) throw new Problem("a commit has the wrong signature");
 
-	const news = await here("log", "-p", "--diff-merges=remerge", "--format=+%B", `${start}..HEAD`);
+	const news = await here("log", ...ALL_CHANGES, "--format=+%B", `${start}..HEAD`);
 	if (personal(news.split("\n").filter((line) => line.startsWith("+")).join("\n"))) throw new Problem("a commit has the path of a home folder");
 }
 
