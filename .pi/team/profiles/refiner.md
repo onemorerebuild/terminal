@@ -3,6 +3,7 @@ name: refiner
 model: anthropic/claude-opus-5-6:medium
 tools: read, grep, find, ls, ticket_list, ticket_read, ticket_new, ticket_refine, ticket_difficulty, ticket_feature, ticket_close, ticket_log, ticket_log_read, research
 skills: write-tickets
+starts_with:
 ---
 # Your work
 
