@@ -8,7 +8,7 @@ import { type Board, columnNow, moveAgain, moveOrLater, type Refused } from "./c
 import { ticketTemplate } from "./templates.ts";
 import { type Step, tellStep } from "./steps.ts";
 import type { Loop } from "./loop.ts";
-import type { Run, Waiting } from "./ci.ts";
+import { eventOfCi, type Run, type Waiting } from "./ci.ts";
 import type { Written } from "./comments.ts";
 import type { Bug } from "./unreliable.ts";
 import type { Running, TimedStep } from "./standstill.ts";
@@ -186,7 +186,7 @@ function labelsOf(issue: any): { label: string; difficulty?: string } {
 }
 
 export async function runOf({ commit, branch }: Waiting): Promise<Run | undefined> {
-	const of = ["--workflow", "test.yml", "--event", "push", "--branch", branch, "--commit", commit];
+	const of = ["--workflow", "test.yml", "--event", eventOfCi(branch), "--branch", branch, "--commit", commit];
 	return JSON.parse(await gh("run", "list", "-R", REPO, ...of, "--limit", "1", "--json", "databaseId,status,conclusion,attempt"))[0];
 }
 

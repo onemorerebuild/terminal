@@ -6,16 +6,17 @@ import * as os from "node:os";
 import * as path from "node:path";
 import { describe, test, type TestContext } from "node:test";
 import { stopCommands, stopped } from "./commands.ts";
-import { playBoard, type Played } from "./chain-in-test.ts";
+import { playBoard, startsRun, type Played } from "./chain-in-test.ts";
 import { columnNow, moveAgain, moveOrLater, type Board, type Refused } from "./columns.ts";
 import { changedBy, featureTree, keep, putIn, startOfTicket, takeOut, wrongWork } from "./branches.ts";
 import { command } from "./github.ts";
 import { anotherBuilder, built as builtStep, commentOf, goesOn, inFeature as inFeatureStep, pullRequestOpen, reviewedGood, sentBack, started, stoppedAt, tellStep, testFailed, wentOn, wrongComment, type Step } from "./steps.ts";
 import { ALL_CHANGES, approvalText, firstSentence, reviewText, BEING_BUILT, handoverText, STATUSES, type Status, wrongHandover, columnId, commentsText, ticketFile, deliveryOf, nextJobs, explain, featureText, fill, folderName, line, list, mayStart, orderChanges, readNews, readTemplate, section, toApprove, toBuild, toDeliver, toRefine, wrongClose, hasQuestion, type Ticket, wrongBody, wrongDelivery, wrongFound, wrongNew, wrongOrder, wrongParts, wrongTitle, wrongToBuild, wrongUpdate, hasText, refused, resultWithoutReview, wrongBack, wrongPlace, wrongToPlan, wrongWaits, ticketOfFinding, wrongResult, isSerious, type Finding, withAnswer, wrongAnswer, hasWorkForChain, wrongCommit, type Commit, asSaid, isAnswered, wrongReply, wrongText, wrongToRewrite, wrongKeptText, wrongToKeep } from "./rules.ts";
 import { startHost } from "./host.ts";
+import { reloadWhenNewer } from "./reload.ts";
 import { isNewComment, kindIn, newsForHost, readComments, refineComments, rewrite, sortComments, takeComments, toRefineFor, toSort, whoAnswers, type CommentKind, type Taken, type Written } from "./comments.ts";
 import { buildAndReview, builderPrompt, buildUntilRight, featureReviewPrompt, newLoop, reviewPrompt, unreliableTests, useAnswer, waitFor, type Loop } from "./loop.ts";
-import { answerOf, mistakesIn, testsIn, type Answer, type RedAnswer, type Waiting } from "./ci.ts";
+import { answerOf, branchForCi, eventOfCi, mistakesIn, testsIn, type Answer, type RedAnswer, type Waiting } from "./ci.ts";
 import { addFindings, addLine, addProposal, addScriptLine, closedQuestions, decisions, giveAtStart, gitStatus, linesOf, openQuestions, readLog, showLines, type Draft, type Source } from "./progress.ts";
 import { agentArgs, BUILD_PROMPT, readNamedProfile, readProfile, toolProblemIn, withSkills, wrongTools } from "./profiles.ts";
 import { addAgain, changeQueue, finish, offer, passedOver, put, putRefused, questionAnswered, readQueue, rememberLookedAt, settle, startKeeping, startRound, takeFirst, withTickets, type Moment, type Queue } from "./queue.ts";
@@ -1261,6 +1262,65 @@ test("with --plain the tools and the model of the user stay, and nothing takes f
 	assert.equal(plain.model, "of the user");
 });
 
+/** The host in a repository of its own. `reload` of pi starts it again, as the next instance. */
+async function hostWithTools(t: TestContext) {
+	const { repo, git } = await repository(t);
+	const change = async (file: string, text: string) => {
+		fs.mkdirSync(path.dirname(path.join(repo, file)), { recursive: true });
+		fs.writeFileSync(path.join(repo, file), text);
+		// A global ignore of the computer can have .pi.
+		await git(repo, "add", "-f", file);
+		await git(repo, "commit", "-q", "-m", file);
+	};
+	await change(".pi/tool.ts", "old");
+
+	const host = { change, reloads: 0, idle: true, researching: false, look: async () => {} };
+	const ctx = { isIdle: () => host.idle, reload: async () => (host.reloads++, start()) };
+	const start = async () => {
+		let onStart: () => Promise<void>;
+		let reload: (args: string, context: typeof ctx) => Promise<void>;
+		const sent: Promise<void>[] = [];
+		const pi = {
+			on: (_event: string, handler: typeof onStart) => (onStart = handler),
+			registerCommand: (_name: string, { handler }: { handler: typeof reload }) => (reload = handler),
+			sendUserMessage: () => sent.push(reload("", ctx)),
+		};
+		const look = reloadWhenNewer(pi as any, repo, () => host.researching);
+		await onStart!();
+		host.look = async () => {
+			await look(ctx as any);
+			await Promise.all(sent.splice(0));
+		};
+	};
+	await start();
+	return host;
+}
+
+test("a change of the tools on main reloads once, a change outside them does not", async (t) => {
+	const host = await hostWithTools(t);
+	await host.change("src/main.rs", "outside");
+	await host.look();
+	assert.equal(host.reloads, 0);
+	await host.change(".pi/tool.ts", "new");
+	await host.look();
+	await host.look();
+	assert.equal(host.reloads, 1);
+});
+
+test("nothing is reloaded while the host answers or a researcher runs, it happens after that", async (t) => {
+	const host = await hostWithTools(t);
+	await host.change(".pi/tool.ts", "new");
+	host.idle = false;
+	await host.look();
+	host.idle = true;
+	host.researching = true;
+	await host.look();
+	assert.equal(host.reloads, 0);
+	host.researching = false;
+	await host.look();
+	assert.equal(host.reloads, 1);
+});
+
 const queueWith = (...news: [Parameters<typeof put>[1]["kind"], string, number, number[]?][]) => {
 	const queue: Queue = { items: [], lastId: 0, inNext: [], addedAt: 0, given: [], refused: [], lookedAt: {}, givenToKeeper: {} };
 	for (const [kind, text, minute, tickets] of news) put(queue, { kind, text, tickets }, minute * MINUTE);
@@ -2171,6 +2231,17 @@ test("CI itself is tried once more without an agent, then it stops for the user"
 
 test("how often CI is red before a new builder is a setting", () => {
 	assert.equal(redBeforeNewBuilder(project), 3);
+});
+
+test("test.yml starts each run that is waited for", () => {
+	for (const branch of ["ticket/1-a", "ticket/1-a-start", "feature/10-splits", "feature/10-splits-start"])
+		for (const hasPullRequest of [true, false]) {
+			const tested = branchForCi(branch, hasPullRequest);
+			// A pull request is to main, a push is of the branch itself.
+			const event = eventOfCi(tested);
+			assert.ok(startsRun(event, event === "push" ? tested : "main"), `${event} of ${tested}`);
+		}
+	assert.equal(startsRun("push", "feature/10-splits"), false);
 });
 
 const ciOf = (conclusion: string, log = "", attempt = 1, status = "completed") => ({
@@ -3204,7 +3275,20 @@ describe("a pull request that collides with main", { concurrency: true }, () => 
 		assert.equal(await board.builds(10), 2);
 		assert.deepEqual(ready(board.told()), ["Ready to review: Work 10\nhttps://example.com/pull/10\nThere is nothing to try."]);
 		assert.equal(board.columnOf(10), "Review");
+		assert.ok(board.waitedFor().includes("pull_request feature/10-work-10"));
+		assert.ok(!board.waitedFor().includes("push ticket/feature-10-work-10"));
 	});
+
+	for (const [does, when] of [["closes", "is not open"], ["main moves", "collides again"]])
+		test(`of a feature goes on when its pull request ${when}, so that it starts no test`, async (context) => {
+			const issues = [played(10, { isFeature: true }), played(1, { feature: 10 })];
+			const script = { "mergeable-10": ["CONFLICTING"], "build-10": [does] };
+			const board = await playBoard(newFolder(context), issues, { 10: "Building", 1: "Approved" }, STATUSES, script);
+			await board.run();
+			assert.ok(board.waitedFor().includes("push ticket/feature-10-work-10"));
+			assert.ok(!(await board.branchesOnOrigin()).includes("ticket/feature-10-work-10"));
+			assert.equal(board.columnOf(10), "Review");
+		});
 });
 
 const standing = (number: number, status: string, other: Partial<Ticket> = {}): Ticket =>

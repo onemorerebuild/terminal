@@ -1,5 +1,5 @@
 // The real chain with real git, in a temporary folder. Only GitHub and the agents are played, by this same file.
-import { execFile, spawn } from "node:child_process";
+import { execFile, spawn, spawnSync } from "node:child_process";
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { promisify } from "node:util";
@@ -8,6 +8,14 @@ const EMAIL = "after@thelastrebuild.net";
 const NAME = "AfterTheLastRebuild";
 
 export type Played = { number: number; title: string; body: string; feature?: number; isFeature?: boolean; type?: string; waitsFor?: number[] };
+
+const WORKFLOW = path.resolve(import.meta.dirname, "../../../.github/workflows/test.yml");
+
+/** If `test.yml` starts a run: at the push of this branch, or for a pull request to this branch. */
+export function startsRun(event: string, branch: string): boolean {
+	const branches = fs.readFileSync(WORKFLOW, "utf8").match(new RegExp(`^  ${event}:\\n    branches: \\[(.*)\\]$`, "m"))![1];
+	return branches.split(",").some((pattern) => path.matchesGlob(branch, pattern.trim().replaceAll('"', "")));
+}
 
 /** What the chain asks for, in files, so that every process sees it. */
 const inFolder = (folder: string) => {
@@ -67,6 +75,16 @@ function playGitHub(folder: string, args: string[]): string {
 		return "";
 	}
 	if (command === "run list") {
+		const [event, branch] = [after("--event"), after("--branch")];
+		const isOpen = () => read(`pr-${branch.match(/\d+/)![0]}`).includes('"OPEN"');
+		const canBeMerged = () => spawnSync("git", ["merge-tree", "--write-tree", "origin/main", after("--commit")], { cwd: file("repo") }).status === 0;
+		const starts = event === "push" ? startsRun(event, branch) : isOpen() && canBeMerged() && startsRun(event, "main");
+		// The chain would wait for it forever, so the run of the chain ends here.
+		if (!starts) {
+			write("never", `test.yml starts no run at the ${event} of ${branch}`);
+			return "[]";
+		}
+		fs.appendFileSync(file("runs"), `${event} ${branch}\n`);
 		const run = `run-${after("--commit")}`;
 		if (!read(run)) write(run, next(`ci-${after("--branch").match(/\d+/)![0]}`) || "success");
 		// No run ever starts for the branch.
@@ -86,13 +104,25 @@ function playGitHub(folder: string, args: string[]): string {
 }
 
 async function playAgent(folder: string): Promise<void> {
-	const { next } = inFolder(folder);
+	const { next, write } = inFolder(folder);
 	const { command, progressOf, saveProgress } = await import("./github.ts");
 	const number = Number(process.env.TICKET);
 	const does = next(`${process.env.TICKET_ROLE}-${number}`);
 	if (process.env.TICKET_ROLE === "build") {
 		if (does === "asks") return saveProgress(number, { question: "Which one?" });
+		if (does === "closes") write(`pr-${number}`, JSON.stringify([{ state: "CLOSED" }]));
 		const file = `work-${number}`;
+		if (does === "main moves") {
+			// The same file with other words, so that the work of the builder collides with it.
+			const git = (...args: string[]) => command("git", args, process.cwd());
+			const branch = await git("branch", "--show-current");
+			await git("checkout", "-q", "--detach", "origin/main");
+			fs.writeFileSync(file, "other\n");
+			await git("add", file);
+			await git("commit", "-q", "-m", "moves main");
+			await git("push", "-q", "origin", "HEAD:main");
+			await git("checkout", "-q", branch);
+		}
 		fs.appendFileSync(file, "more\n");
 		await command("git", ["add", file], process.cwd());
 		await command("git", ["commit", "-q", "-m", `Ticket ${number}: more work`], process.cwd());
@@ -163,6 +193,9 @@ export async function playBoard(folder: string, issues: Played[], columns: Recor
 			const progress = path.join(logs, `${number}.json`);
 			fs.writeFileSync(progress, JSON.stringify({ ...JSON.parse(fs.readFileSync(progress, "utf8")), deliver: true, problem: undefined }));
 		},
+		/** The runs that were waited for, as `event branch`. */
+		waitedFor: () => [...new Set(read("runs").split("\n"))],
+		branchesOnOrigin: () => command("git", ["branch", "--format=%(refname:short)"], file("origin")).then((names) => names.split("\n")),
 		builds: (number: number) => command("git", ["log", "--all", "--format=%s", `--grep=^Ticket ${number}: more work`], repo).then((log) => log.split("\n").filter(Boolean).length),
 		/** Runs the chain until nothing is left for it. After that it only waits for a merge. */
 		async run(): Promise<string> {
@@ -174,9 +207,10 @@ export async function playBoard(folder: string, issues: Played[], columns: Recor
 			const exited = { now: false };
 			ended.then(() => (exited.now = true));
 			while (!fs.existsSync(lock) && !exited.now) await new Promise((done) => setTimeout(done, 5));
-			while (fs.existsSync(lock) && !exited.now) await new Promise((done) => setTimeout(done, 20));
+			while (fs.existsSync(lock) && !exited.now && !read("never")) await new Promise((done) => setTimeout(done, 20));
 			chain.kill();
 			await ended;
+			if (read("never")) throw new Error(read("never"));
 			return said;
 		},
 	};

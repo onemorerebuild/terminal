@@ -9,7 +9,7 @@ import {
 import { changedBy, featureTree, keep, putIn, startOfTicket, takeOut, wrongWork } from "./branches.ts";
 import { deliveryOf, featureText, fill, isSerious, nextJobs, resultWithoutReview, reviewText, ticketOfFinding, type Finding, type Job, type Status, type Ticket } from "./rules.ts";
 import { buildAndReview, builderPrompt, buildUntilRight, featureReviewPrompt, newLoop, reviewPrompt, unreliableTests, useAnswer, waitFor, type AfterCi, type Loop } from "./loop.ts";
-import { answerOf, type Answer, type RedAnswer, type Waiting } from "./ci.ts";
+import { answerOf, branchForCi, isBesideFeature, type Answer, type RedAnswer, type Waiting } from "./ci.ts";
 import { anotherBuilder, built, inFeature, orderWasWrong, pullRequestOpen, reviewedGood, sentBack, started, stoppedAt, testFailed, wentOn } from "./steps.ts";
 import { agentArgs, readProfile, toolProblemIn, type Profile, type Step } from "./profiles.ts";
 import { addScriptLine } from "./progress.ts";
@@ -197,7 +197,7 @@ async function tellCi(number: number, ci: Waiting, answer: Answer, { next, waiti
 		await wentOnByItself(number, `The test \`${test}\` failed, and passed when it was tried again. It is in #${bug}.`);
 	}
 	// What is tried again still needs the branch.
-	if (ci.before && !waiting) await alone("git", () => git("push", "-q", "origin", "--delete", ci.branch));
+	if ((ci.before || isBesideFeature(ci.branch)) && !waiting) await alone("git", () => git("push", "-q", "origin", "--delete", ci.branch));
 	const log = ci.before ? `${number}-ci-start.log` : `${number}-ci.log`;
 	if (answer.kind !== "green") fs.writeFileSync(path.join(logs, log), await logOfRun(answer.run).catch((error) => error.message));
 	if (next === "red") await addComment(number, testFailed((ci.before?.answer ?? (answer as RedAnswer)).failed, sessions({ build: progressOf(number).build })));
@@ -208,7 +208,7 @@ async function tellCi(number: number, ci: Waiting, answer: Answer, { next, waiti
 }
 
 /** The commit without the work, to see if what failed also fails there. */
-const startOfCi = (commit: string, ci: Waiting, answer: Answer): Waiting => ({ commit, branch: `${ci.branch}-start`, before: { waiting: ci, answer: answer as RedAnswer } });
+const startOfCi = (commit: string, ci: Waiting, answer: Answer): Waiting => ({ commit, branch: branchForCi(`${ci.branch}-start`, false), before: { waiting: ci, answer: answer as RedAnswer } });
 
 /** Goes on where the ticket waited for CI. */
 async function answered(number: number, answer: Answer): Promise<Ready | undefined> {
@@ -287,6 +287,16 @@ async function ticketsInFeature(feature: number, inIt: number[], found: Finding[
 	return numbers;
 }
 
+/** GitHub starts it only for a pull request that is open and can be merged. */
+async function isTestedByPullRequest(branch: string, commit: string): Promise<boolean> {
+	if ((await pullRequestOf(branch))?.state !== "OPEN") return false;
+	await alone("git", () => git("fetch", "-q", "origin"));
+	return git("merge-tree", "--write-tree", "origin/main", commit).then(
+		() => true,
+		() => false,
+	);
+}
+
 /** A feature has no column until the user approves it, so it waits for CI here and not on the board. */
 async function isGreen(number: number, loop: Loop, head: string, { waiting, again }: ReturnType<typeof waitFor>): Promise<boolean> {
 	await moveFeature(number, "Checking");
@@ -327,7 +337,8 @@ async function takeMainIntoFeature(feature: FullTicket, branch: string, tree: st
 		await buildRight(number, tree, head, loop, build, async () => {});
 		loop.comeBack = undefined;
 		const commit = await command("git", ["rev-parse", "HEAD"], tree);
-		green = await isGreen(number, loop, head, waitFor(loop, commit, branch));
+		const tested = branchForCi(branch, await isTestedByPullRequest(branch, commit));
+		green = await isGreen(number, loop, head, waitFor(loop, commit, tested));
 	}
 }
 
