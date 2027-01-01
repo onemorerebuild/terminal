@@ -21,6 +21,11 @@ jobs:
     name: devenv test
     runs-on: ubuntu-latest
     steps:
+      - name: Harden the runner (Audit all outbound calls)
+        uses: step-security/harden-runner@2729a7c62761011636927c1fdd6ae297c79cf96c # v2.24.1
+        with:
+          egress-policy: audit
+
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           # To see where the branch left main
@@ -60,7 +65,7 @@ jobs:
         if: steps.look.outputs.tests == 'tools'
         run: node --test .pi/extensions/tickets/rules.test.ts
 
-      - uses: cachix/install-nix-action@f0447bf06aa65bf41cbcb8dc59be1676534b620c # v32
+      - uses: step-security/cachix-install-nix-action@604a52a402f29bf4ad9f5b5a96d5c0cd0c7c5cde # v32.1.0
         if: ${{ !steps.look.outputs.tests }}
 
       - name: Keep the Nix store
