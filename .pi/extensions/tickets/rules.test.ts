@@ -11,7 +11,7 @@ import { columnNow, moveAgain, moveOrLater, type Board, type Refused } from "./c
 import { changedBy, DEV, mergeWithDev, wrongWork } from "./branches.ts";
 import { command, isAlive } from "./github.ts";
 import { anotherBuilder, built as builtStep, commentOf, goesOn, inDev, reviewedGood, sentBack, started, stoppedAt, tellStep, testFailed, waits, wentOn, wrongComment, type Step } from "./steps.ts";
-import { ALL_CHANGES, countWords, approvalText, firstSentence, reviewText, BEING_BUILT, handoverText, STATUSES, type Status, wrongHandover, columnId, commentsText, ticketFile, nextJobs, explain, fill, folderName, line, list, mayStart, orderChanges, readNews, readTemplate, section, toApprove, toBuild, toRefine, wrongClose, hasQuestion, type Ticket, wrongBody, wrongFound, wrongNew, wrongOrder, wrongParts, wrongTitle, wrongToBuild, wrongUpdate, hasText, refused, resultWithoutReview, withRepair, wrongBack, wrongPlace, wrongToPlan, wrongWaits, ticketOfFinding, wrongResult, type Finding, withAnswer, wrongAnswer, hasWorkForChain, wrongCommit, type Commit, asSaid, isAnswered, wrongReply, wrongText, wrongKeptText, wrongToKeep } from "./rules.ts";
+import { ALL_CHANGES, countWords, approvalText, firstSentence, reviewText, BEING_BUILT, handoverText, STATUSES, type Status, wrongHandover, columnId, commentsText, ticketFile, nextJobs, explain, fill, folderName, line, list, mayStart, orderChanges, readNews, readTemplate, section, toApprove, toBuild, toRefine, wrongClose, hasQuestion, type Ticket, wrongBody, wrongFound, wrongNew, wrongOrder, wrongParts, wrongTitle, wrongToBuild, wrongUpdate, hasText, refused, resultWithoutReview, withRepair, wrongBack, wrongToNext, neededText, wrongPlace, wrongToPlan, wrongWaits, ticketOfFinding, wrongResult, type Finding, withAnswer, wrongAnswer, hasWorkForChain, wrongCommit, type Commit, asSaid, isAnswered, wrongReply, wrongText, wrongKeptText, wrongToKeep } from "./rules.ts";
 import { startHost } from "./host.ts";
 import { reloadWhenNewer } from "./reload.ts";
 import { isNewComment, kindIn, newsForHost, readComments, refineComments, rewrite, sortComments, takeComments, toRefineFor, toSort, whoAnswers, type CommentKind, type Taken, type Written } from "./comments.ts";
@@ -663,7 +663,7 @@ test("the researcher can not change the project or send another researcher", () 
 test("the planner only gets the tools for the order", async (context) => {
 	const planner = await toolsOfRole(context, { TICKET_ROLE: "plan" });
 	const { tools } = readProfile(path.resolve(import.meta.dirname, "../../.."), "plan");
-	assert.deepEqual([...planner].sort(), ["ticket_back", "ticket_difficulty", "ticket_feature", "ticket_list", "ticket_place", "ticket_read", "ticket_waits"]);
+	assert.deepEqual([...planner].sort(), ["ticket_back", "ticket_difficulty", "ticket_feature", "ticket_list", "ticket_next", "ticket_place", "ticket_read", "ticket_waits"]);
 	assert.deepEqual(tools.filter((tool) => !["read", "grep", "find", "ls"].includes(tool)).sort(), [...planner].sort());
 });
 
@@ -688,6 +688,24 @@ test("a ticket that is being built is not changed", () => {
 	assert.match(wrongPlace([3, 4], tickets)!, /one column/);
 	assert.equal(wrongBack(4, "Too big.", tickets), undefined);
 	assert.match(wrongBack(4, " ", tickets)!, /empty/);
+});
+
+test("only a ticket in Ideas or Backlog that a worked out ticket waits for goes to Next", () => {
+	const one = (status: string, waiter: string) => wrongToNext(1, "It needs the setting.", [approved(1, [], { status }), approved(2, [1], { status: waiter })]);
+	for (const status of ["Ideas", "Backlog"]) for (const waiter of ["Refined", "Approved"]) assert.equal(one(status, waiter), undefined);
+	for (const waiter of ["Ideas", "Backlog", "Next", "Building", "Stopped"]) assert.match(one("Ideas", waiter)!, /no ticket in Refined or Approved waits/i);
+	for (const status of STATUSES.filter((status) => status !== "Ideas" && status !== "Backlog"))
+		assert.match(one(status, "Approved")!, new RegExp(`is in ${status}`));
+	const byFeature = [approved(1, [], { status: "Backlog" }), approved(2, [], { featureBlockers: [1] })];
+	assert.equal(wrongToNext(1, "It needs the setting.", byFeature), undefined);
+	assert.match(wrongToNext(1, " ", byFeature)!, /empty/);
+	assert.match(wrongToNext(3, "It needs the setting.", byFeature)!, /not open/);
+});
+
+test("under a ticket that goes to Next is which tickets wait for it, and why", () => {
+	const tickets = [approved(1, [], { status: "Ideas" }), approved(2, [1]), approved(3, [1], { status: "Refined" }), approved(4)];
+	assert.equal(neededText(1, "Both read its setting.", tickets), "To Next, because #2, #3 wait for this one: Both read its setting.");
+	assert.equal(neededText(1, "It reads the setting.", tickets.slice(0, 2)), "To Next, because #2 waits for this one: It reads the setting.");
 });
 
 test("a ticket that goes back to Next starts a new round, also when no window saw it leave", () => {

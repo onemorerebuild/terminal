@@ -537,8 +537,9 @@ export async function say(number: number, profile: string, text: string): Promis
 	await gh("api", `repos/${REPO}/issues/${number}/comments`, "-f", `body=${asSaid(profile, text)}`);
 }
 
-export async function sendBack(number: number, profile: string, reason: string): Promise<void> {
-	await say(number, profile, `Back to the refiner: ${reason}`);
+/** For the refiner, with under the ticket what it has to know. */
+export async function putInNext(number: number, profile: string, text: string): Promise<void> {
+	await say(number, profile, text);
 	await move(number, "Next");
 }
 

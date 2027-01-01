@@ -466,7 +466,8 @@ export function wrongOrder(number: number, waitsFor: number[], partOf: number | 
 	if (circle !== undefined) return `#${circle} would wait for itself.`;
 }
 
-const CAN_GO_BACK: string[] = ["Refined", "Approved"];
+/** Worked out, and not started. */
+const WORKED_OUT: string[] = ["Refined", "Approved"];
 
 export const isBeingBuilt = (status: string) => BEING_BUILT.includes(status);
 
@@ -516,7 +517,25 @@ export function wrongBack(number: number, reason: string, tickets: Pick<Ticket, 
 	const wrong = wrongToPlan(number, tickets) ?? wrongBody(reason);
 	if (wrong) return wrong;
 	const { status } = tickets.find((ticket) => ticket.number === number)!;
-	if (!CAN_GO_BACK.includes(status)) return `#${number} is in ${status}, only a ticket in ${CAN_GO_BACK.join(" or ")} goes back.`;
+	if (!WORKED_OUT.includes(status)) return `#${number} is in ${status}, only a ticket in ${WORKED_OUT.join(" or ")} goes back.`;
+}
+
+type Waiter = Pick<Ticket, "number" | "status" | "blockers" | "featureBlockers">;
+
+const workedOutWaiting = (number: number, tickets: Waiter[]) =>
+	tickets.filter((ticket) => WORKED_OUT.includes(ticket.status) && waitsForFirst(ticket).includes(number)).map((ticket) => `#${ticket.number}`);
+
+export function wrongToNext(number: number, reason: string, tickets: Waiter[]): string | undefined {
+	const wrong = wrongToPlan(number, tickets) ?? wrongBody(reason);
+	if (wrong) return wrong;
+	const { status } = tickets.find((ticket) => ticket.number === number)!;
+	if (!isForLater({ status })) return `#${number} is in ${status}, only a ticket in ${FOR_LATER.join(" or ")} goes to Next.`;
+	if (!workedOutWaiting(number, tickets).length) return `No ticket in ${WORKED_OUT.join(" or ")} waits for #${number}, it stays in ${status}.`;
+}
+
+export function neededText(number: number, reason: string, tickets: Waiter[]): string {
+	const waiting = workedOutWaiting(number, tickets);
+	return `To Next, because ${waiting.join(", ")} ${waiting.length === 1 ? "waits" : "wait"} for this one: ${reason.trim()}`;
 }
 
 export function orderChanges(now: number[], waitsFor: number[]): { added: number[]; removed: number[] } {
