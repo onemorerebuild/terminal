@@ -102,18 +102,19 @@ impl Keyboard {
     }
 }
 
-// Without the newer codes, ctrl-i is tab and ctrl-m is enter,
+// Without the newer codes, ctrl-i is tab and ctrl-m is enter, also with shift or alt,
 // and only the combinations with an old code keep shift or ctrl.
 fn with_old_code(press: &KeyPress) -> KeyPress {
-    let only_control = press.control && !press.alt && !press.shift && !press.platform;
-    let unmodified = |key: &str| KeyPress {
+    let control_with_at_most_one = press.control && !(press.alt && press.shift) && !press.platform;
+    let with_only_alt = |key: &str| KeyPress {
         key: key.into(),
+        alt: press.alt,
         ..KeyPress::default()
     };
     let mut plain = press.clone();
     match press.key.as_str() {
-        "i" if only_control => return unmodified("tab"),
-        "m" if only_control => return unmodified("enter"),
+        "i" if control_with_at_most_one => return with_only_alt("tab"),
+        "m" if control_with_at_most_one => return with_only_alt("enter"),
         "enter" | "escape" => (plain.shift, plain.control) = (false, false),
         "tab" => (plain.shift, plain.control) = (press.shift && !press.alt, false),
         "backspace" => plain.shift = false,

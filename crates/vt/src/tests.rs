@@ -561,22 +561,47 @@ fn ctrl_i_and_ctrl_m_are_tab_and_enter_until_the_program_asks_for_more() {
         no_alerts(),
     )
     .unwrap();
-    let control = |key: &str| KeyPress {
+    let control = |key: &str, shift, alt| KeyPress {
         key: key.into(),
         control: true,
+        shift,
+        alt,
         ..KeyPress::default()
     };
+    // Ctrl alone, with shift and with alt.
+    let keys = [(false, false, 5), (true, false, 6), (false, true, 7)];
 
-    assert_eq!(encode(&vt, &control("i")), b"\t");
-    assert_eq!(encode(&vt, &control("m")), b"\r");
+    for (shift, alt, _) in keys {
+        let escape = if alt { "\x1b" } else { "" };
+        assert_eq!(
+            encode(&vt, &control("i", shift, alt)),
+            format!("{escape}\t").as_bytes()
+        );
+        assert_eq!(
+            encode(&vt, &control("m", shift, alt)),
+            format!("{escape}\r").as_bytes()
+        );
+    }
 
     vt.write(b"\x1b[>4;2m");
-    assert_eq!(encode(&vt, &control("i")), b"\x1b[27;5;105~");
-    assert_eq!(encode(&vt, &control("m")), b"\x1b[27;5;109~");
+    for (shift, alt, sent) in keys {
+        for (key, number) in [("i", 105), ("m", 109)] {
+            assert_eq!(
+                encode(&vt, &control(key, shift, alt)),
+                format!("\x1b[27;{sent};{number}~").as_bytes()
+            );
+        }
+    }
 
     vt.write(b"\x1b[>4;0m\x1b[>1u");
-    assert_eq!(encode(&vt, &control("i")), b"\x1b[105;5u");
-    assert_eq!(encode(&vt, &control("m")), b"\x1b[109;5u");
+    for (shift, alt, sent) in keys {
+        for (key, number) in [("i", 105), ("m", 109)] {
+            assert_eq!(
+                encode(&vt, &control(key, shift, alt)),
+                format!("\x1b[{number};{sent}u").as_bytes()
+            );
+        }
+    }
 }
 
 #[test]
