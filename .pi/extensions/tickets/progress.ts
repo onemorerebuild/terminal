@@ -3,10 +3,10 @@ import * as fs from "node:fs";
 import * as path from "node:path";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { command } from "./github.ts";
-import type { Finding } from "./rules.ts";
+import { BEING_BUILT, type Finding } from "./rules.ts";
 
 export const LINE_KINDS = ["decided", "chosen", "found", "question"] as const;
-const APPROVED = ["Approved", "Building", "Testing", "Done"];
+const APPROVED = ["Approved", ...BEING_BUILT, "Done"];
 
 export type Message = { id: string; role: string; text: string };
 export type Draft = { ticket: number; kind: string; words: string; quote: string; approved_in?: number; closes?: number };

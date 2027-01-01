@@ -4,11 +4,14 @@ import * as fs from "node:fs";
 import { registerHooks } from "node:module";
 import * as os from "node:os";
 import * as path from "node:path";
-import { test, type TestContext } from "node:test";
+import { describe, test, type TestContext } from "node:test";
 import { stopCommands, stopped } from "./commands.ts";
+import { playBoard, type Played } from "./chain-in-test.ts";
+import { columnNow, moveAgain, moveOrLater, type Board, type Refused } from "./columns.ts";
 import { changedBy, featureTree, keep, putIn, startOfTicket, takeOut, wrongWork } from "./branches.ts";
-import { command, commentOf } from "./github.ts";
-import { ALL_CHANGES, handoverText, wrongHandover, columnId, commentsText, asSaid, isAnswered, wrongComment, wrongText, wrongToRewrite, ticketFile, deliveryOf, nextJobs, explain, featureText, fill, folderName, line, list, mayStart, orderChanges, readNews, readTemplate, section, toApprove, toBuild, toDeliver, toRefine, wrongClose, hasQuestion, type Ticket, wrongBody, wrongDelivery, wrongFound, wrongNew, wrongOrder, wrongParts, wrongTitle, wrongToBuild, wrongUpdate, hasText, refused, resultWithoutReview, wrongBack, wrongPlace, wrongKeptText, wrongToKeep, wrongToPlan, wrongWaits, ticketOfFinding, wrongResult, isSerious, type Finding, withAnswer, wrongAnswer, hasWorkForChain, wrongCommit, type Commit } from "./rules.ts";
+import { command } from "./github.ts";
+import { anotherBuilder, built as builtStep, commentOf, goesOn, inFeature as inFeatureStep, pullRequestOpen, reviewedGood, sentBack, started, stoppedAt, tellStep, testFailed, wentOn, wrongComment, type Step } from "./steps.ts";
+import { ALL_CHANGES, BEING_BUILT, handoverText, STATUSES, type Status, wrongHandover, columnId, commentsText, ticketFile, deliveryOf, nextJobs, explain, featureText, fill, folderName, line, list, mayStart, orderChanges, readNews, readTemplate, section, toApprove, toBuild, toDeliver, toRefine, wrongClose, hasQuestion, type Ticket, wrongBody, wrongDelivery, wrongFound, wrongNew, wrongOrder, wrongParts, wrongTitle, wrongToBuild, wrongUpdate, hasText, refused, resultWithoutReview, wrongBack, wrongPlace, wrongToPlan, wrongWaits, ticketOfFinding, wrongResult, isSerious, type Finding, withAnswer, wrongAnswer, hasWorkForChain, wrongCommit, type Commit, asSaid, isAnswered, wrongReply, wrongText, wrongToRewrite, wrongKeptText, wrongToKeep } from "./rules.ts";
 import { startHost } from "./host.ts";
 import { isNewComment, kindIn, newsForHost, readComments, refineComments, rewrite, sortComments, takeComments, toRefineFor, toSort, whoAnswers, type CommentKind, type Taken, type Written } from "./comments.ts";
 import { buildAndReview, builderPrompt, buildUntilRight, featureReviewPrompt, newLoop, reviewPrompt, unreliableTests, useAnswer, waitFor, type Loop } from "./loop.ts";
@@ -133,10 +136,10 @@ test("only our own approved tickets are built", () => {
 });
 
 test("an answer goes on only with a ticket that stopped", () => {
-	const ticket = { number: 74, status: "Building", isFeature: false };
+	const ticket = { number: 74, status: "Stopped", isFeature: false };
 	assert.equal(wrongAnswer(ticket, true, "Use the first one."), undefined);
 	assert.match(wrongAnswer(ticket, false, "Use the first one.")!, /did not stop/);
-	assert.match(wrongAnswer({ ...ticket, status: "Refined" }, true, "Use the first one.")!, /is in Refined/);
+	for (const status of ["Refined", "Building", "Checking"]) assert.match(wrongAnswer({ ...ticket, status }, true, "Use the first one.")!, new RegExp(`is in ${status}`));
 	assert.match(wrongAnswer({ ...ticket, isFeature: true }, true, "Use the first one.")!, /ticket_deliver/);
 	assert.match(wrongAnswer(ticket, true, " ")!, /empty/);
 	assert.match(wrongAnswer(ticket, true, ["It is in ", "home", "someone"].join("/"))!, /home folder/);
@@ -175,7 +178,7 @@ test("what is in Next is worked out, what is in Backlog is not", () => {
 	assert.deepEqual(toBuild(tickets, "me"), [4]);
 });
 
-const built = (number: number, feature?: number) => approved(number, [], { feature, status: "Building", built: true });
+const built = (number: number, feature?: number) => approved(number, [], { feature, status: "Checking", built: true });
 
 test("a ticket starts when it is still approved", () => {
 	assert.equal(mayStart(approved(1), [], "me"), true);
@@ -190,6 +193,15 @@ test("inside its feature a ticket only waits until the other one is built", () =
 	assert.deepEqual(toBuild([waiting, approved(2, [], { feature: 10 })], "me"), [2, 1]);
 });
 
+test("a ticket in Checking that is not built yet does not let another one start, one in Review does", () => {
+	const waiting = approved(1, [2], { feature: 10 });
+	for (const [status, starts] of [["Checking", false], ["Review", true]] as const) {
+		const other = approved(2, [], { feature: 10, status });
+		assert.equal(mayStart(waiting, [other], "me"), starts);
+		assert.deepEqual(toBuild([waiting, other], "me"), starts ? [1] : []);
+	}
+});
+
 test("outside of its feature a ticket waits until the other one is merged", () => {
 	for (const [feature, other] of [[10, 20], [10, undefined], [undefined, 10], [undefined, undefined]]) {
 		const waiting = approved(1, [2], { feature });
@@ -200,7 +212,7 @@ test("outside of its feature a ticket waits until the other one is merged", () =
 });
 
 test("a ticket that stopped is not built, so what waits for it does not start", () => {
-	const stopped = approved(2, [], { feature: 10, status: "Building" });
+	const stopped = approved(2, [], { feature: 10, status: "Stopped" });
 	const waiting = approved(1, [2], { feature: 10 });
 	assert.equal(mayStart(waiting, [stopped], "me"), false);
 	assert.deepEqual(toBuild([waiting, stopped], "me"), []);
@@ -306,7 +318,7 @@ test("a ticket is one line, and tells when it is from someone else", () => {
 });
 
 test("the line of a ticket that is built has (built)", () => {
-	assert.equal(line({ ...built(1, 10), difficulty: undefined }, "me"), "#1 Building Feature core  (built)");
+	assert.equal(line({ ...built(1, 10), difficulty: undefined }, "me"), "#1 Checking Feature core  (built)");
 });
 
 async function repository(context: TestContext) {
@@ -492,16 +504,16 @@ test("the pull request opens earlier when the user has to feel a ticket, and the
 	const rest = approved(2, [], { feature: 10 });
 	assert.deepEqual(toDeliver([felt, rest]), [10]);
 	assert.deepEqual(toBuild([felt, rest], "me"), []);
-	const testing = { ...felt, status: "Testing", built: false };
-	assert.equal(mayStart(rest, [testing], "me"), false);
+	const inReview = { ...felt, status: "Review", built: false };
+	assert.equal(mayStart(rest, [inReview], "me"), false);
 	assert.deepEqual(toBuild([rest], "me"), [2]);
 });
 
 test("the next pull request waits for the merge, the rest is built meanwhile", () => {
-	const testing = approved(1, [], { feature: 10, status: "Testing" });
-	assert.equal(mayStart(approved(2, [1], { feature: 10 }), [testing], "me"), true);
-	assert.deepEqual(toDeliver([testing, built(2, 10)]), []);
-	assert.match(wrongDelivery(10, [testing, built(2, 10)])!, /merged first/);
+	const inReview = approved(1, [], { feature: 10, status: "Review" });
+	assert.equal(mayStart(approved(2, [1], { feature: 10 }), [inReview], "me"), true);
+	assert.deepEqual(toDeliver([inReview, built(2, 10)]), []);
+	assert.match(wrongDelivery(10, [inReview, built(2, 10)])!, /merged first/);
 });
 
 test("only what the reviewer says has to be solved first holds the pull request", () => {
@@ -519,17 +531,11 @@ test("what holds the pull request can start after a ticket that the user has to 
 	assert.equal(mayStart(read, [felt, read], "me"), false);
 });
 
-test("the comment of a feature that is asked for before its first review is not empty", () => {
-	assert.equal(commentOf({ deliver: true }), "No session yet.\n\n<!-- agent -->");
-	assert.equal(commentOf({ problem: "it broke" }), "**Stopped:** it broke\n\nNo session yet.\n\n<!-- agent -->");
-	assert.equal(commentOf({ branch: "feature/10-x", review: "10-review" }), "Branch `feature/10-x`, sessions `10-review`\n\n<!-- agent -->");
-});
-
 const comment = (body: string, author = "me", date = "2026-12-01T10:00:00Z") => ({ author, body, createdAt: date });
 
 test("a comment of the user is shown, an update of an agent is not", () => {
 	const updates = [
-		comment(commentOf({ last: "It works now." })),
+		comment(commentOf(builtStep("It works now.", "`1-build`"))),
 		comment("Done.\r\n\r\nBranch `ticket/1-x`, sessions `1-build`"),
 		comment("Branch `feature/10-x`, sessions `10-review`"),
 	];
@@ -548,7 +554,7 @@ test("a comment from another account has the warning", () => {
 
 test("a ticket without comments has no extra lines", () => {
 	assert.equal(commentsText([], "me"), "");
-	assert.equal(commentsText([comment(commentOf({}))], "me"), "");
+	assert.equal(commentsText([comment(commentOf(started("some/model", "")))], "me"), "");
 });
 
 test("TICKET.md of a builder has nothing of the comments", () => {
@@ -1011,8 +1017,8 @@ test("a circle is refused, also with the tool that only changes the order", () =
 });
 
 test("a ticket that is being built is not changed", () => {
-	const tickets = [inColumn(1, "Building"), inColumn(2, "Testing"), inColumn(3, "Refined"), inColumn(4, "Approved")];
-	for (const number of [1, 2]) {
+	const tickets = [inColumn(1, "Building"), inColumn(2, "Checking"), inColumn(3, "Refined"), inColumn(4, "Approved"), inColumn(5, "Review"), inColumn(6, "Stopped")];
+	for (const number of [1, 2, 5, 6]) {
 		assert.match(wrongToPlan(number, tickets)!, /not changed/);
 		assert.match(wrongWaits(number, [3], tickets)!, /not changed/);
 		assert.match(wrongPlace([3, number], tickets)!, /not changed/);
@@ -1476,11 +1482,11 @@ test("the keeper has no tool that moves a ticket to Next, it can only propose th
 });
 
 test("the keeper only changes a ticket in Ideas or Backlog", () => {
-	const columns = ["Ideas", "Backlog", "Next", "Refined", "Approved", "Building", "Testing"];
+	const columns = ["Ideas", "Backlog", "Next", "Refined", "Approved", ...BEING_BUILT];
 	const tickets = columns.map((status, index) => ({ number: index + 1, status }));
 	assert.equal(wrongToKeep([1, 2], tickets), undefined);
 	for (const { number, status } of tickets.slice(2)) assert.match(wrongToKeep([1, number], tickets)!, new RegExp(`#${number} is in ${status}`));
-	assert.match(wrongToKeep([9], tickets)!, /#9 is not open/);
+	assert.match(wrongToKeep([99], tickets)!, /#99 is not open/);
 });
 
 test("the keeper can write a long text for two tickets that become one, but not an empty or personal one", () => {
@@ -1497,7 +1503,7 @@ const lookAt = (queue: Queue, tickets: ReturnType<typeof ideas>) => tickets.forE
 
 test("a round of the keeper starts when fewer than 3 tickets are ahead", () => {
 	assert.equal(keeps(queueWith(), [...ideas(1), ...ahead("Next", "Refined", "Approved")]), false);
-	assert.equal(keeps(queueWith(), [...ideas(1), ...ahead("Next", "Approved", "Building", "Testing")]), true);
+	assert.equal(keeps(queueWith(), [...ideas(1), ...ahead("Next", "Approved", ...BEING_BUILT)]), true);
 });
 
 test("a round of the keeper starts when more than 20 tickets were not looked at", () => {
@@ -2057,6 +2063,7 @@ async function looped(reviews: Finding[][], loop: Loop = newLoop()) {
 				steps.push("review");
 				return reviews.shift()!;
 			},
+			reviewed: async () => {},
 			save: async () => {},
 		});
 	let outcome = await go();
@@ -2067,7 +2074,7 @@ async function looped(reviews: Finding[][], loop: Loop = newLoop()) {
 test("the reviewer does not start before CI is green", async () => {
 	const steps: string[] = [];
 	const loop = newLoop();
-	const work = { build: async () => void steps.push("builder"), review: async () => (steps.push("review"), []), save: async () => {} };
+	const work = { build: async () => void steps.push("builder"), review: async () => (steps.push("review"), []), reviewed: async () => {}, save: async () => {} };
 	assert.equal(await buildAndReview(loop, work), "ci");
 	assert.deepEqual(steps, ["builder"]);
 	assert.equal(useAnswer(loop, pushed, green, 3).next, "green");
@@ -2332,13 +2339,61 @@ test("a bug that an agent found for the same test gets the next time", async () 
 	assert.equal(open.length, 1);
 });
 
-test("each reason that a builder can solve goes back once with that reason, the second time it stops", async (context) => {
-	const { repo, git } = await repository(context);
-	const start = await git(repo, "rev-parse", "HEAD");
+async function canSign(repo: string, git: (tree: string, ...args: string[]) => Promise<string>) {
 	const key = path.join(repo, ".git", "key");
 	await command("ssh-keygen", ["-q", "-t", "ed25519", "-N", "", "-f", key]);
 	fs.writeFileSync(`${key}.signers`, `test@example.com ${fs.readFileSync(`${key}.pub`, "utf8")}`);
 	for (const [name, value] of [["gpg.format", "ssh"], ["user.signingkey", key], ["gpg.ssh.allowedSignersFile", `${key}.signers`]]) await git(repo, "config", name, value);
+}
+
+/** A ticket of a feature that takes in main, where GitHub made an unsigned merge commit since the feature started. */
+async function withMainMergedIn(context: TestContext) {
+	const { repo, git } = await repository(context);
+	await canSign(repo, git);
+	const commits = async (message: string, file: string, text: string, ...options: string[]) => {
+		fs.writeFileSync(path.join(repo, file), text);
+		await git(repo, "add", file);
+		await git(repo, "commit", "-q", "-m", message, ...options);
+	};
+	const start = await startOfTicket(repo, inFeature);
+	await git(repo, "checkout", "-q", "-b", "other");
+	await commits("Ticket 2: other", "other", "2", "-S");
+	await git(repo, "checkout", "-q", "main");
+	await git(repo, "merge", "-q", "--no-ff", "-m", "Merge pull request #3", "other");
+	await git(repo, "update-ref", "refs/remotes/origin/main", "HEAD");
+	await git(repo, "checkout", "-q", "-b", "ticket", start);
+	await commits("Ticket 1: it works", "own", "1", "-S");
+	await git(repo, "merge", "-q", "--no-ff", "-S", "-m", "Merge main", "origin/main");
+	const wrong = () => wrongWork(repo, start, "test@example.com");
+	return { repo, git, commits, wrong };
+}
+
+test("a ticket that takes in main is not refused on a merge commit of main", async (context) => {
+	const { wrong } = await withMainMergedIn(context);
+	assert.deepEqual(await wrong(), []);
+});
+
+test("after main is taken in, a wrong commit of the ticket itself is still refused", async (context) => {
+	const { repo, git, commits, wrong } = await withMainMergedIn(context);
+	await commits("Ticket 1: unsigned", "own", "2");
+	await commits("It works", "own", "3", "-S");
+	await commits("Ticket 1: at home", "own", homePath, "-S");
+	await git(repo, "checkout", "-q", "-b", "part", "HEAD~");
+	await commits("Ticket 1: a part", "part", "4", "-S");
+	await git(repo, "checkout", "-q", "ticket");
+	await git(repo, "merge", "-q", "--no-ff", "-m", "Merge the part", "part");
+	const [unsigned, name, home, merge, ...more] = await wrong();
+	assert.match(unsigned, /signature/);
+	assert.match(name, /wrong name/);
+	assert.match(home, /path of a home folder/);
+	assert.match(merge, /signature/);
+	assert.deepEqual(more, []);
+});
+
+test("each reason that a builder can solve goes back once with that reason, the second time it stops", async (context) => {
+	const { repo, git } = await repository(context);
+	const start = await git(repo, "rev-parse", "HEAD");
+	await canSign(repo, git);
 	const commits = async (message: string, text = "new\n", ...options: string[]) => {
 		fs.writeFileSync(path.join(repo, "shared"), text);
 		await git(repo, "commit", "-q", "-a", "-m", message, ...options);
@@ -2397,7 +2452,7 @@ test("an agent that stopped halfway is started again once", async () => {
 
 test("what went on by itself is under the ticket and in the log", (context) => {
 	const words = "The builder stopped halfway, and was started again.";
-	assert.match(commentOf({ byItself: ["One.", words] }), /by itself:\*\*\n\n- One\.\n- The builder stopped halfway/);
+	assert.match(commentOf(wentOn(words, "")), /^\*\*Went on by itself\*\*\n\nThe builder stopped halfway/);
 	const file = newLog(context);
 	addScriptLine(file, 1, words);
 	addLine(file, draft, source);
@@ -2411,7 +2466,7 @@ test("after a restart the watching goes on, and an answer is used once", async (
 	const save = (waiting?: Waiting) => fs.writeFileSync(file, JSON.stringify({ ci: waiting }));
 	const read = (): { ci?: Waiting } => JSON.parse(fs.readFileSync(file, "utf8"));
 	save(pushed);
-	const ticket = approved(1, [], { status: "Building", atCi: !!read().ci });
+	const ticket = approved(1, [], { status: "Checking", atCi: !!read().ci });
 	assert.equal(hasWorkForChain([ticket], [ticket], "me"), true);
 	assert.equal(hasWorkForChain([{ ...ticket, atCi: false }], [ticket], "me"), false);
 
@@ -2560,10 +2615,10 @@ test("something breaking in the review of a whole feature holds its pull request
 
 test("what a builder asks stays in the queue until its ticket goes on", () => {
 	const queue = queueWith(["question", "asks", 0, [1]]);
-	const building = [approved(1, [], { status: "Building" })];
-	settle(queue, building, () => true, 10);
+	const stopped = [approved(1, [], { status: "Stopped" })];
+	settle(queue, stopped, () => true, 10);
 	assert.equal(queue.items.length, 1);
-	settle(queue, building, () => false, 10);
+	settle(queue, stopped, () => false, 10);
 	assert.equal(queue.items.length, 0);
 });
 
@@ -2633,7 +2688,7 @@ test("a comment of the user is new, one with 👀, of an agent or from outside i
 	assert.equal(isNewComment(written(1, { hasEyes: true }), "me"), false);
 	assert.equal(isNewComment(written(1, { author: "them" }), "me"), false);
 	assert.equal(isNewComment(written(1, { body: asSaid("refiner", "It is shorter.") }), "me"), false);
-	assert.equal(isNewComment(written(1, { body: commentOf({ last: "It works now." }) }), "me"), false);
+	assert.equal(isNewComment(written(1, { body: commentOf(builtStep("It works now.", "")) }), "me"), false);
 	assert.equal(isNewComment(written(1, { body: `${asSaid("refiner", "It is shorter.").replace(/^/gm, "> ")}\n\nNot short enough.` }), "me"), true);
 });
 
@@ -2643,7 +2698,7 @@ test("each kind of comment goes to the right one, and not sure goes to the host"
 	assert.equal(whoAnswers("change", "Approved"), "refiner");
 	assert.equal(whoAnswers("question", "Refined"), "host");
 	assert.equal(whoAnswers("unsure", "Refined"), "host");
-	for (const status of ["Building", "Testing"]) assert.equal(whoAnswers("change", status), "host");
+	for (const status of BEING_BUILT) assert.equal(whoAnswers("change", status), "host");
 	assert.equal(kindIn("Change.\n"), "change");
 	for (const said of ["", "I think it is a change", "answer or change"]) assert.equal(kindIn(said), "unsure");
 });
@@ -2653,10 +2708,10 @@ test("the model that sorts the comments is a setting", () => {
 });
 
 test("an answer that is empty, too long or has a path of a home folder is refused", () => {
-	assert.equal(wrongComment("word ".repeat(300)), undefined);
-	assert.match(wrongComment(" \n")!, /answer is empty/);
-	assert.match(wrongComment("word ".repeat(301))!, /301 words, at most 300/);
-	assert.match(wrongComment(`See ${homePath}/file`)!, /home folder/);
+	assert.equal(wrongReply("word ".repeat(300)), undefined);
+	assert.match(wrongReply(" \n")!, /answer is empty/);
+	assert.match(wrongReply("word ".repeat(301))!, /301 words, at most 300/);
+	assert.match(wrongReply(`See ${homePath}/file`)!, /home folder/);
 });
 
 test("the conversation is shown in order, with who said what", () => {
@@ -2670,7 +2725,7 @@ test("a comment is answered by an agent that wrote after it, not by the user or 
 	const before = comment(asSaid("host", "Yes."), "me", "2026-12-01T09:00:00Z");
 	const after = "2026-12-01T11:00:00Z";
 	const answered = (...comments: ReturnType<typeof comment>[]) => isAnswered(comments, "2026-12-01T10:00:00Z", "me");
-	assert.equal(answered(before, comment("Hello?", "me", after), comment(commentOf({}), "me", after), comment(asSaid("host", "Yes."), "them", after)), false);
+	assert.equal(answered(before, comment("Hello?", "me", after), comment(commentOf(started("some/model", "")), "me", after), comment(asSaid("host", "Yes."), "them", after)), false);
 	assert.equal(answered(comment(asSaid("host", "Yes."), "me", after)), true);
 });
 
@@ -2683,7 +2738,7 @@ async function rewritten(status: string) {
 test("an approved ticket goes back to Refined before its text changes, and one that is being built keeps its text", async () => {
 	assert.deepEqual((await rewritten("Approved")).steps, ["to Refined", "Short."]);
 	for (const status of ["Ideas", "Backlog", "Next", "Refined"]) assert.deepEqual((await rewritten(status)).steps, ["Short."]);
-	for (const status of ["Building", "Testing"]) {
+	for (const status of BEING_BUILT) {
 		const { steps, refusal } = await rewritten(status);
 		assert.deepEqual(steps, []);
 		assert.match(refusal, /its text stays\. Make a new ticket that names #7/);
@@ -2848,4 +2903,194 @@ test("a question that is answered under the ticket is not asked in the chat any 
 	put(queue, newsForHost(written(1), "Refined"), 0);
 	questionAnswered(queue, 7);
 	assert.deepEqual(queue.items.map(({ id }) => id), [2, 3, 4]);
+});
+
+test("each step has its own comment, with what it tells and the session", () => {
+	const by = "`1-build`";
+	const steps: [Step, string, RegExp[]][] = [
+		[started("some/model", by), "Started", [/builder, with `some\/model`/]],
+		[builtStep("The list scrolls.", by), "Built", [/The list scrolls\./]],
+		[testFailed(["it_scrolls"], by), "Test failed", [/`it_scrolls`/, /goes back to the builder/]],
+		[reviewedGood("It does what is asked.", by), "Reviewed, good", [/It does what is asked\./]],
+		[sentBack(2, "The list jumps.", by), "Reviewed, sent back", [/Round 2\./, /The list jumps\./]],
+		[anotherBuilder("Two reviews in a row were not good.", "Heavy", "some/model", by), "Another builder", [/Two reviews/, /as Heavy/]],
+		[stoppedAt("the push was refused", "Say what has to change.", by), "Stopped", [/push was refused/, /Say what has to change/]],
+		[goesOn("Try it again.", by), "Goes on", [/Try it again\./]],
+		[inFeatureStep("#10 Scrolling", by), "In the branch of its feature", [/#10 Scrolling/]],
+		[pullRequestOpen("https://example.com/pull/3", by), "Pull request open", [/example\.com\/pull\/3/]],
+	];
+	for (const [step, name, says] of steps) {
+		const body = commentOf(step);
+		assert.ok(body.startsWith(`**${name}**\n\n`), body);
+		for (const words of [...says, /Session: `1-build`\./]) assert.match(body, words);
+		assert.equal(wrongComment(step), undefined);
+		assert.equal(commentsText([comment(body)], "me"), "");
+	}
+});
+
+test("a ticket that goes back once and stops after that has all its steps, in order", async () => {
+	const posted: string[] = [];
+	const tell = async (step: Step) => void (await tellStep(step, [], async (body) => posted.push(body)));
+	const loop = newLoop();
+	const serious: Finding = { weight: "high", wrong: "It jumps.", where: "a", seen: "b", should: "c", pitfall: "new" };
+	const steps = {
+		build: () => tell(builtStep("It scrolls.", "")),
+		review: async () => [serious],
+		reviewed: () => tell(sentBack(loop.failed, "It jumps.", "")),
+		save: async () => {},
+	};
+	await tell(started("some/model", ""));
+	await buildAndReview(loop, steps);
+	loop.atReview = true;
+	await buildAndReview(loop, steps);
+	await tell(stoppedAt("the push was refused", "Say what has to change.", ""));
+	assert.deepEqual(posted.map((body) => body.split("\n")[0]), ["**Started**", "**Built**", "**Reviewed, sent back**", "**Built**", "**Stopped**"]);
+	assert.match(posted[2], /Round 1\./);
+});
+
+test("a comment that is too long or has the path of a home folder is refused, and not posted", async () => {
+	const long = goesOn("word ".repeat(80), "");
+	const personal = goesOn(`It is in ${homePath}/file.`, "");
+	assert.match(wrongComment(long)!, /at most 80/);
+	assert.match(wrongComment(personal)!, /home folder/);
+	for (const step of [long, personal]) await assert.rejects(tellStep(step, [], async () => assert.fail("posted")));
+	assert.equal(wrongComment(reviewedGood("word ".repeat(200), "")), undefined);
+});
+
+test("what a script puts together is cut to 80 words, what the user has to do stays", () => {
+	const step = stoppedAt("word ".repeat(200).trim(), "Say what has to change.", "`1-build`");
+	assert.equal(wrongComment(step), undefined);
+	assert.match(step.text, /word …\n\nSay what has to change\./);
+});
+
+test("a step is not told again after a restart", async () => {
+	const posted: string[] = [];
+	const post = async (body: string) => posted.push(body);
+	const saved = JSON.stringify(await tellStep(started("some/model", ""), [], post, "started"));
+	await tellStep(started("some/model", ""), JSON.parse(saved), post, "started");
+	assert.equal(posted.length, 1);
+});
+
+const played = (number: number, other: Partial<Played> = {}): Played => ({ number, title: `Work ${number}`, body: fill(ticketTemplate("Feature"), parts(ticketParts)), ...other });
+
+function newFolder(context: TestContext): string {
+	const folder = fs.mkdtempSync(path.join(os.tmpdir(), "tickets-"));
+	context.after(() => fs.rmSync(folder, { recursive: true }));
+	return folder;
+}
+
+describe("the columns of the board while the chain runs", { concurrency: true }, () => {
+	test("a ticket moves when a step starts, and goes back to Building with its builder", async (context) => {
+		const script = { "ci-1": ["failure", "success"], "review-1": ["high"] };
+		const board = await playBoard(newFolder(context), [played(1)], { 1: "Approved" }, STATUSES, script);
+		await board.run();
+		const red = ["Building", "Checking"];
+		const sentBack = ["Building", "Checking"];
+		assert.deepEqual(board.movesOf(1), [...red, ...sentBack, "Building", "Checking", "Review"]);
+	});
+
+	test("a ticket that stops stays in Stopped, and goes on when the user drags it to Approved", async (context) => {
+		const script = { "build-1": ["asks"], "review-2": ["stops", "stops"] };
+		const board = await playBoard(newFolder(context), [played(1), played(2)], { 1: "Approved", 2: "Approved" }, STATUSES, script);
+		await board.run();
+		assert.deepEqual(board.movesOf(1), ["Building", "Stopped"]);
+		assert.deepEqual(board.movesOf(2), ["Building", "Checking", "Stopped"]);
+		await board.run();
+		assert.deepEqual([board.columnOf(1), board.columnOf(2)], ["Stopped", "Stopped"]);
+		for (const number of [1, 2]) board.drag(number, "Approved");
+		await board.run();
+		assert.deepEqual(board.movesOf(1).slice(2), ["Building", "Checking", "Review"]);
+		assert.deepEqual(board.movesOf(2).slice(3), ["Checking", "Review"]);
+		assert.equal(await board.builds(2), 1);
+	});
+
+	test("a feature is in Checking while the whole is reviewed, and in Review with its tickets", async (context) => {
+		const issues = [played(10, { isFeature: true }), played(1, { feature: 10 }), played(2, { feature: 10, waitsFor: [1] })];
+		const board = await playBoard(newFolder(context), issues, { 10: "Building", 1: "Approved", 2: "Approved" }, STATUSES, { "feature-10": ["stops", "stops"] });
+		await board.run();
+		assert.deepEqual(board.movesOf(10), ["Checking", "Stopped"]);
+		assert.deepEqual([board.columnOf(1), board.columnOf(2)], ["Checking", "Checking"]);
+		board.goesOn(10);
+		await board.run();
+		assert.deepEqual(board.movesOf(10).slice(2), ["Checking", "Review"]);
+		for (const number of [1, 2]) assert.deepEqual(board.movesOf(number), ["Building", "Checking", "Review"]);
+	});
+
+	test("a feature that the user did not approve keeps its column while a ticket under it is built", async (context) => {
+		const issues = [played(10, { isFeature: true }), played(1, { feature: 10 })];
+		const board = await playBoard(newFolder(context), issues, { 10: "Refined", 1: "Approved" }, STATUSES);
+		await board.run();
+		assert.equal(board.columnOf(1), "Review");
+		assert.equal(board.columnOf(10), "Refined");
+	});
+
+	test("the work goes on when GitHub refuses a move, and the column is made right later", async (context) => {
+		const refuse = ["1 Building", "1 Building", "1 Checking", "1 Checking", "1 Review", "1 Review"];
+		const board = await playBoard(newFolder(context), [played(1)], { 1: "Approved" }, STATUSES, { refuse });
+		await board.run();
+		assert.deepEqual(board.movesOf(1), ["Checking"]);
+		await board.run();
+		assert.deepEqual(board.movesOf(1), ["Checking", "Review"]);
+		assert.equal(await board.builds(1), 1);
+	});
+
+	test("a column that is missing on the board is named in the error, and the ticket still goes on after it", async (context) => {
+		const names = STATUSES.filter((name) => name !== "Stopped");
+		const board = await playBoard(newFolder(context), [played(1)], { 1: "Approved" }, names, { "build-1": ["asks"] });
+		assert.match(await board.run(), /#1 is not moved: The board has no column Stopped\./);
+		assert.equal(board.columnOf(1), "Building");
+		board.drag(1, "Approved");
+		await board.run();
+		assert.equal(board.columnOf(1), "Review");
+	});
+});
+
+/** A board in memory. What is in `broken` fails. */
+function smallBoard(column: string) {
+	const state = { column, broken: [] as ("read" | "put")[], refused: undefined as Refused | undefined };
+	const fail = (what: "read" | "put") => assert.ok(!state.broken.includes(what), "GitHub refuses it");
+	const board: Board = {
+		columnOf: async () => (fail("read"), state.column),
+		put: async (_number, to) => (fail("put"), void (state.column = to)),
+		refusedOf: () => state.refused,
+		save: (_number, refused) => void (state.refused = refused),
+	};
+	return { state, move: (to: Status, from?: readonly string[]) => moveOrLater(board, 1, to, from), again: () => moveAgain(board, 1), now: () => columnNow(state.column, state.refused) };
+}
+
+test("a refused move counts for the work, and only the last one is done later", async () => {
+	for (const broken of ["read", "put"] as const) {
+		const { state, move, again, now } = smallBoard("Approved");
+		state.broken = [broken];
+		await move("Building");
+		await move("Checking");
+		assert.equal(state.column, "Approved");
+		assert.equal(now(), "Checking");
+		await assert.rejects(again(), /refuses/);
+		state.broken = [];
+		await again();
+		assert.deepEqual([state.column, state.refused], ["Checking", undefined]);
+	}
+});
+
+test("what the user drags after a refused move stays where it is", async () => {
+	const { state, move, again, now } = smallBoard("Building");
+	state.broken = ["put"];
+	await move("Stopped");
+	state.broken = [];
+	state.column = "Approved";
+	assert.equal(now(), "Approved");
+	await again();
+	assert.deepEqual([state.column, state.refused], ["Approved", undefined]);
+});
+
+test("a feature that is not approved is also not moved later, one that is approved is", async () => {
+	for (const [column, after] of [["Refined", "Refined"], ["Checking", "Stopped"]]) {
+		const { state, move, again } = smallBoard(column);
+		state.broken = ["read"];
+		await move("Stopped", BEING_BUILT);
+		state.broken = [];
+		await again();
+		assert.equal(state.column, after);
+	}
 });

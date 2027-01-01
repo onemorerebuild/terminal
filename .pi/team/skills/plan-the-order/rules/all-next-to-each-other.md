@@ -25,5 +25,5 @@ So list every ticket that is not done, in every column, with its feature.
 ## Check yourself
 
 - [ ] Did you ask for Ideas and Backlog by status, not only run `ticket_list`?
-- [ ] Is what is in Next, Refined, Approved, Building and Testing in your list?
+- [ ] Is what is in Next, Refined, Approved, Building, Checking, Review and Stopped in your list?
 - [ ] Does every ticket have its feature next to it, or "none"?

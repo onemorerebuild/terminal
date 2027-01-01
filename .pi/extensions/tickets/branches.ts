@@ -89,7 +89,7 @@ export async function wrongInCommit(repo: string, commit: string, email: string)
 export async function wrongWork(tree: string, start: string, email: string): Promise<string[]> {
 	const git = (...args: string[]) => command("git", args, tree);
 	const wrong = (await git("status", "--porcelain")) ? ["There are changes without a commit. Commit what belongs to the ticket, and take out the rest."] : [];
-	const commits = (await git("rev-list", "--reverse", `${start}..HEAD`)).split("\n").filter(Boolean);
+	const commits = (await git("rev-list", "--reverse", `${start}..HEAD`, "^origin/main")).split("\n").filter(Boolean);
 	if (!commits.length) wrong.push("There is no commit. Commit what you made for the ticket.");
 	// Not by its name: that can have the path of a home folder, and this is told on GitHub.
 	for (const commit of commits) wrong.push(...(await wrongInCommit(tree, commit, email)).map((why) => `Commit ${commit.slice(0, 7)}: ${why}`));

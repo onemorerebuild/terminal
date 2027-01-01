@@ -3,13 +3,14 @@
 import * as fs from "node:fs";
 import * as path from "node:path";
 import {
-	branchOf, checkAccount, command, git, lock, logOfRun, logs, longCommand, makeWorktree, move, newBug, newTicket, openBugs, openPullRequest, openTickets, progressLog, progressOf, project,
-	pullRequestOf, readTicket, report, root, runAgain, runOf, sessions, take, tell, tidy, tidyFeature, treeOf, trees, waitingTickets, writeBody, writeTicket, type FullTicket,
+	branchOf, checkAccount, command, git, lock, logOfRun, logs, longCommand, makeWorktree, move, moveFeature, moveRefused, newBug, newTicket, openBugs, openPullRequest, openTickets, progressLog, progressOf, project,
+	pullRequestOf, readTicket, addComment, root, runAgain, runOf, saveProgress, sessions, take, tell, tidy, tidyFeature, treeOf, trees, waitingTickets, writeBody, writeTicket, type FullTicket,
 } from "./github.ts";
 import { changedBy, featureTree, keep, putIn, startOfTicket, takeOut, wrongWork } from "./branches.ts";
 import { deliveryOf, featureText, fill, isSerious, nextJobs, resultWithoutReview, ticketOfFinding, type Finding, type Job, type Ticket } from "./rules.ts";
 import { buildAndReview, builderPrompt, buildUntilRight, featureReviewPrompt, newLoop, reviewPrompt, unreliableTests, useAnswer, waitFor, type Loop } from "./loop.ts";
 import { answerOf, type Answer, type RedAnswer, type Waiting } from "./ci.ts";
+import { anotherBuilder, built, inFeature, orderWasWrong, pullRequestOpen, reviewedGood, sentBack, started, stoppedAt, testFailed, wentOn } from "./steps.ts";
 import { agentArgs, readProfile, toolProblemIn, type Profile, type Step } from "./profiles.ts";
 import { addScriptLine } from "./progress.ts";
 import { keepBusy, oneAtATime, startAgainOnce } from "./schedule.ts";
@@ -56,7 +57,7 @@ const modelsOf = ({ difficulty }: FullTicket) => fromTeam(() => difficultyModels
 
 /** Told under the ticket and in the log, the user gets no message. */
 async function wentOnByItself(number: number, words: string): Promise<void> {
-	await report(number, { byItself: [...(progressOf(number).byItself ?? []), words] });
+	await addComment(number, wentOn(words, sessions(progressOf(number))));
 	addScriptLine(progressLog, number, words);
 }
 
@@ -80,11 +81,18 @@ async function agent(tree: string, number: number, role: "build" | "review" | "f
 	await attempt(stopped, `the ${name} was started again after it stopped halfway, and stopped again, see ${path.basename(log)}`);
 }
 
-async function builder(ticket: FullTicket, { harder }: Loop, prompt: string): Promise<void> {
-	const { number, difficulty } = ticket;
-	const model = modelsOf(harder ? { ...ticket, difficulty: fromTeam(() => oneHigher(root, difficulty!)) } : ticket).build;
+async function builder(ticket: FullTicket, { harder, mistakes }: Loop, prompt: string): Promise<void> {
+	const { number } = ticket;
+	await move(number, "Building");
+	const difficulty = harder ? fromTeam(() => oneHigher(root, ticket.difficulty!)) : ticket.difficulty;
+	const model = modelsOf({ ...ticket, difficulty }).build;
 	const session = harder ? `${number}-build-2` : `${number}-build`;
-	await report(number, { build: session, question: undefined, problem: undefined });
+	saveProgress(number, { build: session, question: undefined, problem: undefined });
+	const by = sessions({ build: session });
+	if (harder) {
+		const why = mistakes ? `CI was red ${fromTeam(() => redBeforeNewBuilder(root))} times in a row.` : "Two reviews in a row were not good.";
+		await addComment(number, anotherBuilder(why, difficulty!, model, by), "another builder");
+	} else await addComment(number, started(model, by), "started");
 	await agent(treeOf(ticket), number, "build", { ...profileOf("build"), model }, prompt, session);
 	const { question } = progressOf(number);
 	if (question) throw new Question(`the builder asks: ${question}`);
@@ -93,14 +101,15 @@ async function builder(ticket: FullTicket, { harder }: Loop, prompt: string): Pr
 /** Gives the branch of the pull request, a ticket of a feature has none and one that waits for CI not yet. */
 async function build(ticket: FullTicket): Promise<string | undefined> {
 	const { number } = ticket;
-	await move(number, "Building");
+	const loop = progressOf(number).loop ?? newLoop();
+	await move(number, loop.atReview ? "Checking" : "Building");
 	const start = await alone("git", async () => {
 		const start = await startOfTicket(root, ticket);
 		await makeWorktree(ticket, start);
 		return start;
 	});
-	await report(number, { branch: branchOf(ticket), ci: undefined, review: undefined, last: undefined, built: undefined, order: undefined, problem: undefined });
-	return finish(ticket, start, progressOf(number).loop ?? newLoop());
+	saveProgress(number, { branch: branchOf(ticket), ci: undefined, review: undefined, last: undefined, built: undefined, problem: undefined });
+	return finish(ticket, start, loop);
 }
 
 async function finish(ticket: FullTicket, start: string, loop: Loop): Promise<string | undefined> {
@@ -114,19 +123,25 @@ async function finish(ticket: FullTicket, start: string, loop: Loop): Promise<st
 			const refused = await buildUntilRight(loop, {
 				build: () => builder(ticket, loop, builderPrompt(loop, start)),
 				wrong: () => wrongWork(tree, start, project.email),
-				save: () => report(number, { loop }),
+				save: async () => saveProgress(number, { loop }),
 				goesBack: (refused) => wentOnByItself(number, `The builder got its work back. ${refused.join(" ")}`),
 			});
 			if (refused.length) throw new Problem(`the builder got its work back once, and it is still wrong. ${refused.join(" ")}`);
 			if (loop.comeBack) await attempt(here("merge-base", "--is-ancestor", loop.comeBack.wanted, "HEAD"), "the branch of the feature is not merged in");
 			if (!reviewModel) await takeUpdateAsResult(number);
 			loop.comeBack = undefined;
-			const { waiting, again } = waitFor(loop, await here("rev-parse", "HEAD"), branchOf(ticket));
+			const commit = await here("rev-parse", "HEAD");
+			const { last, build: session } = progressOf(number);
+			await addComment(number, built(last, sessions({ build: session })), `built ${commit}`);
+			const { waiting, again } = waitFor(loop, commit, branchOf(ticket));
 			await handOver(number, waiting);
 			if (again) await runAgain(again);
 		},
 		review: async () => (reviewModel ? review(ticket, start, reviewModel, loop.found) : []),
-		save: () => report(number, { loop }),
+		reviewed: async (found) => {
+			if (reviewModel) await tellReview(number, found, loop.failed);
+		},
+		save: async () => saveProgress(number, { loop }),
 	});
 	if (outcome === "ci") return;
 	if (outcome === "choose") throw new Problem(`after ${loop.failed} reviews it is still not right: ${loop.open.map(({ wrong }) => wrong).join("; ")}`);
@@ -134,15 +149,17 @@ async function finish(ticket: FullTicket, start: string, loop: Loop): Promise<st
 	const branch = branchOf(ticket);
 	const closes = { part: "Tickets", text: `Closes #${number}. Sessions: ${sessions(progressOf(number))}.` };
 	const body = fill(pullRequestTemplate(), [...progressOf(number).result!, closes]);
-	await attempt(openPullRequest(ticket.title, branch, body), "the pull request was refused");
-	await move(number, "Testing");
+	const link = await attempt(openPullRequest(ticket.title, branch, body), "the pull request was refused");
+	await addComment(number, pullRequestOpen(link, sessions(progressOf(number))));
+	await move(number, "Review");
 	return branch;
 }
 
 /** Pushes what CI has to test, the watching does the rest. */
 async function handOver(number: number, waiting: Waiting): Promise<void> {
+	await move(number, "Checking");
 	await attempt(alone("git", () => git("push", "-q", "--force", "origin", `${waiting.commit}:refs/heads/${waiting.branch}`)), "the push was refused");
-	await report(number, { ci: waiting });
+	saveProgress(number, { ci: waiting });
 }
 
 const bugs = { open: openBugs, make: (title: string, body: string) => newTicket(title, "Bug", body, "Ideas"), write: writeBody };
@@ -153,7 +170,7 @@ async function answered(number: number, answer: Answer): Promise<string | undefi
 	const { ci: asked, loop = newLoop() } = progressOf(number);
 	const ci = asked!;
 	const { next, waiting } = useAnswer(loop, ci, answer, fromTeam(() => redBeforeNewBuilder(root)));
-	await report(number, { ci: waiting, loop });
+	saveProgress(number, { ci: waiting, loop });
 	for (const test of unreliableTests(ci, answer)) {
 		const bug = await alone("unreliable", () => noteUnreliable(test, number, bugs));
 		await wentOnByItself(number, `The test \`${test}\` failed, and passed when it was tried again. It is in #${bug}.`);
@@ -162,6 +179,7 @@ async function answered(number: number, answer: Answer): Promise<string | undefi
 	if (ci.before && !waiting) await alone("git", () => git("push", "-q", "origin", "--delete", ci.branch));
 	const log = ci.before ? `${number}-ci-start.log` : `${number}-ci.log`;
 	if (answer.kind !== "green") fs.writeFileSync(path.join(logs, log), await logOfRun(answer.run).catch((error) => error.message));
+	if (next === "red") await addComment(number, testFailed((ci.before?.answer ?? (answer as RedAnswer)).failed, sessions({ build: progressOf(number).build })));
 	if (next === "retry") return void (await runAgain(answer.run));
 	if (next === "broken") throw new Problem(`CI itself failed twice, see ${log}`);
 	if (next === "choose") throw new Problem(`CI is still red with a new builder, see ${number}-ci.log`);
@@ -183,7 +201,7 @@ async function allCommitted(tree: string): Promise<void> {
 async function judge(tree: string, number: number, role: "review" | "feature", model: string, prompt: string): Promise<Finding[]> {
 	await allCommitted(tree);
 	const session = `${number}-review-${Date.now()}`;
-	await report(number, { review: session, problem: undefined, result: undefined, found: undefined });
+	saveProgress(number, { review: session, problem: undefined, said: undefined, result: undefined, found: undefined });
 	const reviewer = { ...profileOf("review"), model };
 	const changed = await changedBy(tree, () => agent(tree, number, role, reviewer, prompt, session));
 	if (changed) throw new Problem("the reviewer changed files or commits, so its review does not count");
@@ -192,12 +210,19 @@ async function judge(tree: string, number: number, role: "review" | "feature", m
 	return found;
 }
 
+async function tellReview(number: number, found: Finding[], round: number): Promise<void> {
+	const { said, review } = progressOf(number);
+	const by = sessions({ review });
+	await addComment(number, found.some(isSerious) ? sentBack(round, said!, by) : reviewedGood(said!, by));
+}
+
 const lesserToIdeas = async (found: Finding[], label: string, number: number) => {
 	for (const finding of found.filter((finding) => !isSerious(finding)))
 		await newBug(finding.wrong, ticketOfFinding(ticketTemplate("Bug"), finding), label, number);
 };
 
 async function review(ticket: FullTicket, start: string, model: string, before: Finding[]): Promise<Finding[]> {
+	await move(ticket.number, "Checking");
 	const found = await judge(treeOf(ticket), ticket.number, "review", model, reviewPrompt(start, before));
 	await lesserToIdeas(found, ticket.label, ticket.number);
 	return found;
@@ -206,7 +231,7 @@ async function review(ticket: FullTicket, start: string, model: string, before: 
 async function takeUpdateAsResult(number: number): Promise<void> {
 	const { last } = progressOf(number);
 	if (!last) throw new Problem("the builder gave no update");
-	await report(number, { problem: undefined, result: resultWithoutReview(last) });
+	saveProgress(number, { problem: undefined, result: resultWithoutReview(last) });
 }
 
 /** Gives their numbers. They get the label and difficulty of the hardest ticket that was built, a feature has no difficulty. */
@@ -227,6 +252,7 @@ async function ticketsInFeature(feature: number, inIt: number[], found: Finding[
 /** Reviews what is built of a feature as a whole, and gives the branch of the pull request when nothing holds it. */
 async function deliver(number: number): Promise<string | undefined> {
 	const feature = await readTicket(number);
+	await moveFeature(number, "Checking");
 	const of = { feature: number, featureTitle: feature.title };
 	const { branch, tree } = await alone("git", async () => {
 		// The last pull request can be merged without being cleaned up yet.
@@ -240,27 +266,34 @@ async function deliver(number: number): Promise<string | undefined> {
 	fs.writeFileSync(path.join(tree, "TICKET.md"), [`# Feature ${number}: ${feature.title}`, feature.body, ...texts].join("\n\n"));
 
 	const loop = progressOf(number).loop ?? newLoop();
-	await report(number, { branch });
+	saveProgress(number, { branch });
 	const start = await command("git", ["merge-base", "origin/main", "HEAD"], tree);
 	const prompt = featureReviewPrompt(start, loop.found);
 	const found = await judge(tree, number, "feature", featureReviewModel(root), prompt);
 
 	await lesserToIdeas(found, feature.label, number);
 	const holding = await ticketsInFeature(number, inIt, found.filter(isSerious));
-	await report(number, { holds: [...(progressOf(number).holds ?? []), ...holding], loop: { ...loop, found: [...loop.found, ...found] } });
+	const failed = found.some(isSerious) ? loop.failed + 1 : 0;
+	await tellReview(number, found, failed);
+	saveProgress(number, { holds: [...(progressOf(number).holds ?? []), ...holding], loop: { ...loop, failed, found: [...loop.found, ...found] } });
 
 	const tickets = await openTickets();
 	const unbuilt = tickets.filter((ticket) => ticket.feature === number && ticket.holds && !ticket.built).map((ticket) => ticket.number);
 	const first = [...new Set([...holding, ...unbuilt])];
-	if (first.length) return void tell("approve", `The pull request of #${number} waits for ${first.map((ticket) => `#${ticket}`).join(", ")}`, first);
+	if (first.length) {
+		await moveFeature(number, "Building");
+		return void tell("approve", `The pull request of #${number} waits for ${first.map((ticket) => `#${ticket}`).join(", ")}`, first);
+	}
 
 	const delivery = deliveryOf(number, inIt, tickets);
 	const results = [...inIt.map((ticket) => progressOf(ticket).result!), progressOf(number).result!];
 	const body = featureText(pullRequestTemplate(), number, feature.body, results, delivery, sessions(progressOf(number)));
 	await attempt(alone("git", () => command("git", ["push", "-q", "origin", branch], tree)), "the push was refused");
-	await attempt(openPullRequest(feature.title, branch, body), "the pull request was refused");
-	await report(number, { delivery, deliver: undefined });
-	for (const ticket of [...inIt, ...(delivery.closesFeature ? [number] : [])]) await move(ticket, "Testing");
+	const link = await attempt(openPullRequest(feature.title, branch, body), "the pull request was refused");
+	await addComment(number, pullRequestOpen(link, sessions(progressOf(number))));
+	saveProgress(number, { delivery, deliver: undefined });
+	for (const ticket of inIt) await move(ticket, "Review");
+	await moveFeature(number, "Review");
 	return branch;
 }
 
@@ -282,7 +315,7 @@ async function tryToPutIn(ticket: FullTicket, feature: string, tested?: Waiting)
 		const collided = await putIn(tree, feature, branch, `Ticket ${number}: into the branch of its feature`);
 		if (collided.length) {
 			const files = collided.join(", ");
-			await report(number, { order: `it collides with another ticket in ${files}.` });
+			await addComment(number, orderWasWrong(collided, sessions({ build: progressOf(number).build })));
 			return `Your branch collides with ${feature} in ${files}.`;
 		}
 		const merged = await here("rev-parse", "HEAD");
@@ -290,9 +323,13 @@ async function tryToPutIn(ticket: FullTicket, feature: string, tested?: Waiting)
 		return void (await handOver(number, { commit: merged, branch, into: { feature, commit: now } }));
 	}
 	await keep(tree, feature, tested.commit);
-	await report(number, { built: true });
+	saveProgress(number, { built: true });
+	await addComment(number, inFeature(`#${ticket.feature} ${ticket.featureTitle}`, sessions(progressOf(number))));
 	// A delivery that stopped is tried again with what is built now.
-	if (progressOf(ticket.feature!).problem) await report(ticket.feature!, { problem: undefined });
+	if (progressOf(ticket.feature!).problem) {
+		await moveFeature(ticket.feature!, "Building");
+		saveProgress(ticket.feature!, { problem: undefined });
+	}
 	await alone("git", async () => {
 		await git("worktree", "remove", treeOf(ticket));
 		await git("branch", "-q", "-D", branch);
@@ -305,7 +342,7 @@ async function goBack(ticket: FullTicket, feature: string, why: string): Promise
 	// Other tickets can be put in while the builder works.
 	loop.comeBack = { why, feature, wanted: await git("rev-parse", feature) };
 	// The builder can stop, then it goes on with this.
-	await report(ticket.number, { loop });
+	saveProgress(ticket.number, { loop });
 	await finish(ticket, feature, loop);
 }
 
@@ -313,6 +350,7 @@ async function waitForMerges(branches: string[]): Promise<void> {
 	let open = branches;
 	while (open.length) {
 		await wait(LOOK_FOR_MERGE);
+		await moveRefused().catch(console.error);
 		const states = await Promise.all(open.map(async (branch) => (await pullRequestOf(branch))?.state)).catch(() => undefined);
 		if (!states || states.every((state) => state === "OPEN")) continue;
 		// Nothing is cleaned up while other tickets are built, so what is not done now is done later.
@@ -326,11 +364,24 @@ async function waitForMerges(branches: string[]): Promise<void> {
 	}
 }
 
+/** For under the ticket, the message to the main agent says more. */
+function toDo(error: unknown, isFeature: boolean): string {
+	if (error instanceof Question) return "Answer the question in the chat, then it goes on.";
+	if (error instanceof NotTheTicket) return "Say in the chat what happens with that test, then it goes on.";
+	if (isFeature) return "Say in the chat when the pull request is tried again.";
+	return "Say in the chat to try it again, or what has to change.";
+}
+
 async function stop(error: unknown, number?: number, isFeature = false): Promise<void> {
 	const problem = error instanceof Problem ? error.message : "an unexpected problem, see the log";
 	console.error(error);
 	// What is not written at the ticket can not be seen as solved later.
-	const written = number ? await report(number, { problem, ci: undefined }).then(() => [number], (error) => (console.error(error), [])) : [];
+	const tellUnder = async (number: number) => {
+		saveProgress(number, { problem, ci: undefined });
+		await (isFeature ? moveFeature : move)(number, "Stopped");
+		await addComment(number, stoppedAt(problem, toDo(error, isFeature), sessions(progressOf(number))));
+	};
+	const written = number ? await tellUnder(number).then(() => [number], (error) => (console.error(error), [])) : [];
 	if (!number) return tell("stopped", `Stopped: ${problem}`);
 	if (error instanceof Question)
 		return tell("question", `#${number} waits for you: ${problem}. Ask the user, and put what they choose in the ticket with ticket_go_on. Then it goes on where it was.`, written);
@@ -357,6 +408,7 @@ async function answers(tickets: Ticket[], busy: number[]): Promise<Job[]> {
 }
 
 async function due(busy: number[]): Promise<Job[]> {
+	await moveRefused().catch(console.error);
 	try {
 		const all = await openTickets();
 		const jobs = nextJobs(await waitingTickets(), all, project.agent, busy, agentsAtOnce(root), await answers(all, busy));
@@ -384,8 +436,6 @@ async function run({ number, review, answer }: Job): Promise<void> {
 		tell("test", `Ready to review: #${number}`, inIt);
 	} catch (error) {
 		await stop(error, number, review);
-		// What could not be moved on the board is still due, it is not tried again right away.
-		await wait(LOOK_AT_BOARD);
 	}
 }
 
