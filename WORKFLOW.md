@@ -12,10 +12,20 @@ Tickets are issues on GitHub. Their status is the column on the [board](https://
 | Building | by itself | A builder works on it |
 | Checking | by itself | CI runs the full test, or a reviewer reads. A ticket in `dev` stays here until its pull request opens |
 | Review | user | The ticket is in the open pull request to `main`. That says what to try. Merge it with a merge commit when you hear that it is ready |
-| Done | by itself | It is on `main`, and closed |
+| Done | by itself, or user | It is on `main`, and closed. Dragging a ticket here closes it too |
 | Stopped | user | It needs the user. It goes on after an answer in the chat, or when dragged to Approved |
 
 A ticket moves when the step starts. When GitHub refuses that, the work goes on, and the column is made right later.
+
+## Workflows of the project
+
+The board does some things by itself. These switches are set in the browser: the [board](https://github.com/orgs/onemorerebuild/projects/1), the menu with the three dots, Workflows.
+
+| Workflow | Switch | Why |
+|---|---|---|
+| Auto-close issue | on, for the status Done | Dragging a ticket to Done closes its issue |
+| Auto-add to project | on, for the repository `terminal`, only issues | Every new issue comes on the board. One from someone else has no column, and is in "No Status" |
+| Item added to project | off | It gives each new card a column, and could do that after our tools already chose one |
 
 ## Where things are
 
