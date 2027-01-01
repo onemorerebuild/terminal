@@ -110,7 +110,7 @@ fn frame_keeps_what_was_captured() {
     .unwrap();
     vt.write(b"\x1b[1;38;2;255;0;0mR\x1b[0mn");
 
-    let frame = frame(&vt);
+    let frame = frame(&mut vt);
     vt.write(b"\x1b[Hnew text");
 
     let red = Cell {
@@ -160,7 +160,7 @@ fn every_style_is_in_the_frame() {
     .unwrap();
     vt.write(b"\x1b[1mb\x1b[0;3mi\x1b[0;2mf\x1b[0;8mh\x1b[0;9ms\x1b[0mn");
 
-    let frame = frame(&vt);
+    let frame = frame(&mut vt);
 
     let styles: Vec<_> = frame.rows[0][..6]
         .iter()
@@ -201,7 +201,7 @@ fn every_underline_shape_is_in_the_frame() {
     .unwrap();
     vt.write(b"\x1b[4ms\x1b[4:2md\x1b[4:3mc\x1b[4:4mo\x1b[4:5ma\x1b[24mn");
 
-    let frame = frame(&vt);
+    let frame = frame(&mut vt);
 
     let shapes: Vec<_> = frame.rows[0][..6]
         .iter()
@@ -234,7 +234,7 @@ fn underline_has_its_own_color() {
     .unwrap();
     vt.write(b"\x1b[4mt\x1b[58:2::255:0:0mr\x1b[58:5:1mp\x1b[59mt");
 
-    let frame = frame(&vt);
+    let frame = frame(&mut vt);
 
     let colors: Vec<_> = frame.rows[0][..4]
         .iter()
@@ -255,14 +255,14 @@ fn program_changes_the_cursor() {
         no_alerts(),
     )
     .unwrap();
-    let shape = |vt: &Vt| frame(vt).cursor.map(|cursor| cursor.shape);
+    let shape = |vt: &mut Vt| frame(vt).cursor.map(|cursor| cursor.shape);
 
     vt.write(b"\x1b[2 q");
-    assert_eq!(shape(&vt), Some(CursorShape::Block));
+    assert_eq!(shape(&mut vt), Some(CursorShape::Block));
     vt.write(b"\x1b[0 q");
-    assert_eq!(shape(&vt), Some(CursorShape::Bar));
+    assert_eq!(shape(&mut vt), Some(CursorShape::Bar));
     vt.write(b"\x1b[?25l");
-    assert_eq!(shape(&vt), None);
+    assert_eq!(shape(&mut vt), None);
 }
 
 #[test]
@@ -277,7 +277,7 @@ fn program_switches_blinking_on_and_off() {
         no_alerts(),
     )
     .unwrap();
-    let blinking = |vt: &Vt| frame(vt).cursor.map(|cursor| cursor.blinking);
+    let blinking = |vt: &mut Vt| frame(vt).cursor.map(|cursor| cursor.blinking);
 
     for (output, expected) in [
         ("\x1b[?12h", true),
@@ -288,7 +288,7 @@ fn program_switches_blinking_on_and_off() {
         ("\x1b[0 q", false),
     ] {
         vt.write(output.as_bytes());
-        assert_eq!(blinking(&vt), Some(expected), "{output:?}");
+        assert_eq!(blinking(&mut vt), Some(expected), "{output:?}");
     }
 }
 
@@ -306,7 +306,7 @@ fn basic_colors_come_from_the_theme() {
     .unwrap();
     vt.write(b"\x1b[31mr\x1b[91mR");
 
-    let frame = frame(&vt);
+    let frame = frame(&mut vt);
 
     assert_eq!(frame.rows[0][0].foreground, 0xbf616a);
     assert_eq!(frame.rows[0][1].foreground, 0xd06f79);
@@ -326,7 +326,7 @@ fn inverse_swaps_colors() {
     .unwrap();
     vt.write(b"\x1b[7mx");
 
-    let frame = frame(&vt);
+    let frame = frame(&mut vt);
 
     let cell = &frame.rows[0][0];
     assert_eq!(cell.foreground, THEME.background);
@@ -615,12 +615,12 @@ fn busy_program_is_not_captured() {
     .unwrap();
 
     vt.write(b"old\x1b[?2026h\x1b[Hhalf");
-    let busy = capture(&vt, WAIT).unwrap();
+    let busy = capture(&mut vt, WAIT).unwrap();
     assert_eq!(first_row(&busy.frame), "old");
     assert!(busy.busy.is_some_and(|left| left <= WAIT));
 
     vt.write(b" done\x1b[?2026l");
-    let complete = capture(&vt, WAIT).unwrap();
+    let complete = capture(&mut vt, WAIT).unwrap();
     assert_eq!(first_row(&complete.frame), "half done");
     assert_eq!(complete.busy, None);
 }
@@ -642,7 +642,7 @@ fn busy_program_is_captured_after_the_wait() {
     vt.write(b"\x1b[?2026hhalf");
     thread::sleep(wait * 2);
 
-    let late = capture(&vt, wait).unwrap();
+    let late = capture(&mut vt, wait).unwrap();
     assert_eq!(first_row(&late.frame), "half");
     assert_eq!(late.busy, None);
 }
@@ -665,7 +665,7 @@ fn next_busy_time_starts_again() {
     thread::sleep(wait);
     vt.write(b"\x1b[?2026l\x1b[?2026h");
 
-    assert!(capture(&vt, wait).unwrap().busy.is_some());
+    assert!(capture(&mut vt, wait).unwrap().busy.is_some());
 }
 
 #[test]
@@ -683,7 +683,7 @@ fn finished_frame_is_captured_when_the_next_one_has_started() {
 
     vt.write(b"\x1b[?2026h1\x1b[?2026l\x1b[?2026h\x1b[H2");
 
-    assert_eq!(first_row(&capture(&vt, WAIT).unwrap().frame), "1");
+    assert_eq!(first_row(&capture(&mut vt, WAIT).unwrap().frame), "1");
 }
 
 #[test]
@@ -704,10 +704,10 @@ fn scrolled_frame_stays_when_output_arrives() {
         .unwrap()
         .scroll(&mut vt, Scroll::Wheel(-2))
         .unwrap();
-    assert_eq!(first_row(&frame(&vt)), "1");
+    assert_eq!(first_row(&frame(&mut vt)), "1");
 
     vt.write(b"\r\n6");
-    assert_eq!(first_row(&frame(&vt)), "1");
+    assert_eq!(first_row(&frame(&mut vt)), "1");
 }
 
 #[test]
@@ -730,7 +730,7 @@ fn top_without_history_follows_new_output() {
         .unwrap();
     vt.write(b"\r\n2\r\n3\r\n4");
 
-    assert_eq!(first_row(&frame(&vt)), "2");
+    assert_eq!(first_row(&frame(&mut vt)), "2");
 }
 
 #[test]
@@ -811,7 +811,7 @@ fn selected_text_has_its_own_color() {
 
     select(&vt, 3, 0, 0);
 
-    let colors: Vec<_> = frame(&vt).rows[0][..2]
+    let colors: Vec<_> = frame(&mut vt).rows[0][..2]
         .iter()
         .map(|cell| (cell.foreground, cell.background))
         .collect();
@@ -831,11 +831,11 @@ fn selected_faint_text_is_not_faint() {
     )
     .unwrap();
     vt.write(b"\x1b[2ma");
-    assert!(frame(&vt).rows[0][0].faint);
+    assert!(frame(&mut vt).rows[0][0].faint);
 
     select(&vt, 3, 0, 0);
 
-    assert!(!frame(&vt).rows[0][0].faint);
+    assert!(!frame(&mut vt).rows[0][0].faint);
 }
 
 #[test]
@@ -853,10 +853,10 @@ fn wide_character_is_selected_completely() {
     vt.write("a中b".as_bytes());
 
     select(&vt, 1, 0, 1);
-    assert_eq!(selected_columns(&vt), [0, 1, 2]);
+    assert_eq!(selected_columns(&mut vt), [0, 1, 2]);
 
     select(&vt, 1, 2, 3);
-    assert_eq!(selected_columns(&vt), [1, 2, 3]);
+    assert_eq!(selected_columns(&mut vt), [1, 2, 3]);
 }
 
 #[test]
@@ -872,14 +872,14 @@ fn block_cursor_covers_a_wide_character() {
     )
     .unwrap();
     vt.write("\x1b[2 qa中".as_bytes());
-    let cursor = |vt: &Vt| {
+    let cursor = |vt: &mut Vt| {
         let cursor = frame(vt).cursor.unwrap();
         (cursor.character_column, cursor.character_width)
     };
 
     for column in [b"\x1b[2G", b"\x1b[3G"] {
         vt.write(column);
-        assert_eq!(cursor(&vt), (1, 2));
+        assert_eq!(cursor(&mut vt), (1, 2));
     }
 }
 
@@ -898,16 +898,16 @@ fn triple_click_stops_at_the_end_of_the_text() {
     vt.write(b"  hello");
 
     let mut selector = select(&vt, 3, 3, 3);
-    assert_eq!(selected_columns(&vt), [0, 1, 2, 3, 4, 5, 6]);
+    assert_eq!(selected_columns(&mut vt), [0, 1, 2, 3, 4, 5, 6]);
 
     selector.select(&vt, Select::Drag(pointer(4, 0.9))).unwrap();
-    assert_eq!(selected_columns(&vt), [0, 1, 2, 3, 4, 5, 6]);
+    assert_eq!(selected_columns(&mut vt), [0, 1, 2, 3, 4, 5, 6]);
     assert_eq!(vt.selected_text().unwrap().unwrap(), "  hello");
 }
 
 #[test]
 fn triple_click_on_an_empty_row_selects_nothing() {
-    let vt = Vt::new(
+    let mut vt = Vt::new(
         3,
         10,
         THEME,
@@ -920,7 +920,7 @@ fn triple_click_on_an_empty_row_selects_nothing() {
 
     select(&vt, 3, 0, 0);
 
-    assert_eq!(selected_columns(&vt), [0; 0]);
+    assert_eq!(selected_columns(&mut vt), [0; 0]);
 }
 
 #[test]
@@ -1172,7 +1172,7 @@ fn with_clipboard(
     (vt, replies, requests)
 }
 
-fn frame(vt: &Vt) -> Frame {
+fn frame(vt: &mut Vt) -> Frame {
     capture(vt, WAIT).unwrap().frame
 }
 
@@ -1197,7 +1197,7 @@ fn select(vt: &Vt, clicks: usize, from: u16, to: u16) -> Selector {
     selector
 }
 
-fn selected_columns(vt: &Vt) -> Vec<usize> {
+fn selected_columns(vt: &mut Vt) -> Vec<usize> {
     frame(vt).rows[0]
         .iter()
         .enumerate()
@@ -1284,7 +1284,7 @@ fn matches_are_found_in_old_output() {
     vt.find(Find::Text("needle".into()), true, true).unwrap();
     vt.find(Find::Previous, true, true).unwrap();
 
-    let frame = frame(&vt);
+    let frame = frame(&mut vt);
     assert_eq!(first_row(&frame).trim_end(), "needle");
     let matched = frame.rows[0]
         .iter()
@@ -1309,7 +1309,7 @@ fn match_is_readable_on_its_own_color() {
 
     vt.find(Find::Text("needle".into()), true, true).unwrap();
 
-    let cell = &frame(&vt).rows[0][0];
+    let cell = &frame(&mut vt).rows[0][0];
     assert_eq!(cell.background, THEME.search_match);
     assert_eq!(cell.foreground, THEME.background);
 }
@@ -1330,7 +1330,7 @@ fn letter_with_a_loose_accent_is_found_with_exact_case() {
 
     vt.find(Find::Text("a".into()), false, true).unwrap();
 
-    let row = &frame(&vt).rows[0];
+    let row = &frame(&mut vt).rows[0];
     assert_ne!(row[0].background, THEME.search_match);
     assert_eq!(row[1].background, THEME.search_match);
 }
@@ -1348,17 +1348,17 @@ fn current_match_has_its_own_color_that_moves_along() {
     )
     .unwrap();
     vt.write(b"hit\r\nhit");
-    let colors = |vt: &Vt| {
+    let colors = |vt: &mut Vt| {
         let rows = frame(vt).rows;
         [rows[0][0].background, rows[1][0].background]
     };
 
     vt.find(Find::Text("hit".into()), true, true).unwrap();
     vt.find(Find::Previous, true, true).unwrap();
-    assert_eq!(colors(&vt), [THEME.search_match, THEME.current_match]);
+    assert_eq!(colors(&mut vt), [THEME.search_match, THEME.current_match]);
 
     vt.find(Find::Previous, true, true).unwrap();
-    assert_eq!(colors(&vt), [THEME.current_match, THEME.search_match]);
+    assert_eq!(colors(&mut vt), [THEME.current_match, THEME.search_match]);
 }
 
 fn after_a_very_long_line(output: &str) -> Vt {
@@ -1417,4 +1417,116 @@ fn very_long_marked_link_is_read_only_where_it_is_visible() {
     assert_eq!(link.address, "https://example.com");
     assert_eq!(link.cells.len(), 3 * 80);
     assert_eq!(cells_read(&vt, 1, 5), Some(3 * 80));
+}
+
+fn searched(output: &str) -> Vt {
+    let mut vt = Vt::new(
+        3,
+        20,
+        THEME,
+        SCROLLBACK,
+        channel().0,
+        no_clipboard(),
+        no_alerts(),
+    )
+    .unwrap();
+    vt.write(output.as_bytes());
+    vt
+}
+
+// A letter per cell of the first rows: `m` marked, `c` the current match, `.` neither.
+fn marks(vt: &mut Vt, rows: usize) -> Vec<String> {
+    frame(vt).rows[..rows]
+        .iter()
+        .map(|row| {
+            row[..6]
+                .iter()
+                .map(|cell| match cell.background {
+                    color if color == THEME.search_match => 'm',
+                    color if color == THEME.current_match => 'c',
+                    _ => '.',
+                })
+                .collect()
+        })
+        .collect()
+}
+
+#[test]
+fn letters_with_an_accent_are_found_in_either_case() {
+    for (output, text) in [
+        ("CAFÉ", "café"),
+        ("café", "CAFÉ"),
+        ("ΟΔΟΣ", "οδος"),
+        ("МИР", "мир"),
+    ] {
+        let mut vt = searched(output);
+
+        vt.find(Find::Text(text.into()), true, true).unwrap();
+
+        let length = text.chars().count();
+        let expected = "m".repeat(length) + &".".repeat(6 - length);
+        assert_eq!(marks(&mut vt, 1), [expected], "{text} in {output}");
+    }
+}
+
+#[test]
+fn letters_with_an_accent_keep_their_case_when_it_counts() {
+    let mut vt = searched("CAFÉ\r\ncafé");
+
+    vt.find(Find::Text("café".into()), false, true).unwrap();
+
+    assert_eq!(marks(&mut vt, 2), ["......", "mmmm.."]);
+}
+
+#[test]
+fn letter_without_the_accent_does_not_find_the_one_with_it() {
+    let mut vt = searched("café CAFÉ");
+
+    vt.find(Find::Text("cafe".into()), true, true).unwrap();
+
+    assert_eq!(
+        frame(&mut vt).rows[0],
+        frame(&mut searched("café CAFÉ")).rows[0]
+    );
+}
+
+#[test]
+fn search_steps_through_every_spelling_from_new_to_old() {
+    let mut vt = searched("CAFÉ\r\ncafé\r\nCafÉ");
+    vt.find(Find::Text("café".into()), true, true).unwrap();
+    let mut step = |find| {
+        vt.find(find, true, true).unwrap();
+        marks(&mut vt, 3).join(" ")
+    };
+
+    let newest = "mmmm.. mmmm.. cccc..";
+    let middle = "mmmm.. cccc.. mmmm..";
+    let oldest = "cccc.. mmmm.. mmmm..";
+    assert_eq!(step(Find::Previous), newest);
+    assert_eq!(step(Find::Previous), middle);
+    assert_eq!(step(Find::Previous), oldest);
+    assert_eq!(step(Find::Previous), newest);
+    assert_eq!(step(Find::Next), oldest);
+    assert_eq!(step(Find::Next), middle);
+}
+
+#[test]
+fn spelling_that_is_printed_during_the_search_is_found() {
+    let mut vt = searched("café\r\n");
+    vt.find(Find::Text("café".into()), true, true).unwrap();
+    assert_eq!(marks(&mut vt, 2), ["mmmm..", "......"]);
+
+    vt.write("CAFÉ".as_bytes());
+
+    assert_eq!(marks(&mut vt, 2), ["mmmm..", "mmmm.."]);
+}
+
+#[test]
+fn other_spelling_in_old_output_is_scrolled_to() {
+    let mut vt = searched("CAFÉ\r\n2\r\n3\r\n4\r\n5");
+    vt.find(Find::Text("café".into()), true, true).unwrap();
+
+    vt.find(Find::Previous, true, true).unwrap();
+
+    assert_eq!(marks(&mut vt, 1), ["cccc.."]);
 }
