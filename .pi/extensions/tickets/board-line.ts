@@ -33,9 +33,10 @@ function ownLine(facts: LineFacts, ticket: CardTicket): string | undefined {
 
 /** What is in dev waits for the pull request to main, and that one for the merge of the open one. A feature waits for its tickets. */
 function waitsOn({ tickets }: LineFacts, ticket: CardTicket): CardTicket[] {
-	if (ticket.built) return tickets.filter(({ status }) => status === "Review");
 	const first = ticket.isFeature ? tickets.filter((other) => other.feature === ticket.number).map(({ number }) => number) : waitsForFirst(ticket);
-	return tickets.filter(({ number }) => first.includes(number) && !isInDev(number, tickets));
+	const notInDev = tickets.filter(({ number }) => first.includes(number) && !isInDev(number, tickets));
+	const isAllInDev = ticket.built || (ticket.isFeature && !notInDev.length);
+	return isAllInDev ? tickets.filter(({ status }) => status === "Review") : notInDev;
 }
 
 function withoutWait({ built, isFeature, status }: CardTicket): string {

@@ -3097,6 +3097,15 @@ test("a feature, what waits for it and what is in dev name what holds them", () 
 	assert.equal(linesOnBoard(lineFacts([...tickets, onBoard(5, "Review", { built: true })]))[3], "Waits for #5: You: merge its pull request");
 });
 
+test("a feature with everything in dev names the pull request that the user has to merge", () => {
+	const feature = onBoard(10, "Building", { isFeature: true });
+	const inDev = onBoard(1, "Checking", { feature: 10, built: true });
+	const lineOfFeature = (...tickets: CardTicket[]) => linesOnBoard(lineFacts([feature, ...tickets]))[0];
+	assert.equal(lineOfFeature(inDev), "In dev, waits for its pull request to main");
+	assert.equal(lineOfFeature({ ...inDev, status: "Review" }), "Waits for #1: You: merge its pull request");
+	assert.equal(lineOfFeature(inDev, onBoard(3, "Review", { built: true })), "Waits for #3: You: merge its pull request");
+});
+
 test("two tickets that wait for each other still get a line", () => {
 	const tickets = [onBoard(1, "Approved", { blockers: [2] }), onBoard(2, "Approved", { blockers: [1] })];
 	assert.equal(linesOnBoard(lineFacts(tickets))[0], "Waits for #2: Waits for a free builder");
