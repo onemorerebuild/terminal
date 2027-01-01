@@ -8,16 +8,16 @@ import { test, type TestContext } from "node:test";
 import { stopCommands, stopped } from "./commands.ts";
 import { changedBy, featureTree, keep, putIn, startOfTicket, takeOut, wrongWork } from "./branches.ts";
 import { command, commentOf } from "./github.ts";
-import { ALL_CHANGES, handoverText, wrongHandover, columnId, commentsText, ticketFile, deliveryOf, nextJobs, explain, featureText, fill, folderName, line, list, mayStart, orderChanges, readNews, readTemplate, section, toApprove, toBuild, toDeliver, toRefine, wrongClose, hasQuestion, type Ticket, wrongBody, wrongDelivery, wrongFound, wrongNew, wrongOrder, wrongParts, wrongTitle, wrongToBuild, wrongUpdate, hasText, refused, resultWithoutReview, wrongBack, wrongPlace, wrongToPlan, wrongWaits, ticketOfFinding, wrongResult, isSerious, type Finding, withAnswer, wrongAnswer, hasWorkForChain, wrongCommit, type Commit } from "./rules.ts";
+import { ALL_CHANGES, handoverText, wrongHandover, columnId, commentsText, ticketFile, deliveryOf, nextJobs, explain, featureText, fill, folderName, line, list, mayStart, orderChanges, readNews, readTemplate, section, toApprove, toBuild, toDeliver, toRefine, wrongClose, hasQuestion, type Ticket, wrongBody, wrongDelivery, wrongFound, wrongNew, wrongOrder, wrongParts, wrongTitle, wrongToBuild, wrongUpdate, hasText, refused, resultWithoutReview, wrongBack, wrongPlace, wrongKeptText, wrongToKeep, wrongToPlan, wrongWaits, ticketOfFinding, wrongResult, isSerious, type Finding, withAnswer, wrongAnswer, hasWorkForChain, wrongCommit, type Commit } from "./rules.ts";
 import { startHost } from "./host.ts";
 import { buildAndReview, builderPrompt, buildUntilRight, featureReviewPrompt, newLoop, reviewPrompt, unreliableTests, useAnswer, waitFor, type Loop } from "./loop.ts";
 import { answerOf, mistakesIn, testsIn, type Answer, type RedAnswer, type Waiting } from "./ci.ts";
-import { addFindings, addLine, addScriptLine, closedQuestions, gitStatus, linesOf, openQuestions, readLog, showLines, type Draft, type Source } from "./progress.ts";
+import { addFindings, addLine, addScriptLine, closedQuestions, giveAtStart, gitStatus, linesOf, openQuestions, readLog, showLines, type Draft, type Source } from "./progress.ts";
 import { agentArgs, BUILD_PROMPT, readNamedProfile, readProfile, toolProblemIn, withSkills, wrongTools } from "./profiles.ts";
-import { addAgain, changeQueue, finish, offer, put, putRefused, readQueue, settle, startRound, takeFirst, withTickets, type Moment, type Queue } from "./queue.ts";
+import { addAgain, changeQueue, finish, offer, passedOver, put, putRefused, readQueue, rememberLookedAt, settle, startKeeping, startRound, takeFirst, withTickets, type Moment, type Queue } from "./queue.ts";
 import { keepBusy, oneAtATime, runRound, startAgainOnce } from "./schedule.ts";
 import { logNewPart, messageWithCall, startAfter, type Entry, type Followed } from "./session-log.ts";
-import { logMinutes, logModel, agentsAtOnce, difficultyModels, difficultyNames, featureReviewModel, featureTemplate, pullRequestTemplate, redBeforeNewBuilder, queueTimes, refineAfterMinutes, ticketTemplate, oneHigher } from "./templates.ts";
+import { agentsAtOnce, difficultyModels, difficultyNames, featureReviewModel, featureTemplate, keeperLimits, logMinutes, logModel, pullRequestTemplate, redBeforeNewBuilder, queueTimes, refineAfterMinutes, ticketTemplate, oneHigher } from "./templates.ts";
 import { noteUnreliable, type Bug } from "./unreliable.ts";
 
 test("a good text is not refused", () => {
@@ -679,7 +679,7 @@ test("work with the same name runs one after another, also after one that fails"
 	assert.deepEqual(order, ["start a", "start c", "end c", "end a", "start b", "end b"]);
 });
 
-const profileText = (name: string) => `---\nname: ${name}\ntools: read, bash\nskills:\n---\nI am the ${name}.\n`;
+const profileText = (name: string) => `---\nname: ${name}\ntools: read, bash\nskills:\nstarts_with:\n---\nI am the ${name}.\n`;
 
 function team(context: TestContext, files: Record<string, string> = {}) {
 	const root = fs.mkdtempSync(path.join(os.tmpdir(), "tickets-"));
@@ -700,7 +700,7 @@ function team(context: TestContext, files: Record<string, string> = {}) {
 
 test("a profile is read, and the text for everyone comes first", (context) => {
 	assert.deepEqual(readProfile(team(context), "build"), {
-		name: "builder", tools: ["read", "bash"], skills: [], text: "For everyone.\n\nI am the builder.",
+		name: "builder", tools: ["read", "bash"], skills: [], startsWith: [], text: "For everyone.\n\nI am the builder.",
 	});
 });
 
@@ -711,9 +711,10 @@ test("another profile in the settings does the step", (context) => {
 
 test("a missing part, and an unknown skill, are an error that names it", (context) => {
 	const refused = (file: string, reason: RegExp) => assert.throws(() => readProfile(team(context, { "profiles/builder.md": file }), "build"), reason);
-	for (const part of ["name", "tools", "skills"]) refused(profileText("builder").replace(new RegExp(`^${part}:.*\n`, "m"), ""), new RegExp(`has no ${part}`));
+	for (const part of ["name", "tools", "skills", "starts_with"]) refused(profileText("builder").replace(new RegExp(`^${part}:.*\n`, "m"), ""), new RegExp(`has no ${part}`));
 	refused(profileText("builder").replace("I am the builder.", ""), /has no text/);
 	refused(profileText("builder").replace("skills:", "skills: tmux"), /the skill tmux/);
+	refused(profileText("builder").replace("starts_with:", "starts_with: status"), /the kind status/);
 	assert.throws(() => readProfile(team(context), "review"), /step review/);
 	assert.throws(() => readProfile(team(context, { "settings.json": '{"steps":{"build":"ghost"}}' }), "build"), /ghost\.md/);
 });
@@ -1243,7 +1244,7 @@ test("with --plain the tools and the model of the user stay, and nothing takes f
 });
 
 const queueWith = (...news: [Parameters<typeof put>[1]["kind"], string, number, number[]?][]) => {
-	const queue: Queue = { items: [], lastId: 0, inNext: [], addedAt: 0, given: [], refused: [] };
+	const queue: Queue = { items: [], lastId: 0, inNext: [], addedAt: 0, given: [], refused: [], lookedAt: {}, givenToKeeper: {} };
 	for (const [kind, text, minute, tickets] of news) put(queue, { kind, text, tickets }, minute * MINUTE);
 	return queue;
 };
@@ -1394,6 +1395,7 @@ test("only a ticket that is not approved is closed as a double, and the other on
 	assert.match(wrongClose(1, 1, tickets)!, /itself/);
 	assert.match(wrongClose(3, 1, tickets)!, /Building/);
 	assert.match(wrongClose(1, 9, tickets)!, /#9 is not open/);
+	assert.match(wrongClose(1, undefined as never, tickets)!, /not open/);
 });
 
 test("with two windows and after a restart nothing is lost or told twice", (context) => {
@@ -1426,6 +1428,134 @@ test("what waits comes in the window where the user talked last", () => {
 	queue.talked = { at: 0, window: 2 };
 	assert.equal(offer(queue, moment(5)), undefined);
 	assert.equal(offer(queue, moment(5, { window: 2 }))?.text, "one");
+});
+
+const KEEPER = `# Your work
+
+You look after Ideas and Backlog, so that nothing good gets lost and the user
+does not have to dig.
+
+You put together what is the same. Everything that was asked in both is in what
+is left, and the old ticket is closed with the number of the new one. When you
+doubt if it is the same, you leave them apart.
+
+You make a text clearer, and never change what it asks. The own words of the
+user stay when they say something the summary does not.
+
+What matters most goes to the top: first what goes wrong in normal use, then
+what the user asked for, then the rest. An old idea is not less because it is
+old.
+
+What to do next, and what to throw away, is for the user. You propose it, with
+one reason. A few good proposals are worth more than a list.
+
+# What happens around you
+
+You do not run often: when there is nearly nothing left to do, when more than 20
+tickets were not looked at yet, or when the user asks. What reviewers and
+builders find lands with you by itself. Your proposals reach the user through
+the host, after everything that is more urgent. The refiner works out what the
+user picks, so you do not.`;
+
+test("the keeper is a profile with the text of its ticket, after the part for everyone", () => {
+	const root = path.resolve(import.meta.dirname, "../../..");
+	const everyone = fs.readFileSync(path.join(root, ".pi/team/profiles/everyone.md"), "utf8").trim();
+	const profile = readNamedProfile(root, "keeper");
+	assert.equal(profile.text, `${everyone}\n\n${KEEPER}`);
+	assert.equal(profile.model, "anthropic/claude-sonnet-5-6:medium");
+	assert.deepEqual(profile.skills, ["tidy-ideas"]);
+});
+
+test("the keeper has no tool that moves a ticket to Next, it can only propose that", async (context) => {
+	const keeper = await toolsOfRole(context, { TICKET_ROLE: "keep" });
+	const { tools } = readNamedProfile(path.resolve(import.meta.dirname, "../../.."), "keeper");
+	assert.deepEqual([...keeper].sort(), ["ticket_close", "ticket_list", "ticket_place", "ticket_propose", "ticket_read", "ticket_text"]);
+	assert.deepEqual([...tools].sort(), ["read", "grep", "find", "ls", ...keeper].sort());
+});
+
+test("the keeper only changes a ticket in Ideas or Backlog", () => {
+	const columns = ["Ideas", "Backlog", "Next", "Refined", "Approved", "Building", "Testing"];
+	const tickets = columns.map((status, index) => ({ number: index + 1, status }));
+	assert.equal(wrongToKeep([1, 2], tickets), undefined);
+	for (const { number, status } of tickets.slice(2)) assert.match(wrongToKeep([1, number], tickets)!, new RegExp(`#${number} is in ${status}`));
+	assert.match(wrongToKeep([9], tickets)!, /#9 is not open/);
+});
+
+test("the keeper can write a long text for two tickets that become one, but not an empty or personal one", () => {
+	assert.equal(wrongKeptText("word ".repeat(2000)), undefined);
+	assert.match(wrongKeptText(" ")!, /empty/);
+	assert.match(wrongKeptText(`See ${homePath}/notes.`)!, /home folder/);
+});
+
+const LIMITS = { nearlyEmpty: 3, notLookedAt: 20 };
+const ideas = (count: number, status = "Ideas") => Array.from({ length: count }, (_none, index) => ({ number: index + 1, status, body: `idea ${index + 1}` }));
+const ahead = (...columns: string[]) => columns.map((status, index) => ({ number: 100 + index, status, body: "work" }));
+const keeps = (queue: Queue, tickets: ReturnType<typeof ideas>, { isRunning = false, isAsked = false } = {}) => startKeeping(queue, tickets, LIMITS, { isRunning, isAsked });
+const lookAt = (queue: Queue, tickets: ReturnType<typeof ideas>) => tickets.forEach(({ number, body }) => rememberLookedAt(queue, number, body));
+
+test("a round of the keeper starts when fewer than 3 tickets are ahead", () => {
+	assert.equal(keeps(queueWith(), [...ideas(1), ...ahead("Next", "Refined", "Approved")]), false);
+	assert.equal(keeps(queueWith(), [...ideas(1), ...ahead("Next", "Approved", "Building", "Testing")]), true);
+});
+
+test("a round of the keeper starts when more than 20 tickets were not looked at", () => {
+	const busy = ahead("Next", "Refined", "Approved");
+	assert.equal(keeps(queueWith(), [...ideas(20), ...busy]), false);
+	assert.equal(keeps(queueWith(), [...ideas(21, "Backlog"), ...busy]), true);
+	const queue = queueWith();
+	lookAt(queue, ideas(1));
+	assert.equal(keeps(queue, [...ideas(21), ...busy]), false);
+});
+
+test("a round of the keeper starts when the user asks, also with nothing new", () => {
+	const queue = queueWith();
+	const tickets = [...ideas(1), ...ahead("Next", "Refined", "Approved")];
+	lookAt(queue, ideas(1));
+	assert.equal(keeps(queue, tickets), false);
+	assert.equal(keeps(queue, tickets, { isAsked: true }), true);
+});
+
+test("being nearly empty starts no round without something new, a text that changed is new", () => {
+	const queue = queueWith();
+	lookAt(queue, ideas(2));
+	assert.equal(keeps(queue, ideas(2)), false);
+	const changed = ideas(2).map((ticket) => (ticket.number === 2 ? { ...ticket, body: "more" } : ticket));
+	assert.equal(keeps(queue, changed), true);
+	lookAt(queue, changed);
+	assert.equal(keeps(queue, changed), false);
+	assert.equal(keeps(queue, [...changed, { number: 3, status: "Ideas", body: "new" }]), true);
+});
+
+test("one round of the keeper at a time, also with two windows and when it stopped halfway", (context) => {
+	const folder = fs.mkdtempSync(path.join(os.tmpdir(), "tickets-"));
+	context.after(() => fs.rmSync(folder, { recursive: true }));
+	const look = (tickets: ReturnType<typeof ideas>, how = {}) => changeQueue(path.join(folder, "queue.json"), (queue) => keeps(queue, tickets, how));
+	assert.equal(look(ideas(1), { isRunning: true, isAsked: true }), false);
+	assert.equal(look(ideas(1), { isRunning: true }), false);
+	assert.equal(look(ideas(1)), true);
+	assert.equal(look(ideas(1)), false);
+	assert.equal(look(ideas(2)), true);
+});
+
+test("a round of the keeper is ready when it looked at everything that was there", () => {
+	const queue = queueWith();
+	const before = ideas(4);
+	lookAt(queue, before.slice(0, 1));
+	// The user changed 3 and moved 4 meanwhile, and 5 is new.
+	const after = [before[0], before[1], { ...before[2], body: "more" }, { ...before[3], status: "Next" }, { number: 5, status: "Ideas", body: "new" }];
+	assert.deepEqual(passedOver(queue, before, after), [2]);
+	lookAt(queue, [before[1]]);
+	assert.deepEqual(passedOver(queue, before, after), []);
+});
+
+test("when the keeper starts is a setting", () => {
+	assert.deepEqual(keeperLimits(path.resolve(import.meta.dirname, "../../..")), LIMITS);
+});
+
+test("a proposal waits until its ticket is moved or closed", () => {
+	const queue = queueWith(["proposal", "waits", 0, [1]], ["proposal", "moved", 0, [2]], ["proposal", "closed", 0, [3]]);
+	settle(queue, [approved(1, [], { status: "Ideas" }), approved(2, [], { status: "Next" })], () => false, MINUTE);
+	assert.deepEqual(queue.items.map(({ text }) => text), ["waits"]);
 });
 
 const source: Source = {
@@ -1690,7 +1820,7 @@ test("the last part is done when pi is gone, also when it was killed", async (co
 });
 
 test("the session of every agent is followed for the log", async (context) => {
-	for (const role of ["build", "review", "feature", "refine", "plan", "research"]) {
+	for (const role of ["build", "review", "feature", "refine", "plan", "keep", "research"]) {
 		const { events } = await startRole(context, { TICKET: "1", TICKET_ROLE: role });
 		for (const event of ["session_start", "session_shutdown"]) assert.ok(events.includes(event), `${role} ${event}`);
 	}
@@ -1699,6 +1829,63 @@ test("the session of every agent is followed for the log", async (context) => {
 test("how often the log is written and by which model are settings", () => {
 	assert.equal(logMinutes(project), 5);
 	assert.equal(logModel(project), "anthropic/claude-haiku-5-5:low");
+});
+
+/** What an agent with this profile gets with its first turn, in a session that has these entries. */
+async function givenAtStart(log: string, profile: string, ticket?: number, ...entries: string[]): Promise<string | undefined> {
+	let start!: (event: object, ctx: object) => Promise<{ message: { content: string } } | undefined>;
+	const { startsWith } = readNamedProfile(path.resolve(import.meta.dirname, "../../.."), profile);
+	giveAtStart({ on: (_event: string, handler: typeof start) => (start = handler) } as any, log, () => startsWith, ticket);
+	const given = await start({}, { sessionManager: { getEntries: () => entries.map((type) => ({ type })) } });
+	return given?.message.content;
+}
+
+function logOfTwoTickets(context: TestContext): string {
+	const log = newLog(context);
+	for (const ticket of [1, 2])
+		for (const kind of ["decided", "chosen", "found", "question"])
+			addLine(log, { ...draft, ticket, kind, words: `${kind} of ${ticket}`, ...(kind === "decided" && { quote: "Use tabs" }) }, source);
+	return log;
+}
+
+const linesGiven = (text?: string) => text!.split("\n").slice(1);
+
+test("an agent gets only the kinds of its profile, and with a ticket only the lines of that ticket", async (context) => {
+	const log = logOfTwoTickets(context);
+	for (const profile of ["builder", "reviewer"])
+		assert.deepEqual(linesGiven(await givenAtStart(log, profile, 2)), ["5. #2 decided: decided of 2", "6. #2 chosen: chosen of 2"]);
+	assert.deepEqual(linesGiven(await givenAtStart(log, "host")), ["4. #1 question: question of 1", "8. #2 question: question of 2"]);
+});
+
+test("the first line tells to ask for the rest, and that the text of the ticket goes first", async (context) => {
+	const [first] = (await givenAtStart(logOfTwoTickets(context), "builder", 1))!.split("\n");
+	assert.match(first, /text of a ticket goes before.*ticket_log_read/);
+});
+
+test("what an agent gets from the log at its start does not go in the log again", async (context) => {
+	const { grow, look, asked, progress } = followed(context, [lineOf({ quote: "chosen of 2" })], { ticket: 2 });
+	for (const kind of ["chosen", "question"]) addLine(progress, { ...draft, ticket: 2, kind, words: `${kind} of 2` }, { ...source, session: "s0" });
+	let start!: (event: object, ctx: object) => Promise<{ message: object }>;
+	giveAtStart({ on: (_event: string, handler: typeof start) => (start = handler) } as any, progress, () => ["chosen"], 2);
+	const { message } = await start({}, { sessionManager: { getEntries: () => [] } });
+	grow({ type: "custom_message", id: "a", ...message }, said("b", "user", text("Build it.")));
+	await look();
+	assert.ok(asked[0].includes("Build it.") && !asked[0].includes("chosen of 2"));
+	assert.equal(readLog(progress).length, 2);
+});
+
+test("what is closed is not given", async (context) => {
+	const log = logOfTwoTickets(context);
+	addLine(log, { ...draft, ticket: 2, closes: 4 }, source);
+	assert.deepEqual(linesGiven(await givenAtStart(log, "host")), ["8. #2 question: question of 2"]);
+});
+
+test("without open lines nothing is added, and a session that goes on gets nothing again", async (context) => {
+	assert.equal(await givenAtStart(newLog(context), "host"), undefined);
+	const log = logOfTwoTickets(context);
+	assert.equal(await givenAtStart(log, "builder", 3), undefined);
+	assert.equal(await givenAtStart(log, "planner"), undefined);
+	assert.equal(await givenAtStart(log, "host", undefined, "message"), undefined);
 });
 
 test("git is asked where a ticket is, at that moment", async (context) => {
@@ -2350,7 +2537,7 @@ test("what only looks like one of these is not stopped", () => {
 
 test("every agent of the ticket tools is stopped, the session of the user is not", async (context) => {
 	const push = { toolName: "bash", input: { command: "git push" } };
-	for (const role of ["build", "review", "feature", "refine", "plan", "research"])
+	for (const role of ["build", "review", "feature", "refine", "plan", "keep", "research"])
 		assert.ok((await callsOfRole(context, { TICKET: "1", TICKET_ROLE: role }, push)).includes(insteadOfPush), role);
 	assert.ok(!(await callsOfRole(context, {}, push)).includes(insteadOfPush));
 });

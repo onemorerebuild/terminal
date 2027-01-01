@@ -6,6 +6,8 @@ export type Status = (typeof STATUSES)[number];
 /** Where a new ticket can start. */
 export const FOR_LATER = ["Ideas", "Backlog"] as const;
 
+export const isForLater = ({ status }: Pick<Ticket, "status">) => FOR_LATER.some((column) => column === status);
+
 export const LABELS = ["pty", "vt", "window", "settings", "core", "tools", "docs"] as const;
 
 export type Ticket = { number: number; title: string; status: string; label: string; type: string; author: string; difficulty?: string; hasText: boolean; blockers: number[]; feature?: number; featureBlockers?: number[]; isFeature?: boolean; built?: boolean; atCi?: boolean } & FeatureState;
@@ -424,6 +426,24 @@ export function wrongToPlan(number: number, tickets: Pick<Ticket, "number" | "st
 	if (BEING_BUILT.includes(ticket.status)) return `#${number} is in ${ticket.status}, it is not changed anymore.`;
 }
 
+/** The keeper only looks after what is for later. */
+export function wrongToKeep(numbers: number[], tickets: Pick<Ticket, "number" | "status">[]): string | undefined {
+	for (const number of numbers) {
+		const ticket = tickets.find((ticket) => ticket.number === number);
+		if (!ticket) return `#${number} is not open.`;
+		if (!isForLater(ticket)) return `#${number} is in ${ticket.status}, only a ticket in ${FOR_LATER.join(" or ")} can be changed.`;
+	}
+}
+
+/** Without a limit, because two tickets that become one keep everything that was asked. */
+export const wrongKeptText = (text: string) => (text.trim() ? personal(text) : "The text is empty.");
+
+export const PLACES_TO_PROPOSE = ["Next", "away"] as const;
+
+/** The host has no tool for it either, so it says who does it. */
+export const proposalText = (number: number, title: string, to: (typeof PLACES_TO_PROPOSE)[number], reason: string) =>
+	`The keeper proposes: #${number} "${title}" ${to === "Next" ? "to Next" : "away"}. ${reason.trim()} Ask the user, who moves or closes it on the board.`;
+
 export function wrongWaits(number: number, waitsFor: number[], tickets: (Placed & Pick<Ticket, "status">)[]): string | undefined {
 	const feature = tickets.find((ticket) => ticket.number === number)?.feature;
 	return wrongToPlan(number, tickets) ?? wrongOrder(number, waitsFor, feature, tickets);
@@ -483,7 +503,6 @@ function tree(tickets: Ticket[], us: string, isShown: (ticket: Ticket) => boolea
 /** What is for later is only counted, unless it is asked for. */
 export function list(tickets: Ticket[], us: string, status?: string): string {
 	if (status) return tree(tickets, us, (ticket) => ticket.status === status).join("\n") || "No tickets.";
-	const isForLater = (ticket: Ticket) => FOR_LATER.some((column) => column === ticket.status);
 	const count = FOR_LATER.map((column) => `${column}: ${tickets.filter((ticket) => ticket.status === column).length}`).join(", ");
 	return [...tree(tickets, us, (ticket) => !isForLater(ticket)), count].join("\n");
 }

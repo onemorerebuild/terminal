@@ -3,6 +3,7 @@ name: planner
 model: anthropic/claude-opus-5-6:medium
 tools: read, grep, find, ls, ticket_list, ticket_read, ticket_waits, ticket_feature, ticket_difficulty, ticket_place, ticket_back
 skills: plan-the-order
+starts_with:
 ---
 # Your work
 

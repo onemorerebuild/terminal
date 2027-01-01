@@ -1,6 +1,7 @@
 // The progress log. Lines are only added, so the number of a line stays its name.
 import * as fs from "node:fs";
 import * as path from "node:path";
+import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { command } from "./github.ts";
 import type { Finding } from "./rules.ts";
 
@@ -108,6 +109,26 @@ export function showLines(lines: NumberedLine[]): string {
 			.filter(Boolean)
 			.join(" ");
 	return lines.map(show).join("\n") || "No lines.";
+}
+
+function startText(lines: NumberedLine[], kinds: Line["kind"][], ticket?: number): string | undefined {
+	const open = (ticket === undefined ? lines : linesOf(lines, ticket)).filter((line) => kinds.includes(line.kind) && line.closedBy === undefined);
+	if (!open.length) return;
+	const head = "Open for you in the progress log. The text of a ticket goes before a line here, ask for the rest with ticket_log_read.";
+	// Without who said what: an agent does not get the conversation with the user.
+	return [head, ...open.map(({ number, ticket, kind, words }) => `${number}. #${ticket} ${kind}: ${words}`)].join("\n");
+}
+
+/** The kind of message in a session that has lines of the log. */
+export const FROM_LOG = "log";
+
+/** With the first turn of a session. `kinds` are those of its profile. */
+export function giveAtStart(pi: ExtensionAPI, file: string, kinds: () => Line["kind"][], ticket?: number): void {
+	pi.on("before_agent_start", async (_event, ctx) => {
+		if (ctx.sessionManager.getEntries().some((entry) => entry.type === "message")) return;
+		const content = startText(readLog(file), kinds(), ticket);
+		if (content) return { message: { customType: FROM_LOG, content, display: false } };
+	});
 }
 
 /** What git knows about a ticket now: its branches, and where its last commit is. */

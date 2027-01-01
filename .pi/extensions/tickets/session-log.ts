@@ -2,12 +2,12 @@
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { take } from "./github.ts";
-import { addLine, type Draft, type Message, openQuestions, readLog, showLines, type Source } from "./progress.ts";
+import { addLine, type Draft, FROM_LOG, type Message, openQuestions, readLog, showLines, type Source } from "./progress.ts";
 
 type Part = { type: string; text?: string; id?: string; name?: string; arguments?: Record<string, unknown> };
 type Content = string | Part[];
 /** An entry of a session of pi, with only what is used here. */
-export type Entry = { type: string; id: string; content?: Content; message?: { role: string; content?: Content } };
+export type Entry = { type: string; id: string; customType?: string; content?: Content; message?: { role: string; content?: Content } };
 
 const textOf = (content: Content) => (typeof content === "string" ? content : content.flatMap((part) => (part.type === "text" ? part.text : [])).join("\n"));
 
@@ -18,9 +18,9 @@ export const messagesOf = (entries: Entry[]): Message[] =>
 export const messageWithCall = (entries: Entry[], call: string): string | undefined =>
 	entries.find(({ message }) => Array.isArray(message?.content) && message.content.some(({ type, id }) => type === "toolCall" && id === call))?.id;
 
-/** What an extension put in the conversation, such as the handover of a researcher. */
+/** What an extension put in the conversation, such as the handover of a researcher. What came from the log is in it already. */
 const addedByScripts = (entries: Entry[]): Message[] =>
-	entries.flatMap(({ type, id, content }) => (type === "custom_message" ? { id, role: "script", text: textOf(content!) } : []));
+	entries.flatMap(({ type, id, customType, content }) => (type === "custom_message" && customType !== FROM_LOG ? { id, role: "script", text: textOf(content!) } : []));
 
 const LONG = 500;
 /** The result of a command is mostly at its end. */
