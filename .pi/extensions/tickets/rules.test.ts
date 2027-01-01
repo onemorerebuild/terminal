@@ -6,7 +6,7 @@ import * as os from "node:os";
 import * as path from "node:path";
 import { describe, test, type TestContext } from "node:test";
 import { stopCommands, stopped } from "./commands.ts";
-import { playBoard, type Played } from "./chain-in-test.ts";
+import { playBoard, startsRun, type Played } from "./chain-in-test.ts";
 import { columnNow, moveAgain, moveOrLater, type Board, type Refused } from "./columns.ts";
 import { changedBy, featureTree, keep, putIn, startOfTicket, takeOut, wrongWork } from "./branches.ts";
 import { command } from "./github.ts";
@@ -15,7 +15,7 @@ import { ALL_CHANGES, approvalText, firstSentence, reviewText, BEING_BUILT, hand
 import { startHost } from "./host.ts";
 import { isNewComment, kindIn, newsForHost, readComments, refineComments, rewrite, sortComments, takeComments, toRefineFor, toSort, whoAnswers, type CommentKind, type Taken, type Written } from "./comments.ts";
 import { buildAndReview, builderPrompt, buildUntilRight, featureReviewPrompt, newLoop, reviewPrompt, unreliableTests, useAnswer, waitFor, type Loop } from "./loop.ts";
-import { answerOf, mistakesIn, testsIn, type Answer, type RedAnswer, type Waiting } from "./ci.ts";
+import { answerOf, branchForCi, eventOfCi, mistakesIn, testsIn, type Answer, type RedAnswer, type Waiting } from "./ci.ts";
 import { addFindings, addLine, addProposal, addScriptLine, closedQuestions, decisions, giveAtStart, gitStatus, linesOf, openQuestions, readLog, showLines, type Draft, type Source } from "./progress.ts";
 import { agentArgs, BUILD_PROMPT, readNamedProfile, readProfile, toolProblemIn, withSkills, wrongTools } from "./profiles.ts";
 import { addAgain, changeQueue, finish, offer, passedOver, put, putRefused, questionAnswered, readQueue, rememberLookedAt, settle, startKeeping, startRound, takeFirst, withTickets, type Moment, type Queue } from "./queue.ts";
@@ -2170,6 +2170,17 @@ test("how often CI is red before a new builder is a setting", () => {
 	assert.equal(redBeforeNewBuilder(project), 3);
 });
 
+test("test.yml starts each run that is waited for", () => {
+	for (const branch of ["ticket/1-a", "ticket/1-a-start", "feature/10-splits", "feature/10-splits-start"])
+		for (const hasPullRequest of [true, false]) {
+			const tested = branchForCi(branch, hasPullRequest);
+			// A pull request is to main, a push is of the branch itself.
+			const event = eventOfCi(tested);
+			assert.ok(startsRun(event, event === "push" ? tested : "main"), `${event} of ${tested}`);
+		}
+	assert.equal(startsRun("push", "feature/10-splits"), false);
+});
+
 const ciOf = (conclusion: string, log = "", attempt = 1, status = "completed") => ({
 	runOf: async () => ({ databaseId: 7, status, conclusion, attempt }),
 	logOf: async () => log,
@@ -3201,5 +3212,18 @@ describe("a pull request that collides with main", { concurrency: true }, () => 
 		assert.equal(await board.builds(10), 2);
 		assert.deepEqual(ready(board.told()), ["Ready to review: Work 10\nhttps://example.com/pull/10\nThere is nothing to try."]);
 		assert.equal(board.columnOf(10), "Review");
+		assert.ok(board.waitedFor().includes("pull_request feature/10-work-10"));
+		assert.ok(!board.waitedFor().includes("push ticket/feature-10-work-10"));
 	});
+
+	for (const [does, when] of [["closes", "is not open"], ["main moves", "collides again"]])
+		test(`of a feature goes on when its pull request ${when}, so that it starts no test`, async (context) => {
+			const issues = [played(10, { isFeature: true }), played(1, { feature: 10 })];
+			const script = { "mergeable-10": ["CONFLICTING"], "build-10": [does] };
+			const board = await playBoard(newFolder(context), issues, { 10: "Building", 1: "Approved" }, STATUSES, script);
+			await board.run();
+			assert.ok(board.waitedFor().includes("push ticket/feature-10-work-10"));
+			assert.ok(!(await board.branchesOnOrigin()).includes("ticket/feature-10-work-10"));
+			assert.equal(board.columnOf(10), "Review");
+		});
 });

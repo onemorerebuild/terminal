@@ -18,6 +18,16 @@ export type Waiting = {
 	before?: { waiting: Waiting; answer: RedAnswer };
 };
 
+/** `test.yml` starts nothing at the push of a feature, only for its pull request. */
+export const eventOfCi = (branch: string) => (branch.startsWith("feature/") ? "pull_request" : "push");
+
+/** The branch to push so that a test starts. A feature whose pull request gets none is tested beside it. */
+export const branchForCi = (branch: string, isTestedByPullRequest: boolean) =>
+	eventOfCi(branch) === "push" || isTestedByPullRequest ? branch : `ticket/${branch.replace("/", "-")}`;
+
+/** Made by `branchForCi` only for CI, so nothing else keeps it. */
+export const isBesideFeature = (branch: string) => branch.startsWith("ticket/feature-");
+
 export type Run = { databaseId: number; status: string; conclusion: string; attempt: number };
 
 type Try = { run: number; attempt: number };
