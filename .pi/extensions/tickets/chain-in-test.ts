@@ -171,8 +171,18 @@ export async function playBoard(folder: string, issues: Played[], columns: Recor
 		/** A script leaves what it knows here: `building`, `chain.log` or the progress of a ticket, `1.json`. */
 		logged: (name: string) => (fs.existsSync(path.join(logs, name)) ? fs.readFileSync(path.join(logs, name), "utf8") : ""),
 		log: (name: string, text: string) => fs.writeFileSync(path.join(logs, name), text),
-		/** Starts the chain and leaves it running, for a wait that never ends. */
-		startChain: () => scripted("chain.ts"),
+		/** Runs the chain until `isThere`, for a wait that never ends. Gives how to stop it. */
+		async runUntil(isThere: () => boolean): Promise<() => Promise<unknown>> {
+			const chain = scripted("chain.ts");
+			let said = "";
+			for (const stream of [chain.stdout, chain.stderr]) stream.on("data", (text) => (said += text));
+			const ended = new Promise((done) => chain.on("exit", done));
+			while (!isThere()) {
+				if (chain.exitCode !== null) throw new Error(`The chain ended before that: ${said}`);
+				await new Promise((done) => setTimeout(done, 20));
+			}
+			return () => (chain.kill(), ended);
+		},
 		/** One look for what stands still. */
 		look: () => new Promise((done, failed) => scripted("watch.ts").on("exit", (code) => (code ? failed(new Error(`watch.ts stopped with ${code}`)) : done(code)))),
 		/** Calls `github.ts` on this board, and gives what it gives. */
