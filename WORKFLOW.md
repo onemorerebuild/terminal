@@ -85,7 +85,8 @@ The board does some things by itself. These switches are set in the browser: the
 - The next one opens by itself after the merge, with what came in `dev` meanwhile.
 - When the user closes it without a merge, the next one opens when there is something new in `dev`. What was in the closed one is in there too.
 - Each ticket in it has `Closes` before its number, so GitHub links them and closes them at the merge. A ticket whose builder still brings `main` into `dev` has none.
-- Every minute a script looks in git what is on `main`. Those tickets go to Done, and a feature when nothing under it is left. It also closes what GitHub left open.
+- Every minute a script looks in git what is on `main`. Those tickets go to Done. It also closes what GitHub left open.
+- A feature goes to Done when no ticket under it is open any more. An Action, `close-feature.yml`, looks at that when a ticket is closed, also when pi is closed. It closes the feature as completed, or as not planned when all its tickets were. The script above closes it too when its last ticket comes on `main`.
 
 ## What reaches the user
 
