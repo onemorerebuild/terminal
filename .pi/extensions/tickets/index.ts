@@ -4,7 +4,7 @@ import * as path from "node:path";
 import { StringEnum } from "@earendil-works/pi-ai";
 import { SessionManager, type ExtensionAPI, type ExtensionCommandContext, type SessionEntry } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
-import { checkAccount, closeAsSame, git, isAlive, isTaken, lock, logs, move, newBug, newTicket, nextMilestone, openTickets, placeInColumn, progressLog, progressOf, project, putUnder, readTicket, refineLock, addComment, root, saveProgress, sessions, sendBack, setDifficulty, setWaits, signal, tell, tidy, trees, waitingTickets, writeTicket, writeBody } from "./github.ts";
+import { checkAccount, closeAsSame, git, isAlive, isTaken, lock, logs, move, moveFeature, moveRefused, newBug, newTicket, nextMilestone, openTickets, placeInColumn, progressLog, progressOf, project, putUnder, readTicket, refineLock, addComment, root, saveProgress, sessions, sendBack, setDifficulty, setWaits, signal, tell, tidy, trees, waitingTickets, writeTicket, writeBody } from "./github.ts";
 import { addLine, closedQuestions, gitStatus, LINE_KINDS, linesOf, type Message, openQuestions, readLog, showLines } from "./progress.ts";
 import { addAgain, changeQueue, finish, listQueue, offer, put, putRefused, readQueue, settle, startRound, takeFirst, withTickets, type Item } from "./queue.ts";
 import { approvedFeatures, commentsText, explain, fill, FOR_LATER, hasQuestion, LABELS, line, list, type News, outsiderNote, readNews, refused, STATUSES, toApprove, hasWorkForChain, toRefine, wrongBack, wrongClose, wrongDelivery, wrongFound, wrongNew, wrongOrder, wrongParts, wrongPlace, wrongToPlan, wrongUpdate, wrongWaits, WEIGHTS, findingsText, isSerious, wrongResult, withAnswer, wrongAnswer } from "./rules.ts";
@@ -361,7 +361,10 @@ function deliverTool(pi: ExtensionAPI): void {
 			refuse(wrongDelivery(number, await openTickets()));
 			await checkAccount();
 			const progress = progressOf(number);
-			if (progress.problem) await addComment(number, goesOn("The pull request is tried again.", sessions(progress)));
+			if (progress.problem) {
+				await moveFeature(number, "Building");
+				await addComment(number, goesOn("The pull request is tried again.", sessions(progress)));
+			}
 			saveProgress(number, { deliver: true, problem: undefined });
 			return answer(`The review of #${number} starts by itself, then its pull request opens.`);
 		},
@@ -500,7 +503,10 @@ function messages(pi: ExtensionAPI): void {
 			if (round) start("refine", round);
 			for (const number of toApprove(all)) await move(number, "Approved");
 			// The feature leaves Approved, so what is refined later is not approved with it.
-			for (const number of approvedFeatures(all)) await move(number, "Building");
+			for (const number of approvedFeatures(all)) {
+				await move(number, "Building");
+				if (progressOf(number).problem) saveProgress(number, { problem: undefined });
+			}
 			if (isTaken(lock)) return;
 			if (!hasWorkForChain(tickets, all, project.agent)) return;
 			await checkAccount();
@@ -511,6 +517,7 @@ function messages(pi: ExtensionAPI): void {
 		const lookAgain = () =>
 			look()
 				.finally(offerNext)
+				.then(moveRefused)
 				.then(() => (lastProblem = ""))
 				.catch((error) => {
 					if (watcher && error.message !== lastProblem) ctx.ui.notify(`Tickets: ${error.message}`, "error");

@@ -4,7 +4,7 @@
 
 - Only Approved tickets are built, several at the same time (`agents_at_once` in `.pi/team/settings.json`).
 - From top to bottom on the board, but what others wait for goes first.
-- A ticket can start when what it waits for **in the same feature** is built, or in Testing. What it waits for **outside of its feature** has to be merged in `main`, so the user has to test it first. A wait across features costs far more than one inside.
+- A ticket can start when what it waits for **in the same feature** is built, or in Review. What it waits for **outside of its feature** has to be merged in `main`, so the user has to test it first. A wait across features costs far more than one inside.
 - A feature that waits for something makes every ticket under it wait for it.
 
 ## Reading
@@ -21,7 +21,7 @@ The planner has tools that only change the order, the text and the column stay:
 - `ticket_place`: the order of step 6, the tickets of one column from the top.
 - `ticket_feature` moves a ticket to another feature and does not change its waits. `ticket_difficulty` changes the difficulty.
 - `ticket_back`: a ticket that is not clear or too big goes back to Next, with the reason.
-- A ticket in Building or Testing is not touched. Change the other ticket, the one that has not started.
+- A ticket in Building, Checking, Review or Stopped is not touched. Change the other ticket, the one that has not started.
 - A ticket in Ideas, Backlog or Next is not worked out yet: put the wait in your list.
 
 Without those tools, a wait is written with `waits_for` in `ticket_refine`. That tool writes the whole ticket:
