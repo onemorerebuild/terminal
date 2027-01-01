@@ -2,7 +2,7 @@ name: Test
 
 on:
   push:
-    branches: ["ticket/**", "feature/**"]
+    branches: [main, "ticket/**", "feature/**"]
   pull_request:
     branches: [main]
 
@@ -27,9 +27,12 @@ jobs:
         with:
           primary-key: nix-${{ runner.os }}-${{ hashFiles('devenv.nix', 'devenv.yaml', 'devenv.lock', '.github/workflows/test.yml') }}
           restore-prefixes-first-match: nix-${{ runner.os }}-
+          # A branch only reads its own caches and those of main
+          save: ${{ github.ref == 'refs/heads/main' }}
 
-      - name: Keep what Cargo downloaded and built
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+      - name: Restore what Cargo downloaded and built
+        id: cargo
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
         with:
           path: |
             ~/.cargo/registry
@@ -47,3 +50,18 @@ jobs:
         run: nix profile add github:cachix/devenv/16e9fae1ebbb34c5a8d5a80722a89ad012d45ce5#devenv
 
       - run: devenv test
+        if: github.ref != 'refs/heads/main'
+
+      - name: Fill the caches
+        if: github.ref == 'refs/heads/main'
+        run: devenv shell -- bash -c 'cargo test --workspace --no-run && cargo clippy --workspace --all-targets -- -D warnings'
+
+      - name: Keep what Cargo downloaded and built
+        if: github.ref == 'refs/heads/main' && steps.cargo.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+          key: ${{ steps.cargo.outputs.cache-primary-key }}
