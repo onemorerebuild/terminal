@@ -241,6 +241,22 @@ fn invalid_color_is_named() {
 }
 
 #[test]
+fn color_with_a_plus_sign_is_named() {
+    let error = parse(&VALID.replace("#1e222a", "#+12345")).unwrap_err();
+
+    assert!(error.contains("`#+12345` is not a color"), "{error}");
+}
+
+#[test]
+fn accepts_small_and_capital_hex_digits() {
+    for color in ["#a1b2c3", "#A1B2C3"] {
+        let settings = parse(&VALID.replace("#1e222a", color)).unwrap();
+
+        assert_eq!(settings.colors.background, 0xa1b2c3, "{color}");
+    }
+}
+
+#[test]
 fn missing_value_comes_from_the_defaults() {
     let settings = parse("[font]\nsize = 30").unwrap();
 
