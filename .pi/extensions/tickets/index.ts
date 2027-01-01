@@ -16,6 +16,7 @@ import { wrongTools, readNamedProfile } from "./profiles.ts";
 import { startHost } from "./host.ts";
 import { stopCommands } from "./commands.ts";
 import { handoverTool, researchTool } from "./research.ts";
+import { reloadWhenNewer } from "./reload.ts";
 import { type Entry, messagesOf, messageWithCall } from "./session-log.ts";
 import { difficultyNames, featureTemplate, keeperLimits, lessonLimits, pullRequestTemplate, queueTimes, refineAfterMinutes, ticketTemplate } from "./templates.ts";
 
@@ -587,7 +588,7 @@ function userCommand(pi: ExtensionAPI): void {
 	});
 }
 
-function messages(pi: ExtensionAPI): void {
+function messages(pi: ExtensionAPI, reloadIfNewer: (ctx: ExtensionContext) => Promise<void>): void {
 	let watcher: fs.FSWatcher | undefined;
 	let clock: NodeJS.Timeout | undefined;
 	let untold: News[] = [];
@@ -683,7 +684,9 @@ function messages(pi: ExtensionAPI): void {
 		};
 		const lookAtBoard = tellProblem(() => look().finally(offerNext).then(moveRefused));
 		const lookAtComments = tellProblem(lookForComments);
+		const lookAtTools = tellProblem(() => reloadIfNewer(ctx));
 		const lookAgain = () => {
+			lookAtTools();
 			lookAtBoard();
 			lookAtComments();
 		};
@@ -739,7 +742,8 @@ export default function (pi: ExtensionAPI) {
 		refiningTools(pi);
 		closeTool(pi);
 		logTools(pi);
-		return researchTool(pi);
+		researchTool(pi);
+		return;
 	}
 	if (process.env.TICKET_ROLE === "plan") {
 		checkTools(pi, process.env.TICKET_TOOLS?.split(",") ?? []);
@@ -769,11 +773,11 @@ export default function (pi: ExtensionAPI) {
 		refiningTools(pi);
 		goOnTool(pi);
 		logTools(pi);
-		researchTool(pi);
+		const isResearching = researchTool(pi);
 		deliverTool(pi);
 		userCommand(pi);
 		queueTools(pi);
 		tidyTool(pi);
-		messages(pi);
+		messages(pi, reloadWhenNewer(pi, root, isResearching));
 	});
 }

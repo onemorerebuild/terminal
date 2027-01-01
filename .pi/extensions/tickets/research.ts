@@ -43,7 +43,8 @@ async function research(question: string, difficulty: string, folder: string): P
 	return `The handover of the researcher:\n\n${fs.readFileSync(handover, "utf8")}`;
 }
 
-export function researchTool(pi: ExtensionAPI): void {
+/** Gives whether a researcher of this pi is still running. */
+export function researchTool(pi: ExtensionAPI): () => boolean {
 	const running = new Set<Promise<void>>();
 	let closed = false;
 
@@ -74,4 +75,5 @@ export function researchTool(pi: ExtensionAPI): void {
 	pi.on("session_shutdown", async () => {
 		closed = true;
 	});
+	return () => running.size > 0;
 }
