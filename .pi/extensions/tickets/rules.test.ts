@@ -13,6 +13,7 @@ import { command } from "./github.ts";
 import { anotherBuilder, built as builtStep, commentOf, goesOn, inFeature as inFeatureStep, pullRequestOpen, reviewedGood, sentBack, started, stoppedAt, tellStep, testFailed, wentOn, wrongComment, type Step } from "./steps.ts";
 import { ALL_CHANGES, approvalText, firstSentence, reviewText, BEING_BUILT, handoverText, STATUSES, type Status, wrongHandover, columnId, commentsText, ticketFile, deliveryOf, nextJobs, explain, featureText, fill, folderName, line, list, mayStart, orderChanges, readNews, readTemplate, section, toApprove, toBuild, toDeliver, toRefine, wrongClose, hasQuestion, type Ticket, wrongBody, wrongDelivery, wrongFound, wrongNew, wrongOrder, wrongParts, wrongTitle, wrongToBuild, wrongUpdate, hasText, refused, resultWithoutReview, wrongBack, wrongPlace, wrongToPlan, wrongWaits, ticketOfFinding, wrongResult, isSerious, type Finding, withAnswer, wrongAnswer, hasWorkForChain, wrongCommit, type Commit, asSaid, isAnswered, wrongReply, wrongText, wrongToRewrite, wrongKeptText, wrongToKeep } from "./rules.ts";
 import { startHost } from "./host.ts";
+import { reloadWhenNewer } from "./reload.ts";
 import { isNewComment, kindIn, newsForHost, readComments, refineComments, rewrite, sortComments, takeComments, toRefineFor, toSort, whoAnswers, type CommentKind, type Taken, type Written } from "./comments.ts";
 import { buildAndReview, builderPrompt, buildUntilRight, featureReviewPrompt, newLoop, reviewPrompt, unreliableTests, useAnswer, waitFor, type Loop } from "./loop.ts";
 import { answerOf, mistakesIn, testsIn, type Answer, type RedAnswer, type Waiting } from "./ci.ts";
@@ -1256,6 +1257,65 @@ test("with --plain the tools and the model of the user stay, and nothing takes f
 	assert.equal(plain.on.size, 0);
 	assert.deepEqual(plain.active, ["read", "bash", "edit", "write", "codemode"]);
 	assert.equal(plain.model, "of the user");
+});
+
+/** The host in a repository of its own. `reload` of pi starts it again, as the next instance. */
+async function hostWithTools(t: TestContext) {
+	const { repo, git } = await repository(t);
+	const change = async (file: string, text: string) => {
+		fs.mkdirSync(path.dirname(path.join(repo, file)), { recursive: true });
+		fs.writeFileSync(path.join(repo, file), text);
+		// A global ignore of the computer can have .pi.
+		await git(repo, "add", "-f", file);
+		await git(repo, "commit", "-q", "-m", file);
+	};
+	await change(".pi/tool.ts", "old");
+
+	const host = { change, reloads: 0, idle: true, researching: false, look: async () => {} };
+	const ctx = { isIdle: () => host.idle, reload: async () => (host.reloads++, start()) };
+	const start = async () => {
+		let onStart: () => Promise<void>;
+		let reload: (args: string, context: typeof ctx) => Promise<void>;
+		const sent: Promise<void>[] = [];
+		const pi = {
+			on: (_event: string, handler: typeof onStart) => (onStart = handler),
+			registerCommand: (_name: string, { handler }: { handler: typeof reload }) => (reload = handler),
+			sendUserMessage: () => sent.push(reload("", ctx)),
+		};
+		const look = reloadWhenNewer(pi as any, repo, () => host.researching);
+		await onStart!();
+		host.look = async () => {
+			await look(ctx as any);
+			await Promise.all(sent.splice(0));
+		};
+	};
+	await start();
+	return host;
+}
+
+test("a change of the tools on main reloads once, a change outside them does not", async (t) => {
+	const host = await hostWithTools(t);
+	await host.change("src/main.rs", "outside");
+	await host.look();
+	assert.equal(host.reloads, 0);
+	await host.change(".pi/tool.ts", "new");
+	await host.look();
+	await host.look();
+	assert.equal(host.reloads, 1);
+});
+
+test("nothing is reloaded while the host answers or a researcher runs, it happens after that", async (t) => {
+	const host = await hostWithTools(t);
+	await host.change(".pi/tool.ts", "new");
+	host.idle = false;
+	await host.look();
+	host.idle = true;
+	host.researching = true;
+	await host.look();
+	assert.equal(host.reloads, 0);
+	host.researching = false;
+	await host.look();
+	assert.equal(host.reloads, 1);
 });
 
 const queueWith = (...news: [Parameters<typeof put>[1]["kind"], string, number, number[]?][]) => {
