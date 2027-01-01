@@ -3287,3 +3287,55 @@ describe("a pull request that collides with main", { concurrency: true }, () => 
 			assert.equal(board.columnOf(10), "Review");
 		});
 });
+
+describe("the whole way from approved to main", { concurrency: true }, () => {
+	/** The user merges the pull request of `number`, and what is merged is tidied up. */
+	async function mergeAndTidy(board: Awaited<ReturnType<typeof playBoard>>, number: number) {
+		await board.merge(number);
+		await board.ask("tidy()");
+	}
+	const onMain = (board: Awaited<ReturnType<typeof playBoard>>, file: string) => board.git("show", `origin/main:${file}`);
+	const bothInToolFiles = /export const work1 = 1;\nexport const work2 = 2;|export const work2 = 2;\nexport const work1 = 1;/;
+
+	test("for a ticket without a feature", async (context) => {
+		const board = await playBoard(newFolder(context), [played(1)], { 1: "Approved" }, STATUSES);
+		await assert.rejects(board.git("commit", "-q", "--allow-empty", "-m", "wrong"), /is refused/);
+		await board.run();
+		await mergeAndTidy(board, 1);
+		assert.equal(board.columnOf(1), "Done");
+		assert.equal(await onMain(board, "work-1"), "more");
+		assert.equal(await board.git("log", "-1", "--format=%G?", "origin/main"), "N");
+	});
+
+	test("for a feature", async (context) => {
+		const issues = [played(10, { isFeature: true }), played(1, { feature: 10 }), played(2, { feature: 10, waitsFor: [1] })];
+		const board = await playBoard(newFolder(context), issues, { 10: "Building", 1: "Approved", 2: "Approved" }, STATUSES);
+		await board.run();
+		await mergeAndTidy(board, 10);
+		assert.deepEqual([10, 1, 2].map(board.columnOf), ["Done", "Done", "Done"]);
+		for (const file of ["work-1", "work-2"]) assert.equal(await onMain(board, file), "more");
+	});
+
+	test("for two tickets of a feature that collide in the files of the ticket tools", async (context) => {
+		const issues = [played(10, { isFeature: true }), played(1, { feature: 10 }), played(2, { feature: 10 })];
+		const script = { "build-1": ["tools"], "build-2": ["tools"] };
+		const board = await playBoard(newFolder(context), issues, { 10: "Building", 1: "Approved", 2: "Approved" }, STATUSES, script);
+		await board.run();
+		await mergeAndTidy(board, 10);
+		assert.deepEqual([10, 1, 2].map(board.columnOf), ["Done", "Done", "Done"]);
+		assert.match(await onMain(board, ".pi/extensions/tickets/rules.ts"), bothInToolFiles);
+	});
+
+	test("for a feature that collides with a ticket that was merged while it was built", async (context) => {
+		const issues = [played(10, { isFeature: true }), played(1, { feature: 10 }), played(2)];
+		const script = { "build-1": ["asks", "tools"], "build-2": ["tools"] };
+		const board = await playBoard(newFolder(context), issues, { 10: "Building", 1: "Approved", 2: "Approved" }, STATUSES, script);
+		await board.run();
+		await mergeAndTidy(board, 2);
+		board.drag(1, "Approved");
+		await board.run();
+		await mergeAndTidy(board, 10);
+		assert.deepEqual([10, 1, 2].map(board.columnOf), ["Done", "Done", "Done"]);
+		assert.match(await onMain(board, ".pi/extensions/tickets/rules.ts"), bothInToolFiles);
+	});
+});
