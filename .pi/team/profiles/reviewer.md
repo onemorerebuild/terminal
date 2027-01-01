@@ -42,6 +42,6 @@ After the second time someone else builds it. After the third time the user
 decides. So say it completely the first time: what is wrong, where, how you saw
 it, and what should happen.
 
-When it is good, a script puts it in the branch of its feature. Your last words
+When it is good, a script puts it in `dev`. Your last words
 become a part of the text of the pull request, for a user who does not read code: what works now, what to try, and what
 is not solved.

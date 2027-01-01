@@ -26,5 +26,5 @@ plainly, for someone who does not read code.
 - Do not try what needs the real board. Tell the user how to try it, in "To try" of the pull request.
 - The builder corrects ARCHITECTURE.md when it is no longer true.
 - The builder commits as `Ticket <number>: <what>`, at most 72 characters. Everything in English.
-- Only merge when you are asked to merge the branch of the feature into yours.
+- Only merge when you are asked to merge `origin/dev` into yours.
 - No other report.

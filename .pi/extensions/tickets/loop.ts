@@ -22,8 +22,10 @@ export type Loop = {
 	lastRed?: { commit: string; run: number; attempt: number };
 	/** Why a script refused the work of the builder. */
 	refused?: string[];
-	/** The ticket could not be put in its feature. */
-	comeBack?: { why: string; feature: string; wanted: string };
+	/** The ticket does not go together with the branch that it goes into. */
+	comeBack?: { why: string; branch: string; wanted: string };
+	/** What CI said is green, it can go into `dev`. */
+	tested?: Waiting;
 };
 
 export const newLoop = (): Loop => ({ failed: 0, found: [], open: [] });
@@ -87,8 +89,8 @@ export function useAnswer(loop: Loop, waiting: Waiting, answer: Answer, redBefor
 		loop.red = 0;
 		loop.mistakes = undefined;
 		loop.lastRed = undefined;
-		// What is green with its feature was reviewed before that.
-		loop.atReview = !waiting.into;
+		loop.tested = waiting;
+		loop.atReview = !waiting.isReviewed;
 		return { next: "green" };
 	}
 	const failed = waiting.failed ?? [];
@@ -120,8 +122,8 @@ function useRed(loop: Loop, waiting: Waiting, answer: RedAnswer, redBeforeNewBui
 	loop.lastRed = { commit: waiting.commit, run: answer.run, attempt: answer.attempt };
 	loop.atReview = false;
 	if (waiting.into) {
-		const { feature, commit } = waiting.into;
-		loop.comeBack = { why: `CI is red with your branch in ${feature}.`, feature, wanted: commit };
+		const { branch, commit } = waiting.into;
+		loop.comeBack = { why: `CI is red with your branch in ${branch}.`, branch, wanted: commit };
 	}
 	if (loop.red < redBeforeNewBuilder) return { next: "red" };
 	if (loop.harder) return { next: "choose" };
@@ -141,7 +143,7 @@ export function builderPrompt({ failed, red, harder, open, mistakes, comeBack, r
 	const another = `${BUILD_PROMPT}\n\nAnother builder made the commits in ${start}..HEAD, and it is not right yet.`;
 	const found = open.length ? `The reviewer found this. Solve it, or show with a test that it is right as it is, and commit. TICKET.md can have changed.\n\n${findingsText(open)}` : "";
 	if (mistakes || comeBack) {
-		const back = comeBack ? `${comeBack.why} Merge ${comeBack.feature} into your branch, solve this, and commit. TICKET.md can have changed.` : "CI is red. Solve this, and commit. TICKET.md can have changed.";
+		const back = comeBack ? `${comeBack.why} Merge ${comeBack.branch} into your branch, solve this, and commit. TICKET.md can have changed.` : "CI is red. Solve this, and commit. TICKET.md can have changed.";
 		const solve = [back, mistakes].filter(Boolean).join("\n\n");
 		// Only a builder that is new has not heard what the reviewer found.
 		return harder && !red && mistakes ? [another, solve, found].filter(Boolean).join("\n\n") : solve;

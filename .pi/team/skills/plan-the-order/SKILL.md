@@ -35,7 +35,7 @@ Read the rule of a step before you do it. Finish a step for all tickets before t
    [rules/waits-not-needed.md](rules/waits-not-needed.md)
 6. **Choose the order:** real bugs, then what brings the next milestone closer, then the rest.
    [rules/choose-the-order.md](rules/choose-the-order.md)
-7. **Check:** can something start right away, is there no circle, can every feature be finished as a whole?
+7. **Check:** can something start right away, is there no circle?
    [rules/check-the-whole.md](rules/check-the-whole.md)
 
 A real wait (step 3) and a collision (step 4) are written down with `waits_for`. The order of step 6 is not a wait, it is the place on the board. A ticket that is not worked out yet can not hold a wait: put that one in your list.

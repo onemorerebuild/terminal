@@ -36,7 +36,7 @@ export const stoppedAt = (why: string, toDo: string, sessions: string): Step => 
 
 export const goesOn = (chosen: string, sessions: string): Step => ({ name: "Goes on", text: paragraphs(chosen.trim(), inSession(sessions)) });
 
-export const inFeature = (feature: string, sessions: string): Step => ({ name: "In the branch of its feature", text: paragraphs(feature, inSession(sessions)) });
+export const inDev = (sessions: string): Step => ({ name: "In dev", text: paragraphs("It goes to `main` with a pull request that you merge.", inSession(sessions)) });
 
 export const pullRequestOpen = (link: string, sessions: string): Step => ({ name: "Pull request open", text: paragraphs(link, inSession(sessions)) });
 

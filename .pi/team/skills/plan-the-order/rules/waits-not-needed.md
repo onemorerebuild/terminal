@@ -19,4 +19,3 @@ Only #942 uses something of #941. The other two waits keep two builders idle.
 - [ ] Can you say for every wait that stays what is used, or which code collides?
 - [ ] Did you look at the waits that were there before you came?
 - [ ] Is a priority ("this is more important") written nowhere as a wait?
-- [ ] Is a wait across features really needed? It waits for the merge of the user.

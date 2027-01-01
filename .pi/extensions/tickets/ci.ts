@@ -8,8 +8,10 @@ export type Waiting = {
 	used?: number;
 	/** CI itself failed, and was asked to try again. */
 	retried?: boolean;
-	/** The commit is the ticket merged with this commit of its feature. */
-	into?: { feature: string; commit: string };
+	/** The commit is the ticket merged with this commit of `branch`. */
+	into?: { branch: string; commit: string };
+	/** The review was good, and after that only `dev` changed. */
+	isReviewed?: boolean;
 	/** The tests that failed on this commit, each is tried once more. */
 	failed?: string[];
 	/** Those of them that passed when they were tried again. */

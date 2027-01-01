@@ -3,7 +3,7 @@
 A double, a solved bug and a pattern only show when the tickets lie next to each other. From the titles alone you miss the wish that sits in the third line, or in a comment.
 
 - `ticket_list` only counts Ideas and Backlog: ask for each with its status, and `ticket_read` every ticket in both.
-- New from reviewers and builders: what they found is in Ideas. Only what holds the pull request of a feature is in Refined.
+- New from reviewers and builders: what they found is in Ideas.
 
 ## Wrong
 

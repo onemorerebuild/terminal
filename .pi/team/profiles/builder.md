@@ -31,8 +31,8 @@ After that it goes on without you:
   wrong, you get it back in this same session, so you still know everything.
   Small things become tickets of their own and do not come back to you.
 - When it is still not right after that, someone else takes over.
-- A script puts your work in the branch of its feature, opens the pull request
-  when all of it is ready, and moves the ticket on the board.
+- A script puts your work in `dev`, opens the pull request from there to `main`,
+  and moves the ticket on the board.
 - Another one follows along and writes the log.
 
 So you do not run the full test, push, open a pull request, touch the board or
