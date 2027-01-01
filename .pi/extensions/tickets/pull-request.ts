@@ -1,6 +1,9 @@
 // How far the open pull request to main is: if it can be merged, or what it waits for.
 import * as fs from "node:fs";
 
+/** The branch of the pull request to `main`. */
+export const BRANCH = "to-main";
+
 /** What `gh pr checks` says about one check. A check that ended as "neutral" is also `skipping`. */
 export type Check = { name: string; bucket: "pass" | "skipping" | "pending" | "fail" | "cancel"; link: string };
 
@@ -15,11 +18,21 @@ export type OpenPullRequest = {
 	runAgain: RunAgain;
 	/** What the user was told about this commit. */
 	told: string[];
+	/** Its checks were over their longest time once. */
+	triedAgain?: boolean;
 };
 
 export const opened = (commit: string): OpenPullRequest => ({ commit, state: "checks", since: Date.now(), runAgain: {}, told: [] });
 
 export const readPullRequest = (file: string): OpenPullRequest | undefined => (fs.existsSync(file) ? JSON.parse(fs.readFileSync(file, "utf8")) : undefined);
+
+/** These checks are stopped, and will be run again, also when that was done before. */
+export const withStopped = (now: OpenPullRequest, stopped: Check[]): OpenPullRequest => ({
+	...now,
+	since: Date.now(),
+	triedAgain: true,
+	runAgain: Object.fromEntries(Object.entries(now.runAgain).filter(([name]) => !stopped.some((check) => check.name === name))),
+});
 
 type ChecksAnswer = { state: "checks" | "ready" } | { state: "failed"; failed: string[] } | { state: "run again"; checks: Check[] };
 

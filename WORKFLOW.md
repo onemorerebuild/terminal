@@ -41,7 +41,12 @@ A ticket moves when the step starts. When GitHub refuses that, the work goes on,
 - Red CI goes back to the same builder. After `red_before_new_builder` times a new builder gets it, one difficulty higher. When that one fails as often, it stops.
 - When CI itself fails, it is tried once more. Then it stops.
 - What the review finds breaking or high goes back to the builder. After CI it goes into `dev` without a second review, and a review never stops a ticket. Medium and low go to Ideas.
-- An agent that stops halfway is started again once. One that was running when the computer stopped is not.
+- An agent that stops halfway is started again once.
+- What stands still is tried again once by itself, for each step of a ticket. Then nobody gets a message, it is under the ticket and in the progress log:
+  - When nothing runs for a ticket that should be built, reviewed or tested, or for what is in Next, that step starts again with the work that is there. So an agent that was running when the computer stopped goes on when pi is open again.
+  - An agent over its longest time is stopped, and goes on in its own session. One that was already started again counts as tried.
+  - CI over its longest time is stopped and started again.
+- When it stands still again, the message says that it was tried again.
 - A ticket that stops does not stop the others.
 
 ## At the same time
@@ -62,7 +67,7 @@ A ticket moves when the step starts. When GitHub refuses that, the work goes on,
 - It goes from the branch `to-main`, and stays on one commit of `dev`. It says which tickets are in it, what works now and what to try.
 - You hear that it is ready when every check is done, none failed, and it does not collide with `main`. A check that ends as "neutral" or "skipped" is good.
 - A check that fails is run once more. When it fails again, you hear which one.
-- Checks that run longer than the longest time of `CI` in `settings.json` stand still.
+- Checks that run longer than the longest time of `CI` in `settings.json` stand still. They are stopped and run again once.
 - When it collides, you hear nothing. The builder of a ticket in `dev` brings `main` into `dev`, and CI tests that, without a new review. Then the open pull request goes to that commit of `dev`. Only then does it change while it is open.
 - The next one opens by itself after the merge, with what came in `dev` meanwhile.
 - When the user closes it without a merge, the next one opens when there is something new in `dev`. What was in the closed one is in there too.

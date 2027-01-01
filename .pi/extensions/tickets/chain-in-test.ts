@@ -139,9 +139,17 @@ function playGitHub(folder: string, args: string[]): string {
 			return "[]";
 		}
 		write("step", `waits for CI at the ${event} of ${branch}`);
-		// A test that never ends.
-		if (read(`run-${commit}`) === "never") return "[]";
-		return JSON.stringify([{ databaseId: 1, status: "completed", conclusion: read(`run-${commit}`), attempt: 1 }]);
+		const conclusion = read(`run-${commit}`);
+		// GitHub never started the run.
+		if (conclusion === "never") return "[]";
+		write("followed", commit);
+		return JSON.stringify([{ databaseId: 1, status: conclusion === "hangs" ? "in_progress" : "completed", conclusion, attempt: 1 + read(`reruns-${commit}`).length }]);
+	}
+	if (command === "run cancel") {
+		fs.appendFileSync(file("cancels"), "x");
+		if (args[2] === PULL_REQUEST_RUN) next("checks");
+		else write(`run-${read("followed")}`, "cancelled");
+		return "";
 	}
 	if (command === "run view") return "test\tcargo\t2026-01-01T00:00:00Z error: could not compile `core`";
 	if (command === "pr list") return JSON.stringify(pullRequestsIn(folder, after("--head")).map((request: any) => (request.state === "OPEN" ? { ...request, headRefOid: commitIn(folder, request.headRefName) } : request)));
@@ -159,6 +167,12 @@ function playGitHub(folder: string, args: string[]): string {
 	if (command === "run rerun" && args[2] === PULL_REQUEST_RUN) {
 		next("checks");
 		fs.appendFileSync(file("reruns"), "x");
+		return "";
+	}
+	if (command === "run rerun") {
+		fs.appendFileSync(file(`reruns-${read("followed")}`), "x");
+		fs.appendFileSync(file("reruns"), "x");
+		write(`run-${read("followed")}`, "success");
 		return "";
 	}
 	if (command === "pr create") {
@@ -185,10 +199,29 @@ async function takeIn(into: string): Promise<void> {
 	});
 }
 
+/** An agent that never ends, until it was started again. */
+async function hangs(folder: string, wasStartedAgain: boolean): Promise<void> {
+	if (wasStartedAgain || !inFolder(folder).read("hangs").split("\n").includes(process.env.TICKET_ROLE!)) return;
+	inFolder(folder).write("step", `${process.env.TICKET_ROLE} hangs`);
+	await new Promise(() => setInterval(() => {}, 1000));
+}
+
+async function playRound(folder: string, prompt: string): Promise<void> {
+	const { move, refinerFile } = await import("./github.ts");
+	await hangs(folder, JSON.parse(fs.readFileSync(refinerFile, "utf8")).triedAgain);
+	if (process.env.TICKET_ROLE === "plan") return;
+	for (const [, number] of prompt.split("Refine all of Next:")[1].matchAll(/#(\d+)/g)) await move(Number(number), "Refined");
+}
+
 async function playAgent(folder: string, prompt: string): Promise<void> {
-	const { next, write } = inFolder(folder);
-	const { command, progressOf, saveProgress } = await import("./github.ts");
+	if (!process.env.TICKET) return playRound(folder, prompt);
+	const { file, read, next, write } = inFolder(folder);
+	const { command, isAlive, progressOf, saveProgress } = await import("./github.ts");
 	const number = Number(process.env.TICKET);
+	const before = Number(read(`agent-${number}`));
+	if (before && isAlive(before)) fs.appendFileSync(file("together"), `${number}\n`);
+	write(`agent-${number}`, String(process.pid));
+	const isStartedAgain = !!progressOf(number).triedAgain?.length;
 	const does = next(`${process.env.TICKET_ROLE}-${number}`);
 	write("step", `${process.env.TICKET_ROLE} of #${number}`);
 	if (process.env.TICKET_ROLE === "build") {
@@ -199,8 +232,10 @@ async function playAgent(folder: string, prompt: string): Promise<void> {
 		fs.appendFileSync(file, does === "tools" ? `export const work${number} = ${number};\n` : "more\n");
 		await command("git", ["add", file], process.cwd());
 		await command("git", ["commit", "-q", "-m", `Ticket ${number}: more work`], process.cwd());
+		await hangs(folder, isStartedAgain);
 		return saveProgress(number, { last: `Built ${progressOf(number).build}.${into ? ` Took in ${into}.` : ""}` });
 	}
+	await hangs(folder, isStartedAgain);
 	if (does === "stops") process.exit(1);
 	fs.appendFileSync(inFolder(folder).file("reviews"), `${number}\n`);
 	const serious = { weight: "high" as const, wrong: "It jumps.", where: "a", seen: "b", should: "c", pitfall: "new" };
@@ -211,7 +246,7 @@ async function playAgent(folder: string, prompt: string): Promise<void> {
 /** `script` says what CI, GitHub and the agents do, a line for each time: `ci-1`, `build-1`, `review-1`, `close-1`. */
 export async function playBoard(folder: string, issues: Played[], columns: Record<number, string>, names: readonly string[], script: Record<string, string[]> = {}) {
 	const { file, read, write } = inFolder(folder);
-	const { command } = await import("./github.ts");
+	const { command, isAlive } = await import("./github.ts");
 	const [repo, home, bin] = ["repo", "home", "bin"].map(file);
 	const logs = path.join(home, ".worktrees/terminal/logs");
 	for (const made of [home, bin, logs]) fs.mkdirSync(made, { recursive: true });
@@ -249,7 +284,8 @@ export async function playBoard(folder: string, issues: Played[], columns: Recor
 			const child = scripted(script);
 			let said = "";
 			child.stderr.on("data", (text) => (said += text));
-			child.on("exit", (code) => (code ? failed(new Error(`${script} stopped with ${code}\n${said}`)) : done()));
+			// What it said can still come after its exit.
+			child.on("close", (code) => (code ? failed(new Error(`${script} stopped with ${code}\n${said}`)) : done()));
 		});
 
 	/** Counts from now, or from the last step after that. */
@@ -259,13 +295,21 @@ export async function playBoard(folder: string, issues: Played[], columns: Recor
 		return () => Date.now() - Math.max(start, lastStep()) >= SECONDS_FOR_A_STEP * 1000;
 	};
 
+	const lock = path.join(logs, "building");
+	const isHeld = () => fs.existsSync(lock) && isAlive(Number(fs.readFileSync(lock, "utf8")));
+	/** What a chain that is gone left behind would only be removed by the next one. */
+	const startChain = () => {
+		if (!isHeld()) fs.rmSync(lock, { force: true });
+		return scripted("chain.ts");
+	};
+
 	return {
 		/** A script leaves what it knows here: `building`, `chain.log` or the progress of a ticket, `1.json`. */
 		logged: (name: string) => (fs.existsSync(path.join(logs, name)) ? fs.readFileSync(path.join(logs, name), "utf8") : ""),
 		log: (name: string, text: string) => fs.writeFileSync(path.join(logs, name), text),
 		/** Runs the chain until `isThere`, for a wait that does not end. Gives how to stop it. */
-		async runUntil(isThere: () => boolean): Promise<() => Promise<unknown>> {
-			const chain = scripted("chain.ts");
+		async runUntil(isThere: () => boolean): Promise<(signal?: NodeJS.Signals) => Promise<unknown>> {
+			const chain = startChain();
 			let said = "";
 			for (const stream of [chain.stdout, chain.stderr]) stream.on("data", (text) => (said += text));
 			const ended = new Promise((done) => chain.on("exit", done));
@@ -277,15 +321,38 @@ export async function playBoard(folder: string, issues: Played[], columns: Recor
 				}
 				await new Promise((done) => setTimeout(done, 20));
 			}
-			return () => (chain.kill(), ended);
+			return (signal) => (chain.kill(signal), ended);
 		},
+		/** Waits for a script that another one started. */
+		async waitFor(isThere: () => boolean): Promise<void> {
+			const standsStill = watchSteps();
+			while (!isThere()) {
+				if (standsStill()) throw new Error(`It did not get there, at: ${read("step")}`);
+				await new Promise((done) => setTimeout(done, 20));
+			}
+		},
+		hangs: () => read("step").endsWith(" hangs"),
 		/** One look for what stands still. */
 		look: () => ended("watch.ts"),
 		/** One look at what goes from dev to main. */
 		toMain: () => ended("to-main.ts"),
 		/** What the checks of the pull request say, each time that they ran: `devenv test: pending, lint: skipping`, or `none`. */
 		checks: (...runs: string[]) => write("checks", runs.join("\n")),
-		/** How often a check of the pull request was run again. */
+		/** The longest time of a step is so short that an agent that hangs is soon over it. */
+		shorten(step: string): void {
+			const settings = path.join(repo, ".pi/team/settings.json");
+			const { longest_minutes, ...rest } = JSON.parse(fs.readFileSync(settings, "utf8"));
+			fs.writeFileSync(settings, JSON.stringify({ ...rest, longest_minutes: { ...longest_minutes, [step]: 0.05 } }));
+		},
+		/** The sessions of the agents with this role, each time that one started. */
+		sessionsOf: (role: string) => read("sessions").split("\n").filter((session) => session.startsWith(`${role} `)).map((session) => session.split(" ")[1]),
+		/** The process of the agent that started last for a ticket. */
+		agentOf: (number: number) => Number(read(`agent-${number}`)),
+		/** The tickets that had two agents at the same time. */
+		together: () => read("together"),
+		/** How often a run of CI was stopped. */
+		cancels: () => read("cancels").length,
+		/** How often a run was run again. */
 		reruns: () => read("reruns").length,
 		/** Someone changes main, and that does not come from dev. */
 		async changeMain(name: string, text: string): Promise<void> {
@@ -342,17 +409,18 @@ export async function playBoard(folder: string, issues: Played[], columns: Recor
 		builds: (number: number) => command("git", ["log", "--all", "--format=%s", `--grep=^Ticket ${number}: more work`], repo).then((log) => log.split("\n").filter(Boolean).length),
 		/** Runs the chain until nothing is left for it. After that it only waits for a merge. */
 		async run(): Promise<string> {
-			const chain = scripted("chain.ts");
+			const chain = startChain();
 			let said = "";
 			for (const stream of [chain.stdout, chain.stderr]) stream.on("data", (text) => (said += text));
 			const ended = new Promise((done) => chain.on("exit", done));
-			const lock = path.join(logs, "building");
 			const exited = { now: false };
 			ended.then(() => (exited.now = true));
 			const standsStill = watchSteps();
 			while (!fs.existsSync(lock) && !exited.now) await new Promise((done) => setTimeout(done, 5));
-			while (fs.existsSync(lock) && !exited.now && !standsStill()) await new Promise((done) => setTimeout(done, 20));
-			const hangs = fs.existsSync(lock) && !exited.now;
+			// Another one can have been started by the look for what stands still.
+			while (isHeld() && !standsStill()) await new Promise((done) => setTimeout(done, 20));
+			const hangs = isHeld();
+			if (hangs) process.kill(Number(fs.readFileSync(lock, "utf8")));
 			chain.kill();
 			await ended;
 			if (hangs) throw new Error(`The way hangs, ${SECONDS_FOR_A_STEP} seconds without a step, at: ${read("step")}\n${said}`);
@@ -365,5 +433,8 @@ if (import.meta.main) {
 	const [program, folder, ...args] = process.argv.slice(2);
 	if (program === "push") playPush(folder, fs.readFileSync(0, "utf8"));
 	else if (program === "gh") console.log(playGitHub(folder, args));
-	else await playAgent(folder, args.at(-1)!);
+	else {
+		fs.appendFileSync(inFolder(folder).file("sessions"), `${process.env.TICKET_ROLE} ${args[args.indexOf("--session-id") + 1]}\n`);
+		await playAgent(folder, args.at(-1)!);
+	}
 }

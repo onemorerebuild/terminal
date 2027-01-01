@@ -4,7 +4,7 @@ import * as fs from "node:fs";
 import * as path from "node:path";
 import {
 	branchOf, checkAccount, command, git, lock, logOfRun, logs, longCommand, makeWorktree, move, moveRefused, newBug, newTicket, openBugs, openTickets, progressOf, project,
-	readTicket, addComment, fetchOrigin, root, runAgain, runOf, saveProgress, sessions, take, tell, startStep, treeOf, waitingTickets, writeBody, withOrigin, type FullTicket,
+	readTicket, addComment, fetchOrigin, root, runAgain, runOf, saveProgress, sessions, take, tell, startStep, treeOf, waitingTickets, writeBody, withOrigin, stopLeftAgent, TookTooLong, type FullTicket,
 } from "./github.ts";
 import { changedBy, DEV, hasDev, mergeWithDev, wrongWork } from "./branches.ts";
 import { isSerious, nextJobs, resultWithoutReview, withRepair, ticketOfFinding, type Finding, type Job, type Status, type Ticket } from "./rules.ts";
@@ -12,9 +12,10 @@ import { buildAndReview, builderPrompt, buildUntilRight, newLoop, reviewPrompt, 
 import { answerOf, type Answer, type RedAnswer, type Waiting } from "./ci.ts";
 import { anotherBuilder, built, inDev, orderWasWrong, reviewedGood, sentBack, started, stoppedAt, testFailed } from "./steps.ts";
 import { agentArgs, readProfile, toolProblemIn, type Profile, type Step } from "./profiles.ts";
-import { wentOnByItself } from "./progress.ts";
+import { triedAgain, wentOnByItself } from "./progress.ts";
 import { keepBusy, oneAtATime, startAgainOnce } from "./schedule.ts";
-import { agentsAtOnce, difficultyModels, oneHigher, redBeforeNewBuilder, ticketTemplate } from "./templates.ts";
+import { overTimeText } from "./standstill.ts";
+import { agentsAtOnce, difficultyModels, longestMinutes, oneHigher, redBeforeNewBuilder, ticketTemplate } from "./templates.ts";
 import { noteUnreliable } from "./unreliable.ts";
 
 const AGENT_MINUTES = 60;
@@ -61,15 +62,19 @@ async function agent(tree: string, number: number, role: "build" | "review", pro
 		prompt,
 	];
 	const log = path.join(logs, `${session}.log`);
-	const start = () => longCommand("env", [`TICKET=${number}`, `TICKET_ROLE=${role}`, `TICKET_PROFILE=${profile.name}`, `TICKET_TOOLS=${profile.tools.join(",")}`, "pi", ...args], tree, log, AGENT_MINUTES);
+	const longest = fromTeam(() => longestMinutes(root))[role];
+	const minutes = () => (progressOf(number).triedAgain?.includes(role) ? AGENT_MINUTES : longest);
+	const start = () => longCommand("env", [`TICKET=${number}`, `TICKET_ROLE=${role}`, `TICKET_PROFILE=${profile.name}`, `TICKET_TOOLS=${profile.tools.join(",")}`, "pi", ...args], tree, log, minutes(), (agent) => saveProgress(number, { agent }));
+	await stopLeftAgent(number);
 	const name = role === "build" ? "builder" : "reviewer";
 	const stopped = startAgainOnce(start, async (error) => {
 		const reason = toolProblemIn(fs.readFileSync(log, "utf8"));
 		if (reason) throw new Problem(reason);
 		console.error(error);
-		await wentOnByItself(number, `The ${name} stopped halfway, and was started again.`);
-	});
-	await attempt(stopped, `the ${name} was started again after it stopped halfway, and stopped again, see ${path.basename(log)}`);
+		startStep(number, role);
+		await triedAgain(number, role, error instanceof TookTooLong ? overTimeText(`The ${name}`, longest) : `The ${name} stopped halfway, and was started again.`);
+	}).finally(() => saveProgress(number, { agent: undefined }));
+	await attempt(stopped, `the ${name} was started again once, and stopped again, see ${path.basename(log)}`);
 }
 
 async function builder(ticket: FullTicket, { harder }: Loop, prompt: string): Promise<void> {
@@ -225,7 +230,8 @@ async function answered(number: number, answer: Answer): Promise<void> {
 	const after = useAnswer(loop, ci, answer, fromTeam(() => redBeforeNewBuilder(root)));
 	saveProgress(number, { ci: after.waiting, loop });
 	await tellCi(number, ci, answer, after);
-	if (after.next === "retry") return;
+	// The longest time counts for each run.
+	if (after.next === "retry") return startStep(number, "CI");
 	if (after.next === "start") return handOver(number, startOfCi(await git("merge-base", DEV, ci.commit), ci, answer));
 	if (after.next === "green" && !loop.atReview) return putInDev(ticket, loop);
 	await finish(ticket, loop);

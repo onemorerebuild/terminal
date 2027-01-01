@@ -1,11 +1,12 @@
-// One look for what stands still and for the lines of the board, without a model. Runs on its own, a window of pi starts it every minute.
+// One look for what stands still, which it lets go on once, and for the lines of the board. Without a model. Runs on its own, a window of pi starts it every minute.
 import * as fs from "node:fs";
 import * as path from "node:path";
-import { checkAccount, isAlive, isTaken, lock, logs, openTickets, progressOf, project, pullRequestFile, queueFile, refineLock, root, saidLog, take, tell, waitingTickets, watchLock, writeLines } from "./github.ts";
+import { checkAccount, checksOf, isAlive, isTaken, lock, logs, move, openTickets, progressOf, project, pullRequestFile, queueFile, refineLock, refinerFile, root, runOf, saidLog, saveProgress, startScript, startStep, stopRun, take, tell, waitingTickets, watchLock, withToMain, writeLines } from "./github.ts";
 import { changedLines, type LineFacts } from "./board-line.ts";
-import { readPullRequest } from "./pull-request.ts";
+import { triedAgain, wentOnByItself } from "./progress.ts";
+import { BRANCH, readPullRequest, runsOf, withStopped } from "./pull-request.ts";
 import { readQueue } from "./queue.ts";
-import { type Said, type Seen, type Standstill, standstills, standstillText, toTell } from "./standstill.ts";
+import { overTimeText, type Said, type Seen, type Standstill, standstills, standstillText, type TimedStep, toTell } from "./standstill.ts";
 import { agentsAtOnce, longestMinutes, refineAfterMinutes } from "./templates.ts";
 
 const LAST_LINES = 10;
@@ -32,6 +33,59 @@ function lastLines(name: string): string {
 	return lines.slice(-LAST_LINES).map((line) => line.slice(0, LINE_CHARACTERS)).join("\n");
 }
 
+const startedAgain = (step: TimedStep) => `Nothing ran for it. This step was started again: ${step}.`;
+
+async function stepAgain(number: number, step: TimedStep, status: string): Promise<boolean> {
+	// The chain goes on by itself with what is approved or waits for CI.
+	if (status !== "Approved" && !progressOf(number).ci) await move(number, "Approved");
+	await triedAgain(number, step, startedAgain(step));
+	startScript("chain");
+	return true;
+}
+
+async function refineAgain(numbers: number[]): Promise<boolean> {
+	startScript("refine", numbers);
+	for (const number of numbers) await triedAgain(number, "refine", startedAgain("refine"));
+	return true;
+}
+
+async function ciAgain(number: number): Promise<boolean> {
+	const ci = progressOf(number).ci!;
+	const run = await runOf(ci);
+	if (!run || run.status === "completed") return false;
+	// For the chain a run that was stopped is CI itself that fails, and it starts that again once.
+	saveProgress(number, { ci: { ...ci, retried: undefined } });
+	await stopRun(run.databaseId);
+	startStep(number, "CI");
+	await triedAgain(number, "CI", overTimeText("CI", longestMinutes(root).CI));
+	return true;
+}
+
+/** The look at the pull request runs again what was stopped. */
+const pullRequestAgain = ({ tickets, since }: Standstill) =>
+	withToMain(async () => {
+		const now = readPullRequest(pullRequestFile);
+		if (now?.state !== "checks" || now.since !== since) return true;
+		const running = (await checksOf(BRANCH)).filter(({ bucket }) => bucket === "pending");
+		if (!running.length) return false;
+		for (const run of runsOf(running)) await stopRun(run);
+		fs.writeFileSync(pullRequestFile, JSON.stringify(withStopped(now, running)));
+		for (const number of tickets) await wentOnByItself(number, overTimeText("CI of the pull request to `main`", longestMinutes(root).CI));
+		return true;
+	});
+
+/** Gives false when there is nothing that a script can do. */
+async function tryAgain(one: Standstill, { tickets }: LineFacts): Promise<boolean> {
+	if (one.triedAgain || one.why === "not told") return false;
+	const [number] = one.tickets;
+	if (one.why === "nothing runs") {
+		if (one.step === "refine") return refineAgain(one.tickets);
+		return stepAgain(number, one.step as TimedStep, tickets.find((ticket) => ticket.number === number)!.status);
+	}
+	if (one.step !== "CI") return false;
+	return progressOf(number).ci ? ciAgain(number) : pullRequestAgain(one);
+}
+
 async function look(): Promise<void> {
 	const [waiting, tickets] = await Promise.all([waitingTickets(), openTickets()]);
 	const said: Said[] = read(saidLog).split("\n").filter(Boolean).map((line) => JSON.parse(line));
@@ -45,6 +99,7 @@ async function look(): Promise<void> {
 		isAlive,
 		chainRuns: isTaken(lock),
 		refiningSince: isTaken(refineLock) ? writtenAt(refineLock) : undefined,
+		refiner: fs.existsSync(refinerFile) ? JSON.parse(read(refinerFile)) : undefined,
 		queue: readQueue(queueFile),
 		pullRequest: readPullRequest(pullRequestFile),
 		said,
@@ -54,14 +109,17 @@ async function look(): Promise<void> {
 	};
 	const before: Seen = JSON.parse(read(seenFile) || "{}");
 	const { tell: due, seen } = toTell(before, standstills(facts), facts.now);
-	for (const one of due) {
+	if (due.length) await checkAccount();
+	const left: Standstill[] = [];
+	for (const one of due) if (!(await tryAgain(one, facts))) left.push(one);
+	for (const one of left) {
 		const name = logOf(one);
 		tell("standstill", standstillText(one, facts, { name, lines: lastLines(name) }), one.tickets);
 	}
 	fs.writeFileSync(seenFile, JSON.stringify(seen));
 	const lines = changedLines(facts);
 	if (!lines.length) return;
-	await checkAccount();
+	if (!due.length) await checkAccount();
 	await writeLines(lines);
 }
 
