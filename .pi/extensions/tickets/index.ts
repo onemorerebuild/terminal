@@ -5,11 +5,11 @@ import * as path from "node:path";
 import { StringEnum } from "@earendil-works/pi-ai";
 import { SessionManager, type ExtensionAPI, type ExtensionContext, type ExtensionCommandContext } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
-import { checkAccount, closeAsSame, commentsFile, fetchOrigin, giveEyes, isAlive, isTaken, keepLock, lock, logs, move, newBug, newTicket, nextMilestone, openTickets, placeInColumn, progressLog, progressOf, project, putUnder, queueFile, readTicket, refineLock, root, saidLog, say, sendBack, setDifficulty, setWaits, signal, sortLock, tell, tidy, trees, waitingTickets, writeTicket, writeBody, writtenSince, moveRefused, addComment, saveProgress, sessions } from "./github.ts";
+import { checkAccount, closeAsSame, commentsFile, fetchOrigin, giveEyes, isAlive, isTaken, keepLock, lock, logs, move, newBug, newTicket, nextMilestone, openTickets, placeInColumn, progressLog, progressOf, project, putUnder, queueFile, readTicket, refineLock, root, saidLog, say, sendBack, setDifficulty, setWaits, signal, sortLock, tell, tidy, trees, waitingTickets, writeTicket, writeBody, writtenSince, moveRefused, addComment, addReason, saveProgress, sessions } from "./github.ts";
 import { addFindings, addLine, addProposal, closedQuestions, decisions, giveAtStart, gitStatus, LINE_KINDS, linesOf, openQuestions, readLog, showLines } from "./progress.ts";
 import { addAgain, changeQueue, finish, listQueue, offer, put, putRefused, questionAnswered, readQueue, rememberLookedAt, settle, startKeeping, startRound, takeFirst, withTickets, type Item } from "./queue.ts";
 import { approvedFeatures, commentsText, explain, fill, FOR_LATER, hasQuestion, isAnswered, LABELS, line, list, type News, outsiderNote, PLACES_TO_PROPOSE, proposalText, readNews, refused, STATUSES, toApprove, hasWorkForChain, toRefine, wrongBack, wrongClose, wrongFound, wrongKeptText, wrongNew, wrongOrder, wrongParts, wrongPlace, wrongReply, wrongToKeep, wrongText, wrongToPlan, wrongToRewrite, wrongUpdate, wrongWaits, WEIGHTS, findingsText, isSerious, wrongResult, withAnswer, wrongAnswer } from "./rules.ts";
-import { built, goesOn, wrongComment } from "./steps.ts";
+import { built, goesOn, waits, wrongComment } from "./steps.ts";
 import { readComments, rewrite, takeComments, toRefineFor, toSort } from "./comments.ts";
 import { mistakesOf, mistakeText, readPitfalls, wrongLesson } from "./lessons.ts";
 import { wrongTools, readNamedProfile } from "./profiles.ts";
@@ -347,13 +347,17 @@ function planningTools(pi: ExtensionAPI): void {
 	pi.registerTool({
 		name: "ticket_waits",
 		label: "Change what a ticket waits for",
-		description: "Change only what a ticket waits for. waits_for is the full list of the tickets that must be built first: what you leave out is removed, empty removes all. The text and the column stay.",
+		description: "Change only what a ticket waits for. waits_for is the full list of the tickets that must be built first: what you leave out is removed, empty removes all. part is why: the file or part that both change, or what is needed from that ticket. It is written under the ticket, once for each ticket that it waits for. The text and the column stay.",
 		promptSnippet: "Change what a ticket waits for",
-		parameters: Type.Object({ number: Type.Integer(), waits_for: Type.Array(Type.Integer()) }),
-		async execute(_id, { number, waits_for }) {
-			refuse(wrongWaits(number, waits_for, await openTickets()));
+		parameters: Type.Object({ number: Type.Integer(), waits_for: Type.Array(Type.Object({ number: Type.Integer(), part: Type.String({ minLength: 1 }) })) }),
+		async execute(_id, { number, waits_for }, _signal, _onUpdate, ctx) {
+			const others = waits_for.map((other) => other.number);
+			const session = `\`${ctx.sessionManager.getSessionId()}\``;
+			const reasons = waits_for.map((other) => ({ step: waits(other.number, other.part, session), once: `waits for #${other.number}` }));
+			refuse(wrongWaits(number, others, await openTickets()) ?? reasons.map(({ step }) => wrongComment(step)).find(Boolean));
 			await checkAccount();
-			await setWaits(number, waits_for);
+			await setWaits(number, others);
+			for (const { step, once } of reasons) await addReason(number, step, once);
 			return answer(`The waits of #${number} are changed.`);
 		},
 	});
