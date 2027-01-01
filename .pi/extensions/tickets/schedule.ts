@@ -10,7 +10,8 @@ export type Round = {
 	pointsOf: (number: number) => string[] | undefined;
 	repair: (found: Checked[]) => Promise<void>;
 	sayOpen: (open: Checked) => Promise<void>;
-	plan: () => Promise<void>;
+	/** `fresh` are the tickets that are new in Refined, each needs its place. */
+	plan: (fresh: number[]) => Promise<void>;
 	/** The tickets of this round, also what the refiner made itself. */
 	workedOn: () => number[];
 	tickets: () => Promise<RoundTicket[]>;
@@ -80,7 +81,7 @@ export async function runRound(numbers: number[], round: Round): Promise<void> {
 	if (stopped && !(await toRead()).length) return tellQuestions();
 	const open = await checkAndRepair(toRead, round);
 	try {
-		await plan();
+		await plan(numbersOf(await toRead()));
 	} catch (error) {
 		console.error(error);
 		tell("stopped", `The planner stopped: ${(error as Error).message}. The order is not checked.`);

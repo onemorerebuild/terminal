@@ -6,7 +6,7 @@ Tickets are issues on GitHub. Their status is the column on the [board](https://
 |---|---|---|
 | Ideas | anyone | Maybe, some day. Also what agents find |
 | Backlog | user, or host when the user says so | We want this, but not now |
-| Next | user | Work this out. By itself only comes the bug of an unreliable test, and from the planner a ticket in Ideas or Backlog that one in Refined or Approved waits for |
+| Next | user | Work this out. By itself only comes the bug of an unreliable test, and from the planner a ticket in Ideas or Backlog that one in Refined or Approved waits for, or a feature that it made |
 | Refined | refiner | Written out, for the user to read |
 | Approved | user | Only these are built. Approve with `/ticket` or on the board |
 | Building | by itself | A builder works on it |
@@ -40,7 +40,7 @@ The board does some things by itself. These switches are set in the browser: the
 
 1. **Refine.** When nothing was added to Next for a while, the refiner writes out all of it.
 2. **Check.** A fresh agent reads each ticket that came in Refined, with only the text and the code. What it finds goes back to the refiner once. Then it looks once more, and what is still open is put under the ticket for the user. It changes no ticket. When the check fails, the round goes on, and the user hears which tickets were not checked.
-3. **Plan.** The planner sets the order and what waits for what. Then the user hears that there is something to read.
+3. **Plan.** The planner gives each new ticket its place: under a feature that exists, under a new one, or alone. It sets the order and what waits for what. Then the user hears that there is something to read.
 4. **Approve.** A feature that is approved approves its tickets in Refined, and moves to Building. A single ticket can be approved before the rest is worked out.
 5. **Build.** It starts by itself while pi is open, from the top, but what others wait for goes first. Agents build everything, also `.pi` and this file.
 6. **CI.** A script checks the commits, and merges the ticket with `dev` beside it. CI tests that commit. Work that the script refuses goes back to the builder once.
