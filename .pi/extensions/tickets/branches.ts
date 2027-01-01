@@ -1,8 +1,6 @@
-// The git side of a ticket: putting it in `dev`, and the branch of a feature from before there was a `dev`.
-import * as fs from "node:fs";
-import * as path from "node:path";
+// The git side of a ticket: checking its commits, and putting it in `dev`.
 import { command } from "./github.ts";
-import { ALL_CHANGES, folderName, wrongCommit } from "./rules.ts";
+import { ALL_CHANGES, wrongCommit } from "./rules.ts";
 
 /** Every ticket starts from it and goes into it. */
 export const DEV = "origin/dev";
@@ -26,54 +24,6 @@ export async function mergeWithDev(repo: string, branch: string, message: string
 		if (!collided.length) throw error;
 		return { dev, collided };
 	}
-}
-
-/** The branch of a feature is found by its number, the title can change. */
-async function featureBranch(repo: string, number: number, title: string): Promise<string> {
-	const found = await command("git", ["branch", "--list", `feature/${number}-*`, "--format=%(refname:short)"], repo);
-	if (found) return found;
-	const branch = `feature/${folderName(number, title)}`;
-	await command("git", ["branch", "-q", "--no-track", branch, "origin/main"], repo);
-	return branch;
-}
-
-export async function startOfTicket(repo: string, { feature, featureTitle }: { feature?: number; featureTitle?: string }): Promise<string> {
-	return feature ? featureBranch(repo, feature, featureTitle!) : "origin/main";
-}
-
-export async function featureTree(repo: string, trees: string, branch: string): Promise<string> {
-	const tree = path.join(trees, branch.replace("/", "-"));
-	if (!fs.existsSync(tree)) await command("git", ["worktree", "add", "-q", tree, branch], repo);
-	// A merge that was cut off leaves the worktree beside the branch.
-	await command("git", ["checkout", "-q", branch], tree);
-	return tree;
-}
-
-/**
- * Merges beside the branch of the feature, so that nothing starts from it before it is tested. `keep` or `takeOut` ends it.
- * When the two collide, the files that collide are given, and nothing is left to end.
- */
-export async function putIn(tree: string, feature: string, branch: string, message: string): Promise<string[]> {
-	const git = (...args: string[]) => command("git", args, tree);
-	await git("checkout", "-q", "--detach", feature);
-	try {
-		await git("merge", "-q", "--no-ff", "-m", message, branch);
-	} catch (error) {
-		const collided = (await git("diff", "--name-only", "--diff-filter=U")).split("\n").filter(Boolean);
-		if (!collided.length) throw error;
-		await git("merge", "--abort");
-		await git("checkout", "-q", feature);
-		return collided;
-	}
-	return [];
-}
-
-export async function keep(tree: string, feature: string, commit = "HEAD"): Promise<void> {
-	await command("git", ["checkout", "-q", "-B", feature, commit], tree);
-}
-
-export async function takeOut(tree: string, feature: string): Promise<void> {
-	await command("git", ["checkout", "-q", "--force", feature], tree);
 }
 
 /** A reviewer only judges. When it changed the files or the commits, that is put back and this gives true. */

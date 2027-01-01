@@ -18,8 +18,6 @@ export type Loop = {
 	open: Finding[];
 	/** What CI found, when it was red. */
 	mistakes?: string;
-	/** The last try of CI that was red. */
-	lastRed?: { commit: string; run: number; attempt: number };
 	/** Why a script refused the work of the builder. */
 	refused?: string[];
 	/** The ticket does not go together with the branch that it goes into. */
@@ -88,7 +86,6 @@ export function useAnswer(loop: Loop, waiting: Waiting, answer: Answer, redBefor
 	if (answer.kind === "green") {
 		loop.red = 0;
 		loop.mistakes = undefined;
-		loop.lastRed = undefined;
 		loop.tested = waiting;
 		loop.atReview = !waiting.isReviewed;
 		return { next: "green" };
@@ -108,7 +105,6 @@ function useStart(loop: Loop, { waiting, answer: red }: NonNullable<Waiting["bef
 	const elsewhere = answer.kind === "red" ? red.failed.filter((test) => answer.failed.includes(test)) : [];
 	if (elsewhere.length === red.failed.length) {
 		loop.mistakes = undefined;
-		loop.lastRed = { commit: waiting.commit, run: red.run, attempt: red.attempt };
 		return { next: "elsewhere" };
 	}
 	const after = useRed(loop, waiting, red, redBeforeNewBuilder);
@@ -119,7 +115,6 @@ function useStart(loop: Loop, { waiting, answer: red }: NonNullable<Waiting["bef
 function useRed(loop: Loop, waiting: Waiting, answer: RedAnswer, redBeforeNewBuilder: number): AfterCi {
 	loop.red = (loop.red ?? 0) + 1;
 	loop.mistakes = answer.mistakes;
-	loop.lastRed = { commit: waiting.commit, run: answer.run, attempt: answer.attempt };
 	loop.atReview = false;
 	if (waiting.into) {
 		const { branch, commit } = waiting.into;
@@ -130,12 +125,6 @@ function useRed(loop: Loop, waiting: Waiting, answer: RedAnswer, redBeforeNewBui
 	loop.harder = true;
 	loop.red = 0;
 	return { next: "red" };
-}
-
-/** CI does not start by itself for a commit it already had. Without `again` its old red would count as a new one. */
-export function waitFor({ lastRed }: Loop, commit: string, branch: string): { waiting: Waiting; again?: number } {
-	if (lastRed?.commit !== commit) return { waiting: { commit, branch } };
-	return { waiting: { commit, branch, used: lastRed.attempt }, again: lastRed.run };
 }
 
 export function builderPrompt({ failed, red, harder, open, mistakes, comeBack, refused }: Loop, start: string): string {
@@ -152,11 +141,8 @@ export function builderPrompt({ failed, red, harder, open, mistakes, comeBack, r
 	return failed === FAILED_FOR_HARDER ? `${another} ${found}` : found;
 }
 
-export const featureReviewPrompt = (start: string, before: Finding[]): string =>
-	reviewPrompt(start, before, "the feature in TICKET.md as a whole, all commits together", " Every ticket had its own review. In `ticket_result`, add what the feature does as a whole, and what the user has to try that the tickets do not say.");
-
-export function reviewPrompt(start: string, before: Finding[], what = "TICKET.md", more = ""): string {
-	const prompt = `Review ${what}, the commits in ${start}..HEAD. Only judge, change nothing.${more}`;
+export function reviewPrompt(start: string, before: Finding[]): string {
+	const prompt = `Review TICKET.md, the commits in ${start}..HEAD. Only judge, change nothing.`;
 	if (!before.length) return prompt;
 	return `${prompt}\n\nEarlier reviews found this. Check that it is solved, and that nothing else broke. Each has its ticket or went back to the builder, so do not report again what is medium or low.\n\n${findingsText(before)}`;
 }

@@ -635,10 +635,7 @@ function messages(pi: ExtensionAPI, reloadIfNewer: (ctx: ExtensionContext) => Pr
 			if (changeQueue(queueFile, (queue) => startKeeping(queue, all, keeperLimits(root), when))) start("keep");
 			for (const number of toApprove(all)) await move(number, "Approved");
 			// The feature leaves Approved, so what is refined later is not approved with it.
-			for (const number of approvedFeatures(all)) {
-				await move(number, "Building");
-				if (progressOf(number).problem) saveProgress(number, { problem: undefined });
-			}
+			for (const number of approvedFeatures(all)) await move(number, "Building");
 			if (isTaken(lock)) return;
 			if (!hasWorkForChain(tickets, all, project.agent)) return;
 			await checkAccount();
