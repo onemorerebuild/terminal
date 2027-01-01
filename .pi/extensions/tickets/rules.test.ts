@@ -6,7 +6,7 @@ import * as os from "node:os";
 import * as path from "node:path";
 import { describe, test, type TestContext } from "node:test";
 import { stopCommands, stopped } from "./commands.ts";
-import { playBoard, startsRun, type Played } from "./chain-in-test.ts";
+import { playBoard, startsRun, stepsThatRun, type Played } from "./chain-in-test.ts";
 import { columnNow, moveAgain, moveOrLater, type Board, type Refused } from "./columns.ts";
 import { changedBy, featureTree, keep, putIn, startOfTicket, takeOut, wrongWork } from "./branches.ts";
 import { command } from "./github.ts";
@@ -2239,6 +2239,28 @@ test("test.yml starts each run that is waited for", () => {
 			assert.ok(startsRun(event, event === "push" ? tested : "main"), `${event} of ${tested}`);
 		}
 	assert.equal(startsRun("push", "feature/10-splits"), false);
+});
+
+const LOOK = "Look what to test";
+const TOOLS = "Test the ticket tools";
+const FULL = "devenv test";
+const testsOf = (event: string, ref: string, tests: "" | "tools" | "none") => stepsThatRun(event, ref, tests).filter((step) => [LOOK, TOOLS, FULL].includes(step));
+
+test("the merge queue always gets the full test", () => {
+	const workflow = fs.readFileSync(path.resolve(import.meta.dirname, "../../../.github/workflows/test.yml"), "utf8");
+	assert.match(workflow, /^  merge_group:$/m);
+	assert.doesNotMatch(workflow, /^    if:/m);
+	for (const tests of ["", "tools", "none"] as const) assert.deepEqual(testsOf("merge_group", "refs/heads/gh-readonly-queue/main/pr-1-abc", tests), [FULL]);
+});
+
+test("a push of a ticket and a pull request are tested for what they changed", () => {
+	for (const [event, ref] of [["push", "refs/heads/ticket/1-a"], ["pull_request", "refs/pull/1/merge"]]) {
+		assert.deepEqual(testsOf(event, ref, ""), [LOOK, FULL]);
+		assert.deepEqual(testsOf(event, ref, "tools"), [LOOK, TOOLS]);
+		assert.deepEqual(testsOf(event, ref, "none"), [LOOK]);
+	}
+	assert.deepEqual(testsOf("push", "refs/heads/ticket/1-a-start", "tools"), [FULL]);
+	assert.deepEqual(testsOf("push", "refs/heads/main", "tools"), []);
 });
 
 const ciOf = (conclusion: string, log = "", attempt = 1, status = "completed") => ({

@@ -17,6 +17,18 @@ export function startsRun(event: string, branch: string): boolean {
 	return branches.split(",").some((pattern) => path.matchesGlob(branch, pattern.trim().replaceAll('"', "")));
 }
 
+/** The steps of `test.yml` that run, when "Look what to test" would say `tests`. A step is called by its first line. */
+export function stepsThatRun(event: string, ref: string, tests: "" | "tools" | "none"): string[] {
+	const outputs = { tests: "" };
+	const steps = { look: { outputs }, cargo: { outputs: {} } };
+	return fs.readFileSync(WORKFLOW, "utf8").split(/^    steps:\n/m)[1].split(/^      - /m).slice(1).flatMap((step) => {
+		const condition = step.match(/^        if: (?:\$\{\{)?(.*?)(?:\}\})?$/m)?.[1];
+		if (condition && !new Function("github", "steps", "endsWith", `return ${condition.replaceAll(".cache-hit", '["cache-hit"]')}`)({ event_name: event, ref }, steps, (text: string, end: string) => text.endsWith(end))) return [];
+		if (step.includes("id: look")) outputs.tests = tests;
+		return [step.split("\n")[0].replace(/^(name|run|uses): /, "")];
+	});
+}
+
 /** What the chain asks for, in files, so that every process sees it. */
 const inFolder = (folder: string) => {
 	const file = (name: string) => path.join(folder, name);
