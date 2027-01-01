@@ -267,7 +267,7 @@ type Buildable = Pick<Ticket, "number" | "status" | "author" | "difficulty" | "h
 /** The parts of a template that are never None make the text. */
 export const hasText = ({ parts }: Template, body: string) => parts.filter((part) => part.neverNone).every(({ name }) => section(body, name));
 
-function whyNotBuilt({ author, difficulty, hasText }: Buildable, us: string): string | undefined {
+export function whyNotBuilt({ author, difficulty, hasText }: Buildable, us: string): string | undefined {
 	if (author !== us) return `it is written by ${author}, make our own ticket of it`;
 	if (!hasText) return "it has no text in its template, refine it";
 	if (!difficulty) return "it has no difficulty, set it with ticket_difficulty";
@@ -293,10 +293,10 @@ export function wrongToBuild(ticket: Buildable, us: string): string | undefined 
 const isOurs = (ticket: Ticket, us: string) => !wrongToBuild(ticket, us);
 
 /** A feature is not built itself, so the tickets under it wait for what it waits for. */
-const waitsForFirst = ({ blockers, featureBlockers = [] }: Pick<Ticket, "blockers" | "featureBlockers">) => [...blockers, ...featureBlockers];
+export const waitsForFirst = ({ blockers, featureBlockers = [] }: Pick<Ticket, "blockers" | "featureBlockers">) => [...blockers, ...featureBlockers];
 
 /** What is in main is closed, and no blocker anymore. A feature is in dev when everything under it is. */
-function isInDev(number: number, tickets: Ticket[]): boolean {
+export function isInDev(number: number, tickets: Ticket[]): boolean {
 	const ticket = tickets.find((other) => other.number === number);
 	return !!ticket?.built || (!!ticket?.isFeature && under(number, tickets).every((other) => other.built));
 }
