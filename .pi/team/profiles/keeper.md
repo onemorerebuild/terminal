@@ -1,7 +1,7 @@
 ---
 name: keeper
 model: anthropic/claude-sonnet-5-6:medium
-tools: read, grep, find, ls, ticket_list, ticket_read, ticket_text, ticket_close, ticket_place, ticket_propose
+tools: read, grep, find, ls, ticket_list, ticket_read, ticket_text, ticket_close, ticket_place, ticket_propose, ticket_lesson
 skills: tidy-ideas
 starts_with:
 ---

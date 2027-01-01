@@ -147,15 +147,16 @@ export type Finding = { weight: (typeof WEIGHTS)[number]; wrong: string; where: 
 /** What goes back to the builder, the rest becomes a ticket. */
 export const isSerious = ({ weight }: Finding) => weight === "breaking" || weight === "high";
 
-function wrongFinding(finding: Finding): string | undefined {
+function wrongFinding(finding: Finding, pitfalls: string[]): string | undefined {
+	if (finding.pitfall !== "new" && !pitfalls.includes(finding.pitfall)) return `There is no pitfall "${finding.pitfall}". Take a name from .pi/team/skills/pitfalls.md, or "new".`;
 	const empty = (["where", "seen", "should", "pitfall"] as const).find((name) => !finding[name].trim());
 	if (empty) return `"${empty}" of "${finding.wrong}" is empty.`;
 	return wrongTitle(finding.wrong) ?? personal([finding.where, finding.seen, finding.should, finding.pitfall].join("\n"));
 }
 
 /** Without something serious the ticket goes on, so it needs the text of its pull request. */
-export function wrongResult(template: Template, found: Finding[], parts: Filled[] | undefined): string | undefined {
-	const wrong = found.map(wrongFinding).find(Boolean);
+export function wrongResult(template: Template, found: Finding[], parts: Filled[] | undefined, pitfalls: string[]): string | undefined {
+	const wrong = found.map((finding) => wrongFinding(finding, pitfalls)).find(Boolean);
 	if (wrong) return wrong;
 	if (!found.some(isSerious)) return wrongParts(template, parts ?? []);
 }

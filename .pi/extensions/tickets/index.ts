@@ -6,16 +6,17 @@ import { StringEnum } from "@earendil-works/pi-ai";
 import { SessionManager, type ExtensionAPI, type ExtensionContext, type ExtensionCommandContext } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
 import { checkAccount, closeAsSame, commentsFile, git, giveEyes, isAlive, isTaken, keepLock, lock, logs, move, newBug, newTicket, nextMilestone, openTickets, placeInColumn, progressLog, progressOf, project, putUnder, queueFile, readTicket, refineLock, report, root, say, sendBack, setDifficulty, setWaits, signal, sortLock, tell, tidy, trees, waitingTickets, writeTicket, writeBody, writtenSince } from "./github.ts";
-import { addFindings, addLine, closedQuestions, giveAtStart, gitStatus, LINE_KINDS, linesOf, openQuestions, readLog, showLines } from "./progress.ts";
+import { addFindings, addLine, addProposal, closedQuestions, giveAtStart, gitStatus, LINE_KINDS, linesOf, openQuestions, readLog, showLines } from "./progress.ts";
 import { addAgain, changeQueue, finish, listQueue, offer, put, putRefused, questionAnswered, readQueue, rememberLookedAt, settle, startKeeping, startRound, takeFirst, withTickets, type Item } from "./queue.ts";
 import { approvedFeatures, commentsText, explain, fill, FOR_LATER, hasQuestion, isAnswered, LABELS, line, list, type News, outsiderNote, PLACES_TO_PROPOSE, proposalText, readNews, refused, STATUSES, toApprove, hasWorkForChain, toRefine, wrongBack, wrongClose, wrongComment, wrongDelivery, wrongFound, wrongKeptText, wrongNew, wrongOrder, wrongParts, wrongPlace, wrongToKeep, wrongText, wrongToPlan, wrongToRewrite, wrongUpdate, wrongWaits, WEIGHTS, findingsText, isSerious, wrongResult, withAnswer, wrongAnswer } from "./rules.ts";
 import { readComments, rewrite, takeComments, toRefineFor, toSort } from "./comments.ts";
+import { mistakesOf, mistakeText, readPitfalls, wrongLesson } from "./lessons.ts";
 import { wrongTools, readNamedProfile } from "./profiles.ts";
 import { startHost } from "./host.ts";
 import { stopCommands } from "./commands.ts";
 import { handoverTool, researchTool } from "./research.ts";
 import { type Entry, messagesOf, messageWithCall } from "./session-log.ts";
-import { difficultyNames, featureTemplate, keeperLimits, pullRequestTemplate, queueTimes, refineAfterMinutes, ticketTemplate } from "./templates.ts";
+import { difficultyNames, featureTemplate, keeperLimits, lessonLimits, pullRequestTemplate, queueTimes, refineAfterMinutes, ticketTemplate } from "./templates.ts";
 
 const LOOK_AT_BOARD = 60_000;
 const saidLog = path.join(logs, "queue.log");
@@ -94,6 +95,8 @@ function logTools(pi: ExtensionAPI): void {
 	});
 }
 
+const messageOfCall = (ctx: ExtensionContext, id: string) => ({ session: ctx.sessionManager.getSessionId(), id: messageWithCall(entriesOf(ctx), id)! });
+
 function resultTool(pi: ExtensionAPI, number: number): void {
 	const Found = Type.Array(Type.Object({ weight: StringEnum(WEIGHTS), wrong: Type.String(), where: Type.String(), seen: Type.String(), should: Type.String(), pitfall: Type.String() }));
 	pi.registerTool({
@@ -103,12 +106,11 @@ function resultTool(pi: ExtensionAPI, number: number): void {
 		promptSnippet: "Give what you found, and the text of the pull request",
 		parameters: Type.Object({ found: Found, parts: Type.Optional(Parts) }),
 		async execute(id, { found, parts }, _signal, _onUpdate, ctx) {
-			refuse(wrongResult(pullRequestTemplate(), found, parts));
+			refuse(wrongResult(pullRequestTemplate(), found, parts, [...readPitfalls(root).keys()]));
 			const result = found.some(isSerious) ? undefined : parts;
 			const last = result ? fill(pullRequestTemplate(), [...result, { part: "Tickets", text: `#${number}` }]) : findingsText(found);
 			await report(number, { found, result, last });
-			const message = { session: ctx.sessionManager.getSessionId(), id: messageWithCall(entriesOf(ctx), id)! };
-			addFindings(progressLog, number, ownProfile(), message, found);
+			addFindings(progressLog, number, ownProfile(), messageOfCall(ctx, id), found);
 			return answer(`The result of #${number} is saved.`);
 		},
 	});
@@ -121,9 +123,11 @@ function questionTool(pi: ExtensionAPI, number: number): void {
 		description: "Only when the ticket leaves a choice open that someone would notice: stop with one question for the user. One paragraph, at most 280 characters, for someone who does not read code. You get the ticket back with the answer.",
 		promptSnippet: "Stop with a question that the ticket leaves open",
 		parameters: Type.Object({ question: Type.String() }),
-		async execute(_id, { question }) {
+		async execute(id, { question }, _signal, _onUpdate, ctx) {
 			refuse(wrongUpdate(question));
 			await report(number, { question: question.trim() });
+			// A ticket that is not clear is a mistake of the refiner.
+			addFindings(progressLog, number, ownProfile(), messageOfCall(ctx, id), [{ wrong: question.trim(), pitfall: "new", skill: "write-tickets" }]);
 			return { ...answer("The question goes to the user. Stop now."), terminate: true };
 		},
 	});
@@ -402,11 +406,35 @@ function closeTool(pi: ExtensionAPI): void {
 	});
 }
 
+function lessonTool(pi: ExtensionAPI): void {
+	pi.registerTool({
+		name: "ticket_lesson",
+		label: "Propose a lesson",
+		description: "Make a ticket in Ideas that proposes a linter or a rule for a mistake that came back, or to remove a rule. pitfall is its name, or new. lines is only for new: the numbers of the lines of the log that are the same mistake. title is at most 72 characters, text at most 300 words: what should change, and in which skill or linter. The mistakes are put under the text by themselves.",
+		promptSnippet: "Propose a linter or a rule for a mistake that came back, or to remove a rule",
+		parameters: Type.Object({ pitfall: Type.String(), lines: Type.Optional(Type.Array(Type.Integer())), title: Type.String(), text: Type.String() }),
+		async execute(_id, { title, text, ...lesson }) {
+			const log = readLog(progressLog);
+			const open = (await openTickets()).map((ticket) => ticket.number);
+			refuse(wrongNew(title, text) ?? wrongLesson(log, readPitfalls(root), open, lesson, lessonLimits(root).after));
+			await checkAccount();
+			const mistakes = mistakesOf(log, lesson);
+			const examples = mistakes.length ? `\n\nThe mistake:\n${mistakes.map((line) => `- ${mistakeText(line)}`).join("\n")}` : "";
+			const number = await newTicket(title.trim(), "Task", `${text.trim()}${examples}`, "Ideas");
+			addProposal(progressLog, number, ownProfile(), title.trim(), lesson.pitfall, mistakes.map((line) => line.number));
+			const { body } = await readTicket(number);
+			changeQueue(queueFile, (queue) => rememberLookedAt(queue, number, body));
+			return answer(`#${number} is in Ideas.`);
+		},
+	});
+}
+
 /** What the keeper may do. Nothing here moves a ticket to another column. */
 function keepingTools(pi: ExtensionAPI): void {
 	readingTools(pi);
 	orderTool(pi);
 	closeTool(pi);
+	lessonTool(pi);
 
 	pi.registerTool({
 		name: "ticket_text",

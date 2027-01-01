@@ -32,6 +32,12 @@ export type Line = {
 	closes?: number;
 	/** How the builder came to the mistake that a reviewer found, or "new". */
 	pitfall?: string;
+	/** Where the mistake was made. */
+	where?: string;
+	/** The skill that a mistake counts for, when no reviewer found it. */
+	skill?: string;
+	/** Of the line of a proposal: the lines of the mistakes that it is about. */
+	proposes?: number[];
 };
 export type NumberedLine = Line & { number: number; closedBy?: number };
 
@@ -76,11 +82,17 @@ export function addLine(file: string, { ticket, kind, words, quote, approved_in,
 export const addScriptLine = (file: string, ticket: number, words: string) =>
 	append(file, { at: new Date().toISOString(), profile: "script", ticket, kind: "found", words });
 
-/** What a reviewer found, each with the pitfall that the reviewer gave it. */
-export function addFindings(file: string, ticket: number, profile: string, message: Line["message"], found: Pick<Finding, "wrong" | "pitfall">[]): void {
+type Mistake = Pick<Finding, "wrong" | "pitfall"> & Pick<Line, "where" | "skill">;
+
+/** Each with the pitfall that it was given. */
+export function addFindings(file: string, ticket: number, profile: string, message: Line["message"], found: Mistake[]): void {
 	const at = new Date().toISOString();
-	for (const { wrong, pitfall } of found) append(file, { at, profile, ticket, kind: "found", words: wrong, message, pitfall });
+	for (const { wrong, pitfall, where, skill } of found) append(file, { at, profile, ticket, kind: "found", words: wrong, message, pitfall, where, skill });
 }
+
+/** `ticket` is the proposal, `mistakes` are the lines that it is about. */
+export const addProposal = (file: string, ticket: number, profile: string, words: string, pitfall: string, mistakes: number[]) =>
+	append(file, { at: new Date().toISOString(), profile, ticket, kind: "chosen", words, pitfall, proposes: mistakes });
 
 function append(file: string, line: Line): void {
 	fs.mkdirSync(path.dirname(file), { recursive: true });
