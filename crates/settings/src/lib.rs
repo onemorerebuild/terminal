@@ -396,7 +396,7 @@ fn hex_colors<'de, D: Deserializer<'de>>(deserializer: D) -> Result<[u32; 8], D:
 
 fn parse_color(text: &str) -> Result<u32, String> {
     text.strip_prefix('#')
-        .filter(|hex| hex.len() == 6)
+        .filter(|hex| hex.len() == 6 && hex.chars().all(|digit| digit.is_ascii_hexdigit()))
         .and_then(|hex| u32::from_str_radix(hex, 16).ok())
         .ok_or_else(|| format!("`{text}` is not a color like `#1e222a`"))
 }
