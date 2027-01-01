@@ -40,8 +40,6 @@ export const waits = (other: number, part: string, sessions: string): Step => fi
 
 export const inDev = (sessions: string): Step => ({ name: "In dev", text: paragraphs("It goes to `main` with a pull request that you merge.", inSession(sessions)) });
 
-export const pullRequestOpen = (link: string, sessions: string): Step => ({ name: "Pull request open", text: paragraphs(link, inSession(sessions)) });
-
 export const orderWasWrong = (files: string[], sessions: string): Step =>
 	fitted("The order was wrong", `It collides with another ticket in ${files.join(", ")}.`, "It goes back to the builder.", inSession(sessions));
 

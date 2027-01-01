@@ -149,9 +149,9 @@ export function giveAtStart(pi: ExtensionAPI, file: string, kinds: () => Line["k
 export async function gitStatus(repo: string, ticket: number): Promise<string> {
 	const git = (...args: string[]) => command("git", args, repo);
 	const names = async (...args: string[]) => (await git("branch", "--format=%(refname:short)", ...args)).split("\n").filter(Boolean).join(", ");
-	const branches = await names("--list", `ticket/${ticket}-*`, `feature/${ticket}-*`);
+	const branches = await names("--list", `ticket/${ticket}-*`);
 	const last = await git("log", "--all", "-1", `--grep=^Ticket ${ticket}:`, "--format=%H");
-	const inIt = last && (await names("-a", "--contains", last, "--list", "main", "origin/main", "origin/dev", "feature/*"));
-	const where = last ? `Its last commit ${last.slice(0, 7)} is in ${inIt || "no main, no dev and no feature"}.` : "No commit of it.";
+	const inIt = last && (await names("-a", "--contains", last, "--list", "main", "origin/main", "origin/dev"));
+	const where = last ? `Its last commit ${last.slice(0, 7)} is in ${inIt || "no main and no dev"}.` : "No commit of it.";
 	return `${branches ? `Branches: ${branches}.` : "No branch of its own."} ${where}`;
 }

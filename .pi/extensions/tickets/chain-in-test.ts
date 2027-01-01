@@ -50,33 +50,21 @@ const keyOf = (branch: string) => branch.match(/\d+/)?.[0] ?? branch;
 
 /** The newest first, like `gh` gives them. */
 const pullRequestsIn = (folder: string, branch: string) => JSON.parse(inFolder(folder).read(`pr-${keyOf(branch)}`) || "[]");
-const pullRequestIn = (folder: string, branch: string) => pullRequestsIn(folder, branch)[0];
-
-const canBeMerged = (folder: string, branch: string) => spawnSync("git", ["merge-tree", "--write-tree", "main", branch], { cwd: inFolder(folder).file("origin") }).status === 0;
 
 /** A run is there only when `test.yml` says so at that moment, like on GitHub. */
-function startRun(folder: string, event: "push" | "pull_request", branch: string): void {
+function startRun(folder: string, branch: string): void {
 	const { file, read, next, write } = inFolder(folder);
-	// A pull request is to main, a push is of the branch itself.
-	if (!startsRun(event, event === "push" ? branch : "main")) return;
+	if (!startsRun("push", branch)) return;
 	const commit = spawnSync("git", ["rev-parse", branch], { cwd: file("origin"), encoding: "utf8" }).stdout.trim();
 	if (!read(`run-${commit}`)) write(`run-${commit}`, next(`ci-${keyOf(branch)}`) || "success");
-	fs.appendFileSync(file("started"), `${event} ${branch} ${commit}\n`);
-}
-
-/** GitHub starts none for a pull request that collides. */
-function startPullRequestRun(folder: string, branch: string): void {
-	const request = pullRequestIn(folder, branch);
-	if (request?.state === "OPEN" && request.headRefName === branch && canBeMerged(folder, branch)) startRun(folder, "pull_request", branch);
+	fs.appendFileSync(file("started"), `push ${branch} ${commit}\n`);
 }
 
 /** What `git push` starts on GitHub. */
 function playPush(folder: string, updates: string): void {
 	for (const [, commit, ref] of updates.trim().split("\n").map((line) => line.split(" "))) {
 		const branch = ref.replace("refs/heads/", "");
-		if (/^0+$/.test(commit)) continue;
-		startRun(folder, "push", branch);
-		startPullRequestRun(folder, branch);
+		if (!/^0+$/.test(commit)) startRun(folder, branch);
 	}
 }
 
@@ -97,7 +85,7 @@ function playGitHub(folder: string, args: string[]): string {
 		number, title, body, author: { login: NAME }, issueType: { name: type },
 		labels: { nodes: [{ name: "tools" }, { name: "difficulty: Normal" }] },
 		blockedBy: { nodes: waitsFor.map((other) => ({ number: other, state: isOpen(other) ? "OPEN" : "CLOSED" })) },
-		parent: feature ? { number: feature, title: issues.find((issue) => issue.number === feature)!.title, blockedBy: { nodes: [] } } : null,
+		parent: feature ? { number: feature, blockedBy: { nodes: [] } } : null,
 		subIssues: { totalCount: isFeature ? 1 : 0 },
 		projectItems: { nodes: [{ project: { number: 1 }, fieldValueByName: { name: read(`column-${number}`) } }] },
 		comments: { nodes: [] },
@@ -151,13 +139,7 @@ function playGitHub(folder: string, args: string[]): string {
 		const url = `https://example.com/pull/${[keyOf(branch), before.length || ""].filter(Boolean).join("-")}`;
 		write(`pr-${keyOf(branch)}`, JSON.stringify([{ url, state: "OPEN", headRefName: branch, title: after("--title"), body: after("--body") }, ...before]));
 		write("step", `pull request of ${branch} opened`);
-		startPullRequestRun(folder, branch);
 		return url;
-	}
-	if (command === "pr view") {
-		const number = args[2].split("/").pop()!;
-		const { headRefName } = pullRequestIn(folder, number);
-		return JSON.stringify({ mergeable: next(`mergeable-${number}`) || (canBeMerged(folder, headRefName) ? "MERGEABLE" : "CONFLICTING") });
 	}
 	return "";
 }

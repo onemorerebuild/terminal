@@ -14,10 +14,7 @@ export const isForLater = ({ status }: Pick<Ticket, "status">) => FOR_LATER.some
 export const LABELS = ["pty", "vt", "window", "settings", "core", "tools", "docs"] as const;
 
 /** `built` is in `dev`, and not in `main` yet. */
-export type Ticket = { number: number; title: string; status: string; label: string; type: string; author: string; difficulty?: string; hasText: boolean; blockers: number[]; feature?: number; featureBlockers?: number[]; isFeature?: boolean; built?: boolean; atCi?: boolean } & FeatureState;
-
-/** What the delivery of a feature knows about a ticket under it. */
-type FeatureState = { feel?: boolean; holds?: boolean; asked?: boolean; featureStopped?: boolean };
+export type Ticket = { number: number; title: string; status: string; label: string; type: string; author: string; difficulty?: string; hasText: boolean; blockers: number[]; feature?: number; featureBlockers?: number[]; isFeature?: boolean; built?: boolean; atCi?: boolean };
 
 /** What needs the user, the most important first. */
 export const KINDS = ["standstill", "stopped", "refused", "question", "refining", "approve", "test", "proposal"] as const;
@@ -353,17 +350,8 @@ export const approvedFeatures = (tickets: Ticket[]) => tickets.filter((ticket) =
 
 const under = (feature: number, tickets: Ticket[]) => tickets.filter((ticket) => ticket.feature === feature);
 
-export function wrongDelivery(feature: number, tickets: Ticket[]): string | undefined {
-	const all = under(feature, tickets);
-	if (!all.some((ticket) => ticket.built)) return `Nothing is built under #${feature}.`;
-	if (all.some((ticket) => ticket.status === "Review")) return `A pull request of #${feature} is waiting, it has to be merged first.`;
-	const first = all.find((ticket) => ticket.holds && !ticket.built);
-	if (first) return `The pull request of #${feature} waits for #${first.number}.`;
-}
-
-export function wrongAnswer({ number, status, isFeature }: Pick<Ticket, "number" | "status" | "isFeature">, stopped: boolean, answer: string): string | undefined {
+export function wrongAnswer({ number, status }: Pick<Ticket, "number" | "status">, stopped: boolean, answer: string): string | undefined {
 	if (!answer.trim()) return "The answer is empty.";
-	if (isFeature) return `#${number} is a feature, only a ticket can go on.`;
 	if (status !== "Stopped") return `#${number} is in ${status}, only a ticket in Stopped can go on.`;
 	if (!stopped) return `#${number} did not stop.`;
 	return personal(answer);
@@ -371,36 +359,19 @@ export function wrongAnswer({ number, status, isFeature }: Pick<Ticket, "number"
 
 export const withAnswer = (body: string, answer: string) => `${body.trim()}\n\n## Answer of the user\n\n${answer.trim()}`;
 
-/** The features whose pull request can open now. */
-export function toDeliver(tickets: Ticket[]): number[] {
-	const features = [...new Set(tickets.flatMap((ticket) => ticket.feature ?? []))];
-	return features.filter((feature) => {
-		const all = under(feature, tickets);
-		if (wrongDelivery(feature, tickets) || all.some((ticket) => ticket.featureStopped)) return false;
-		return all.some((ticket) => ticket.asked || (ticket.built && ticket.feel)) || all.every((ticket) => ticket.built);
-	});
-}
-
-export type Job = { number: number; review: boolean; answer?: Answer };
+export type Job = { number: number; answer?: Answer };
 
 /** What starts now: a place is for one agent, builder or reviewer. What is further goes before a new build. */
 export function nextJobs(waiting: Ticket[], all: Ticket[], us: string, busy: number[], atOnce: number, answered: Job[] = []): Job[] {
 	const builds = toBuild(waiting, us, all)
 		.filter((number) => mayStart(waiting.find((ticket) => ticket.number === number)!, all, us))
-		.map((number) => ({ number, review: false }));
+		.map((number) => ({ number }));
 	return [...answered, ...builds].filter(({ number }) => !busy.includes(number)).slice(0, Math.max(0, atOnce - busy.length));
 }
 
 /** Also what waited when pi was closed. */
 export const hasWorkForChain = (waiting: Ticket[], all: Ticket[], us: string) =>
 	!!toBuild(waiting, us, all).length || waiting.some((ticket) => ticket.atCi);
-
-export type Delivery = { tickets: number[]; closesFeature: boolean };
-
-/** The feature is only closed when nothing under it is left for a next pull request. */
-export function deliveryOf(feature: number, inIt: number[], tickets: Ticket[]): Delivery {
-	return { tickets: inIt, closesFeature: under(feature, tickets).every((ticket) => inIt.includes(ticket.number)) };
-}
 
 /** The text under a heading, unless there is nothing to say. */
 export function section(body: string, name: string): string | undefined {
@@ -452,14 +423,6 @@ export const toMainTitle = (tickets: Pick<Ticket, "title">[]) => `To main: ${tic
 
 export const toMainText = (template: Template, tickets: Going[]) =>
 	fill(template, [...together(template, tickets.map(({ result }) => result)), { part: "Tickets", text: tickets.map(({ number, title }) => `- #${number}: ${title}`).join("\n") }]);
-
-/** What the feature says, with what the reviews of the tickets and of the whole add. */
-export function featureText(template: Template, feature: number, body: string, results: Filled[][], delivery: Delivery, sessions: string): string {
-	const parts = together(template, [...(delivery.closesFeature ? [partsIn(body)] : []), ...results]);
-	const closed = [...(delivery.closesFeature ? [feature] : []), ...delivery.tickets];
-	const closes = closed.map((number, index) => `${index ? "closes" : "Closes"} #${number}`).join(", ");
-	return fill(template, [...parts, { part: "Tickets", text: `${closes}. Sessions: ${sessions}.` }]);
-}
 
 type Placed = Pick<Ticket, "number" | "blockers" | "feature" | "isFeature">;
 
