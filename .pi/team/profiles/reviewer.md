@@ -40,11 +40,11 @@ work goes on. You do not make something heavier to get it solved now.
 You get the ticket, the commits and what the builder chose. CI already
 ran the full test, and it was green.
 
-When you send something back, the same builder solves it, and you look again.
-After the second time someone else builds it. After the third time the user
-decides. So say it completely the first time: what is wrong, where, how you saw
-it, and what should happen.
+You review a ticket once. What you send back, the same builder solves, CI tests
+it, and then it goes into `dev` without you looking again. So say it completely:
+what is wrong, where, how you saw it, and what should happen.
 
-When it is good, a script puts it in `dev`. Your last words
-become a part of the text of the pull request, for a user who does not read code: what works now, what to try, and what
-is not solved.
+Then a script puts it in `dev`. The text of the pull request is yours, for a
+user who does not read code: what works now, what to try, and what is not
+solved. Write it also when you send something back, as it is when that is
+solved. The update of the builder after the repair comes below it.

@@ -1,19 +1,17 @@
-// Build, CI, review, and what comes after a red CI or a review that is not good.
+// Build, CI, the one review, and what comes after a red CI or a review that is not good.
 import type { Answer, RedAnswer, Waiting } from "./ci.ts";
 import { BUILD_PROMPT } from "./profiles.ts";
 import { findingsText, isSerious, type Finding } from "./rules.ts";
 
 export type Loop = {
-	/** The reviews in a row that were not good. */
-	failed: number;
 	/** The times in a row that CI was red for this builder. */
 	red?: number;
 	/** A new builder, one difficulty higher, has the ticket. */
 	harder?: boolean;
 	/** CI was green, so it goes on with the review. */
 	atReview?: boolean;
-	/** What all reviews found. */
-	found: Finding[];
+	/** It had its one review, there is no second. */
+	isReviewed?: boolean;
 	/** What the builder has to solve now. */
 	open: Finding[];
 	/** What CI found, when it was red. */
@@ -26,26 +24,20 @@ export type Loop = {
 	tested?: Waiting;
 };
 
-export const newLoop = (): Loop => ({ failed: 0, found: [], open: [] });
-
-const FAILED_FOR_HARDER = 2;
-const FAILED_FOR_CHOICE = 3;
+export const newLoop = (): Loop => ({ open: [] });
 
 type Steps = { build(): Promise<void>; review(): Promise<Finding[]>; reviewed(found: Finding[]): Promise<void>; save(): Promise<void> };
 
-/** Reviews what CI said is green, and builds when there is something to build. "ci": CI has to answer first. "choose": only the user can say how it goes on. */
-export async function buildAndReview(loop: Loop, { build, review, reviewed, save }: Steps): Promise<"ci" | "good" | "choose"> {
+/** Reviews what CI said is green, and builds when there is something to build. "ci": CI has to answer first. */
+export async function buildAndReview(loop: Loop, { build, review, reviewed, save }: Steps): Promise<"ci" | "good"> {
 	if (loop.atReview) {
 		const found = await review();
 		loop.atReview = false;
-		loop.found.push(...found);
+		loop.isReviewed = true;
 		loop.open = found.filter(isSerious);
-		loop.failed = loop.open.length ? loop.failed + 1 : 0;
-		if (loop.failed === FAILED_FOR_HARDER) loop.harder = true;
 		await reviewed(found);
 		await save();
 		if (!loop.open.length) return "good";
-		if (loop.failed >= FAILED_FOR_CHOICE) return "choose";
 	}
 	await build();
 	await save();
@@ -87,7 +79,7 @@ export function useAnswer(loop: Loop, waiting: Waiting, answer: Answer, redBefor
 		loop.red = 0;
 		loop.mistakes = undefined;
 		loop.tested = waiting;
-		loop.atReview = !waiting.isReviewed;
+		loop.atReview = !loop.isReviewed;
 		return { next: "green" };
 	}
 	const failed = waiting.failed ?? [];
@@ -127,7 +119,7 @@ function useRed(loop: Loop, waiting: Waiting, answer: RedAnswer, redBeforeNewBui
 	return { next: "red" };
 }
 
-export function builderPrompt({ failed, red, harder, open, mistakes, comeBack, refused }: Loop, start: string): string {
+export function builderPrompt({ red, harder, open, mistakes, comeBack, refused }: Loop, start: string): string {
 	if (refused) return `A script refused your work. Solve this. TICKET.md can have changed.\n\n${refused.join("\n")}`;
 	const another = `${BUILD_PROMPT}\n\nAnother builder made the commits in ${start}..HEAD, and it is not right yet.`;
 	const found = open.length ? `The reviewer found this. Solve it, or show with a test that it is right as it is, and commit. TICKET.md can have changed.\n\n${findingsText(open)}` : "";
@@ -137,12 +129,7 @@ export function builderPrompt({ failed, red, harder, open, mistakes, comeBack, r
 		// Only a builder that is new has not heard what the reviewer found.
 		return harder && !red && mistakes ? [another, solve, found].filter(Boolean).join("\n\n") : solve;
 	}
-	if (!open.length) return BUILD_PROMPT;
-	return failed === FAILED_FOR_HARDER ? `${another} ${found}` : found;
+	return found || BUILD_PROMPT;
 }
 
-export function reviewPrompt(start: string, before: Finding[]): string {
-	const prompt = `Review TICKET.md, the commits in ${start}..HEAD. Only judge, change nothing.`;
-	if (!before.length) return prompt;
-	return `${prompt}\n\nEarlier reviews found this. Check that it is solved, and that nothing else broke. Each has its ticket or went back to the builder, so do not report again what is medium or low.\n\n${findingsText(before)}`;
-}
+export const reviewPrompt = (start: string) => `Review TICKET.md, the commits in ${start}..HEAD. Only judge, change nothing.`;

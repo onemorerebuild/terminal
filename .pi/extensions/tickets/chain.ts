@@ -7,7 +7,7 @@ import {
 	readTicket, addComment, fetchOrigin, root, runAgain, runOf, saveProgress, sessions, take, tell, startStep, treeOf, waitingTickets, writeBody, withOrigin, type FullTicket,
 } from "./github.ts";
 import { changedBy, DEV, hasDev, mergeWithDev, wrongWork } from "./branches.ts";
-import { isSerious, nextJobs, resultWithoutReview, ticketOfFinding, type Finding, type Job, type Ticket } from "./rules.ts";
+import { isSerious, nextJobs, resultWithoutReview, withRepair, ticketOfFinding, type Finding, type Job, type Ticket } from "./rules.ts";
 import { buildAndReview, builderPrompt, buildUntilRight, newLoop, reviewPrompt, unreliableTests, useAnswer, type AfterCi, type Loop } from "./loop.ts";
 import { answerOf, type Answer, type RedAnswer, type Waiting } from "./ci.ts";
 import { anotherBuilder, built, inDev, orderWasWrong, reviewedGood, sentBack, started, stoppedAt, testFailed, wentOn } from "./steps.ts";
@@ -78,7 +78,7 @@ async function agent(tree: string, number: number, role: "build" | "review", pro
 	await attempt(stopped, `the ${name} was started again after it stopped halfway, and stopped again, see ${path.basename(log)}`);
 }
 
-async function builder(ticket: FullTicket, { harder, mistakes }: Loop, prompt: string): Promise<void> {
+async function builder(ticket: FullTicket, { harder }: Loop, prompt: string): Promise<void> {
 	const { number } = ticket;
 	await move(number, "Building");
 	const difficulty = harder ? fromTeam(() => oneHigher(root, ticket.difficulty!)) : ticket.difficulty;
@@ -88,7 +88,7 @@ async function builder(ticket: FullTicket, { harder, mistakes }: Loop, prompt: s
 	startStep(number, "build");
 	const by = sessions({ build: session });
 	if (harder) {
-		const why = mistakes ? `CI was red ${fromTeam(() => redBeforeNewBuilder(root))} times in a row.` : "Two reviews in a row were not good.";
+		const why = `CI was red ${fromTeam(() => redBeforeNewBuilder(root))} times in a row.`;
 		await addComment(number, anotherBuilder(why, difficulty!, model, by), "another builder");
 	} else await addComment(number, started(model, by), "started");
 	await agent(treeOf(ticket), number, "build", { ...profileOf("build"), model }, prompt, session);
@@ -133,19 +133,20 @@ async function finish(ticket: FullTicket, loop: Loop): Promise<void> {
 				await addComment(number, built(last, sessions({ build: session })), `built ${await command("git", ["rev-parse", "HEAD"], tree)}`);
 			} while (!(await testWithDev(ticket, loop)));
 		},
-		review: async () => (reviewModel ? review(ticket, DEV, reviewModel, loop.found) : []),
+		review: async () => (reviewModel ? review(ticket, DEV, reviewModel) : []),
 		reviewed: async (found) => {
-			if (reviewModel) await tellReview(number, found, loop.failed);
+			if (reviewModel) await tellReview(number, found);
+			// What the builder says from now on is about the repair.
+			if (loop.open.length) saveProgress(number, { last: undefined });
 		},
 		save,
 	});
 	if (outcome === "ci") return;
-	if (outcome === "choose") throw new Problem(`after ${loop.failed} reviews it is still not right: ${loop.open.map(({ wrong }) => wrong).join("; ")}`);
 	await putInDev(ticket, loop);
 }
 
 /** CI tests the ticket merged with dev. Gives false when the two collide, then it is for the builder. */
-async function testWithDev(ticket: FullTicket, loop: Loop, isReviewed = false): Promise<boolean> {
+async function testWithDev(ticket: FullTicket, loop: Loop): Promise<boolean> {
 	const { number } = ticket;
 	const branch = branchOf(ticket);
 	const { dev, commit, collided } = await mergeWithDev(root, branch, `Ticket ${number}: into dev`);
@@ -158,7 +159,7 @@ async function testWithDev(ticket: FullTicket, loop: Loop, isReviewed = false): 
 		saveProgress(number, { loop });
 		return false;
 	}
-	await handOver(number, { commit, branch, into: { branch: DEV, commit: dev }, isReviewed });
+	await handOver(number, { commit, branch, into: { branch: DEV, commit: dev } });
 	return true;
 }
 
@@ -171,11 +172,12 @@ async function putInDev(ticket: FullTicket, loop: Loop): Promise<void> {
 		if (into?.commit !== (await git("rev-parse", DEV))) return false;
 		await git("push", "-q", "origin", `${commit}:refs/heads/dev`);
 		// Before another process sees the new dev.
-		saveProgress(number, { inDev: commit });
+		const { result, last } = progressOf(number);
+		saveProgress(number, { inDev: commit, result: loop.open.length ? withRepair(result!, last) : result });
 		return true;
 	});
 	if (!(await attempt(putIn, "the push to dev was refused"))) {
-		if (!(await testWithDev(ticket, loop, true))) await finish(ticket, loop);
+		if (!(await testWithDev(ticket, loop))) await finish(ticket, loop);
 		return;
 	}
 	await addComment(number, inDev(sessions(progressOf(number))));
@@ -251,10 +253,10 @@ async function judge(tree: string, number: number, model: string, prompt: string
 	return found;
 }
 
-async function tellReview(number: number, found: Finding[], round: number): Promise<void> {
+async function tellReview(number: number, found: Finding[]): Promise<void> {
 	const { said, review } = progressOf(number);
 	const by = sessions({ review });
-	await addComment(number, found.some(isSerious) ? sentBack(round, said!, by) : reviewedGood(said!, by));
+	await addComment(number, found.some(isSerious) ? sentBack(said!, by) : reviewedGood(said!, by));
 }
 
 const lesserToIdeas = async (found: Finding[], label: string, number: number) => {
@@ -262,9 +264,9 @@ const lesserToIdeas = async (found: Finding[], label: string, number: number) =>
 		await newBug(finding.wrong, ticketOfFinding(ticketTemplate("Bug"), finding), label, number);
 };
 
-async function review(ticket: FullTicket, start: string, model: string, before: Finding[]): Promise<Finding[]> {
+async function review(ticket: FullTicket, start: string, model: string): Promise<Finding[]> {
 	await move(ticket.number, "Checking");
-	const found = await judge(treeOf(ticket), ticket.number, model, reviewPrompt(start, before));
+	const found = await judge(treeOf(ticket), ticket.number, model, reviewPrompt(start));
 	await lesserToIdeas(found, ticket.label, ticket.number);
 	return found;
 }

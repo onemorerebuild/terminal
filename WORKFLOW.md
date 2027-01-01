@@ -31,16 +31,16 @@ A ticket moves when the step starts. When GitHub refuses that, the work goes on,
 2. **Approve.** A feature that is approved approves its tickets in Refined, and moves to Building. A single ticket can be approved before the rest is worked out.
 3. **Build.** It starts by itself while pi is open, from the top, but what others wait for goes first. Agents build everything, also `.pi` and this file.
 4. **CI.** A script checks the commits, and merges the ticket with `dev` beside it. CI tests that commit. Work that the script refuses goes back to the builder once.
-5. **Review.** A fresh agent reads it. Some difficulties have none.
+5. **Review.** A fresh agent reads it, once. Some difficulties have none.
 6. **Into `dev`.** The commit that CI tested becomes `dev`.
 7. **Pull request.** From `dev` to `main`, one at a time. Only the user merges, and the work does not wait for it.
 
 **When it does not go well**
 
 - A test that fails is tried again, then also on the commit of `dev` that it was merged with. Failing there too, it is not the ticket, and the user hears it. A test that fails and then passes becomes a bug in Ideas.
-- Red CI goes back to the same builder. After `red_before_new_builder` times, or two reviews that are not good, a new builder gets it, one difficulty higher. When that one fails as often, or a third review is not good, it stops.
+- Red CI goes back to the same builder. After `red_before_new_builder` times a new builder gets it, one difficulty higher. When that one fails as often, it stops.
 - When CI itself fails, it is tried once more. Then it stops.
-- What changed after a review goes through CI again first.
+- What the review finds breaking or high goes back to the builder. After CI it goes into `dev` without a second review, and a review never stops a ticket. Medium and low go to Ideas.
 - An agent that stops halfway is started again once. One that was running when the computer stopped is not.
 - A ticket that stops does not stop the others.
 

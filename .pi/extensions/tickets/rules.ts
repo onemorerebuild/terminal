@@ -158,11 +158,9 @@ function wrongFinding(finding: Finding, pitfalls: string[]): string | undefined 
 	return wrongTitle(finding.wrong) ?? personal([finding.where, finding.seen, finding.should, finding.pitfall].join("\n"));
 }
 
-/** Without something serious the ticket goes on, so it needs the text of its pull request. */
 export function wrongResult(template: Template, found: Finding[], parts: Filled[] | undefined, pitfalls: string[]): string | undefined {
 	const wrong = found.map((finding) => wrongFinding(finding, pitfalls)).find(Boolean);
-	if (wrong) return wrong;
-	if (!found.some(isSerious)) return wrongParts(template, parts ?? []);
+	return wrong ?? wrongParts(template, parts ?? []);
 }
 
 export const findingsText = (found: Finding[]) =>
@@ -408,6 +406,10 @@ export const resultWithoutReview = (update: string): Filled[] => [
 	{ part: "To try", text: "None" },
 	{ part: "Not solved", text: "See what the builder says under What works now, this ticket had no review of its own." },
 ];
+
+/** The reviewer wrote the text before the repair, the update of the builder says how it is now. */
+export const withRepair = (result: Filled[], update?: string) =>
+	result.map(({ part, text }) => ({ part, text: part === "What works now" && update ? `${text}\n\n${update}` : text }));
 
 /** What several texts of a pull request say together. */
 const together = ({ parts }: Template, texts: Filled[][]): Filled[] =>
