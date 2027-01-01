@@ -413,6 +413,29 @@ export function section(body: string, name: string): string | undefined {
 	return text && !isNone(text) ? text : undefined;
 }
 
+const SUBHEADING = /^\s*(\*\*[^*\n]+\*\*|#+ .*)$/gm;
+const LIST_MARK = /^([-*]|\d+\.) /;
+
+/** Wrapped lines are one sentence, and a line that only names what follows is none. */
+export function firstSentence(text: string): string {
+	const [block] = text.replace(SUBHEADING, "").trim().split(/\n\s*\n|\n(?=\s*(?:[-*]|\d+\.) )/);
+	const first = block.replace(/\s*\n\s*/g, " ").replace(LIST_MARK, "");
+	return first.match(/^.*?[.!?](?=\s|$)/)?.[0] ?? first;
+}
+
+type Asked = Pick<Ticket, "number" | "type" | "isFeature"> & { body: string; link: string };
+
+/** The part of its template that says what the user gets. */
+const gainPart = ({ type, isFeature }: Asked) => (isFeature ? "Why" : type === "Bug" ? "Should happen" : "Do");
+
+export const approvalText = (heading: string, tickets: Asked[]) =>
+	[`${heading}:`, ...tickets.map((ticket) => `#${ticket.number}: ${firstSentence(section(ticket.body, gainPart(ticket)) ?? "")}\n${ticket.link}`)].join("\n");
+
+export function reviewText(title: string, link: string, pullRequest: string): string {
+	const toTry = section(pullRequest, "To try");
+	return [`Ready to review: ${title}`, link, toTry ? `Before you merge:\n${toTry}` : "There is nothing to try."].join("\n");
+}
+
 export const resultWithoutReview = (update: string): Filled[] => [
 	{ part: "What works now", text: update },
 	{ part: "To try", text: "None" },

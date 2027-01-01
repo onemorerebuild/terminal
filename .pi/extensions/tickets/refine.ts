@@ -2,7 +2,7 @@
 import * as fs from "node:fs";
 import { setTimeout as wait } from "node:timers/promises";
 import { roundAgent } from "./agent.ts";
-import { checkAccount, openTickets, refineLock, root, take, tell } from "./github.ts";
+import { askApproval, checkAccount, openTickets, refineLock, root, take, tell } from "./github.ts";
 import { readProfile } from "./profiles.ts";
 import { runRound } from "./schedule.ts";
 
@@ -19,6 +19,7 @@ try {
 		plan: async () => roundAgent(readProfile(root, "plan"), "plan", `plan-${started}`, "Plan the order of all tickets that are not done."),
 		tickets: openTickets,
 		tell,
+		askApproval,
 		refineLog: `refine-${started}.log`,
 	});
 } catch (error) {

@@ -11,7 +11,7 @@ import { columnNow, moveAgain, moveOrLater, type Board, type Refused } from "./c
 import { changedBy, featureTree, keep, putIn, startOfTicket, takeOut, wrongWork } from "./branches.ts";
 import { command } from "./github.ts";
 import { anotherBuilder, built as builtStep, commentOf, goesOn, inFeature as inFeatureStep, pullRequestOpen, reviewedGood, sentBack, started, stoppedAt, tellStep, testFailed, wentOn, wrongComment, type Step } from "./steps.ts";
-import { ALL_CHANGES, BEING_BUILT, handoverText, STATUSES, type Status, wrongHandover, columnId, commentsText, ticketFile, deliveryOf, nextJobs, explain, featureText, fill, folderName, line, list, mayStart, orderChanges, readNews, readTemplate, section, toApprove, toBuild, toDeliver, toRefine, wrongClose, hasQuestion, type Ticket, wrongBody, wrongDelivery, wrongFound, wrongNew, wrongOrder, wrongParts, wrongTitle, wrongToBuild, wrongUpdate, hasText, refused, resultWithoutReview, wrongBack, wrongPlace, wrongToPlan, wrongWaits, ticketOfFinding, wrongResult, isSerious, type Finding, withAnswer, wrongAnswer, hasWorkForChain, wrongCommit, type Commit, asSaid, isAnswered, wrongReply, wrongText, wrongToRewrite, wrongKeptText, wrongToKeep } from "./rules.ts";
+import { ALL_CHANGES, approvalText, firstSentence, reviewText, BEING_BUILT, handoverText, STATUSES, type Status, wrongHandover, columnId, commentsText, ticketFile, deliveryOf, nextJobs, explain, featureText, fill, folderName, line, list, mayStart, orderChanges, readNews, readTemplate, section, toApprove, toBuild, toDeliver, toRefine, wrongClose, hasQuestion, type Ticket, wrongBody, wrongDelivery, wrongFound, wrongNew, wrongOrder, wrongParts, wrongTitle, wrongToBuild, wrongUpdate, hasText, refused, resultWithoutReview, wrongBack, wrongPlace, wrongToPlan, wrongWaits, ticketOfFinding, wrongResult, isSerious, type Finding, withAnswer, wrongAnswer, hasWorkForChain, wrongCommit, type Commit, asSaid, isAnswered, wrongReply, wrongText, wrongToRewrite, wrongKeptText, wrongToKeep } from "./rules.ts";
 import { startHost } from "./host.ts";
 import { isNewComment, kindIn, newsForHost, readComments, refineComments, rewrite, sortComments, takeComments, toRefineFor, toSort, whoAnswers, type CommentKind, type Taken, type Written } from "./comments.ts";
 import { buildAndReview, builderPrompt, buildUntilRight, featureReviewPrompt, newLoop, reviewPrompt, unreliableTests, useAnswer, waitFor, type Loop } from "./loop.ts";
@@ -1045,6 +1045,7 @@ async function roundOf(statusAfterRefiner: string[], planner: () => void = () =>
 	const happened: string[] = [];
 	const queue = queueWith();
 	await runRound(tickets.map(({ number }) => number), {
+		askApproval: async (heading, numbers) => `${heading}: ${numbers.map((number) => `#${number}`).join(", ")}`,
 		refine: async () => {
 			happened.push("refiner");
 			tickets = statusAfterRefiner.map((status, index) => ({ number: index + 1, status }));
@@ -1084,6 +1085,7 @@ test("what the refiner made itself is ready to read too, and what was in Refined
 		plan: async () => void told.push("planner"),
 		tickets: async () => tickets,
 		refineLog: "refine.log",
+		askApproval: async (heading: string, numbers: number[]) => `${heading}: ${numbers.map((number) => `#${number}`).join(", ")}`,
 		tell: (_kind: string, text: string) => void told.push(text),
 	};
 	await runRound([1], {
@@ -1180,6 +1182,11 @@ A new idea during a conversation becomes a line in Ideas. You go on with what
 you were talking about.
 
 You speak Dutch with the user. Tickets are in English.
+
+You name a pull request by its link, never by the number of the ticket. Each
+message has one thing, and no tables. Before you ask something, you look at the
+board if that is still needed. What the user says about how you work is put in
+this profile, with the next ticket that changes it.
 
 # What happens around you
 
@@ -2235,6 +2242,22 @@ test("the tests that failed and passed are read from the log", () => {
 	assert.deepEqual(passed, ["lines_wrap", "stops", "a good one"]);
 });
 
+test("the failed tests are found in the log of a run with only the ticket tools", () => {
+	const log = [
+		"##[group]Run node --test .pi/extensions/tickets/rules.test.ts",
+		"✔ a good one (0.30766ms)",
+		"✖ two (or more) stop (0.330919ms)",
+		"ℹ fail 1",
+		"✖ failing tests:",
+		"test at .pi/extensions/tickets/rules.test.ts:2:27",
+		"✖ two (or more) stop (0.330919ms)",
+		"  AssertionError [ERR_ASSERTION]: 1 == 2",
+		"##[error]Process completed with exit code 1.",
+	].map((line) => `devenv test\tTest the ticket tools\t2026-01-02T10:00:00.1Z ${line}`).join("\n");
+	assert.deepEqual(testsIn(log).failed, ["two (or more) stop"]);
+	assert.match(mistakesIn(log), /two \(or more\) stop.*\n +AssertionError/s);
+});
+
 const fails = (...failed: string[]): RedAnswer => ({ ...red, mistakes: `failed: ${failed}`, failed, passed: ["a", "b", "c"].filter((test) => !failed.includes(test)) });
 const askedAgain = (loop: Loop, waiting: Waiting, answer: Answer) => {
 	const { next, waiting: again } = useAnswer(loop, waiting, answer, 3);
@@ -3054,6 +3077,32 @@ describe("the columns of the board while the chain runs", { concurrency: true },
 	});
 });
 
+describe("with more than 100 open tickets", { concurrency: true }, () => {
+	const numbers = Array.from({ length: 150 }, (_, index) => index + 1);
+	const many = (others: Played[] = []) => numbers.map((number) => others.find((other) => other.number === number) ?? played(number));
+
+	test("all tickets, bugs and cards on the board are read", async (context) => {
+		const board = await playBoard(newFolder(context), many().map((ticket) => ({ ...ticket, type: "Bug" })), {}, STATUSES);
+		for (const call of ["openTickets()", "openBugs()"])
+			assert.deepEqual((await board.ask(call)).map(({ number }: { number: number }) => number), numbers, call);
+		await board.ask("placeInColumn([150])");
+	});
+
+	test("the newest that is approved is built", async (context) => {
+		const board = await playBoard(newFolder(context), many(), { 150: "Approved" }, STATUSES);
+		await board.run();
+		assert.equal(await board.builds(150), 1);
+	});
+
+	test("a feature waits for a serious finding that is the newest", async (context) => {
+		const issues = many([played(1, { isFeature: true }), played(2, { feature: 1 }), played(150, { feature: 1 })]);
+		const board = await playBoard(newFolder(context), issues, { 1: "Building", 2: "Approved", 150: "Refined" }, STATUSES);
+		await board.run();
+		assert.equal(board.columnOf(2), "Checking");
+		assert.deepEqual(board.movesOf(1), []);
+	});
+});
+
 /** A board in memory. What is in `broken` fails. */
 function smallBoard(column: string) {
 	const state = { column, broken: [] as ("read" | "put")[], refused: undefined as Refused | undefined };
@@ -3102,4 +3151,55 @@ test("a feature that is not approved is also not moved later, one that is approv
 		await again();
 		assert.equal(state.column, after);
 	}
+});
+
+test("the message that a pull request is ready has its title, its link and what to do", () => {
+	const body = (toTry: string) => `## What works now\n\nIt scrolls.\n\n## To try\n\n${toTry}\n\n## Not solved\n\nNone`;
+	const message = (toTry: string) => reviewText("The list scrolls", "https://example.com/pull/3", body(toTry));
+	assert.equal(message("- Scroll the list.\n- It follows."), "Ready to review: The list scrolls\nhttps://example.com/pull/3\nBefore you merge:\n- Scroll the list.\n- It follows.");
+	assert.equal(message("None"), "Ready to review: The list scrolls\nhttps://example.com/pull/3\nThere is nothing to try.");
+});
+
+test("a message for an approval has the link of each ticket, and what the user gets from it", () => {
+	const body = "## Why\n\nLists are long. More.\n\n## Should happen\n\nThe list stays\nwhere it is. It does not jump.\n\n## Do\n\n**The list**\n\n- It scrolls with the wheel. Also keys.";
+	const ticket = (number: number, type: string, isFeature = false) => ({ number, type, isFeature, body, link: `https://example.com/issues/${number}` });
+	assert.equal(
+		approvalText("Ready to read in Refined", [ticket(1, "Feature"), ticket(2, "Bug"), ticket(3, "Feature", true)]),
+		"Ready to read in Refined:\n#1: It scrolls with the wheel.\nhttps://example.com/issues/1\n#2: The list stays where it is.\nhttps://example.com/issues/2\n#3: Lists are long.\nhttps://example.com/issues/3",
+	);
+});
+
+test("a line that only names what follows is not the sentence", () => {
+	assert.equal(firstSentence("**The list**\n- It scrolls"), "It scrolls");
+	assert.equal(firstSentence("### The list\n\n1. It is 2.5 times as fast. More."), "It is 2.5 times as fast.");
+});
+
+describe("a pull request that collides with main", { concurrency: true }, () => {
+	const ready = (texts: string[]) => texts.filter((text) => text.startsWith("Ready to review"));
+
+	test("gives no message, and goes back to the builder", async (context) => {
+		const script = { "mergeable-1": ["CONFLICTING"], "build-1": ["works", "asks"] };
+		const board = await playBoard(newFolder(context), [played(1)], { 1: "Approved" }, STATUSES, script);
+		await board.run();
+		assert.deepEqual(ready(board.told()), []);
+		assert.deepEqual(board.movesOf(1), ["Building", "Checking", "Building", "Stopped"]);
+	});
+
+	test("is told when the builder took main in and GitHub can merge it", async (context) => {
+		const board = await playBoard(newFolder(context), [played(1)], { 1: "Approved" }, STATUSES, { "mergeable-1": ["UNKNOWN", "CONFLICTING"] });
+		await board.run();
+		assert.equal(await board.builds(1), 2);
+		assert.deepEqual(ready(board.told()), ["Ready to review: Work 1\nhttps://example.com/pull/1\nThere is nothing to try."]);
+		assert.equal(board.columnOf(1), "Review");
+	});
+
+	test("of a feature goes to a builder, through CI and the review again", async (context) => {
+		const issues = [played(10, { isFeature: true }), played(1, { feature: 10 })];
+		const script = { "mergeable-10": ["CONFLICTING"], "ci-10": ["failure", "success"] };
+		const board = await playBoard(newFolder(context), issues, { 10: "Building", 1: "Approved" }, STATUSES, script);
+		await board.run();
+		assert.equal(await board.builds(10), 2);
+		assert.deepEqual(ready(board.told()), ["Ready to review: Work 10\nhttps://example.com/pull/10\nThere is nothing to try."]);
+		assert.equal(board.columnOf(10), "Review");
+	});
 });

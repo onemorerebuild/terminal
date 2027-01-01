@@ -3,7 +3,7 @@ import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 import { promisify } from "node:util";
-import { asSaid, BEING_BUILT, type Comment, columnId, type Delivery, type Filled, type Finding, folderName, hasText, type News, orderChanges, section, type Status, type Ticket, ticketFile } from "./rules.ts";
+import { approvalText, asSaid, BEING_BUILT, type Comment, columnId, type Delivery, type Filled, type Finding, folderName, hasText, type News, orderChanges, section, type Status, type Ticket, ticketFile } from "./rules.ts";
 import { type Board, columnNow, moveAgain, moveOrLater, type Refused } from "./columns.ts";
 import { ticketTemplate } from "./templates.ts";
 import { type Step, tellStep } from "./steps.ts";
@@ -116,6 +116,35 @@ async function query(text: string, values: Record<string, string | number> = {})
 	return JSON.parse(await gh("api", "graphql", "-f", `query=${text}`, ...fields)).data;
 }
 
+const PAGE = "pageInfo { hasNextPage endCursor }";
+
+/** GitHub gives at most 100 at a time. The query takes `$after` and asks for `PAGE`. */
+async function allPages(text: string, connectionOf: (data: any) => any): Promise<any[]> {
+	const nodes: any[] = [];
+	let after: string | undefined;
+	do {
+		const { nodes: page, pageInfo } = connectionOf(await query(text, after ? { after } : {}));
+		nodes.push(...page);
+		after = pageInfo.hasNextPage ? pageInfo.endCursor : undefined;
+	} while (after);
+	return nodes;
+}
+
+const openIssues = (fields: string) =>
+	allPages(
+		`query($after: String) { repository(owner: "${project.owner}", name: "${project.repo}") { issues(states: OPEN, first: 100, after: $after, orderBy: { field: CREATED_AT, direction: ASC }) {
+			${PAGE} nodes { ${fields} } } } }`,
+		(data) => data.repository.issues,
+	);
+
+/** The cards of open issues. `search` narrows them down, `order` is how they come. */
+const openCards = (search: string, order = "") =>
+	allPages(
+		`query($after: String) { organization(login: "${project.owner}") { projectV2(number: ${project.board}) {
+			items(first: 100, after: $after, query: "${search} is:open"${order}) { ${PAGE} nodes { id content { ... on Issue { number } } } } } } }`,
+		(data) => data.organization.projectV2.items,
+	);
+
 export async function checkAccount(): Promise<void> {
 	const login = await gh("api", "user", "--jq", ".login");
 	const email = await git("config", "user.email");
@@ -161,11 +190,8 @@ export const logOfRun = (run: number) => gh("run", "view", String(run), "-R", RE
 export const runAgain = (run: number) => gh("run", "rerun", String(run), "-R", REPO);
 
 export async function openTickets(): Promise<(Ticket & { body: string })[]> {
-	const data = await query(
-		`{ repository(owner: "${project.owner}", name: "${project.repo}") { issues(states: OPEN, first: 100, orderBy: { field: CREATED_AT, direction: ASC }) {
-			nodes { number title body author { login } ${LABEL_NAMES} issueType { name } ${BLOCKERS} ${FEATURE} ${STATUS} } } } }`,
-	);
-	return data.repository.issues.nodes.map((issue: any) => ({
+	const issues = await openIssues(`number title body author { login } ${LABEL_NAMES} issueType { name } ${BLOCKERS} ${FEATURE} ${STATUS}`);
+	return issues.map((issue: any) => ({
 		number: issue.number,
 		title: issue.title,
 		body: issue.body,
@@ -183,11 +209,8 @@ export async function openTickets(): Promise<(Ticket & { body: string })[]> {
 
 /** Only our own, someone from outside can write the name of a test in a bug too. */
 export async function openBugs(): Promise<Bug[]> {
-	const data = await query(
-		`{ repository(owner: "${project.owner}", name: "${project.repo}") { issues(states: OPEN, first: 100, orderBy: { field: CREATED_AT, direction: ASC }) {
-			nodes { number title body author { login } issueType { name } } } } }`,
-	);
-	return data.repository.issues.nodes.filter((issue: any) => issue.issueType?.name === "Bug" && issue.author?.login === project.agent);
+	const issues = await openIssues("number title body author { login } issueType { name }");
+	return issues.filter((issue: any) => issue.issueType?.name === "Bug" && issue.author?.login === project.agent);
 }
 
 function checkingStateOf(number: number, status: string) {
@@ -203,11 +226,8 @@ function deliveryStateOf(number: number, feature: number | undefined) {
 
 /** What is in Next, or approved and not merged, in the order of the board. What is built there is not waited for in its feature. */
 export async function waitingTickets(): Promise<Ticket[]> {
-	const data = await query(
-		`{ organization(login: "${project.owner}") { projectV2(number: ${project.board}) {
-			items(first: 100, query: "status:Next,Approved,${BEING_BUILT.join(",")} is:open", orderBy: { field: POSITION, direction: ASC }) { nodes { content { ... on Issue { number } } } } } } }`,
-	);
-	const numbers: number[] = data.organization.projectV2.items.nodes.map((item: any) => item.content?.number);
+	const cards = await openCards(`status:Next,Approved,${BEING_BUILT.join(",")}`, ", orderBy: { field: POSITION, direction: ASC }");
+	const numbers: number[] = cards.map((item: any) => item.content?.number);
 	if (!numbers.length) return [];
 	const tickets = await openTickets();
 	return numbers.flatMap((number) => tickets.filter((ticket) => ticket.number === number));
@@ -238,6 +258,14 @@ export async function readTicket(number: number): Promise<FullTicket> {
 	};
 }
 
+const linkOf = (number: number) => `https://github.com/${REPO}/issues/${number}`;
+
+/** The message that asks the user to approve these tickets. */
+export async function askApproval(heading: string, numbers: number[]): Promise<string> {
+	const tickets = await Promise.all(numbers.map(async (number) => ({ ...(await readTicket(number)), link: linkOf(number) })));
+	return approvalText(heading, tickets);
+}
+
 export const branchOf = (ticket: FullTicket) => `ticket/${folderName(ticket.number, ticket.title)}`;
 export const treeOf = (ticket: FullTicket) => path.join(trees, folderName(ticket.number, ticket.title));
 
@@ -250,7 +278,7 @@ export async function makeWorktree(ticket: FullTicket, base: string): Promise<st
 }
 
 async function putInColumn(number: number, status: Status): Promise<void> {
-	const url = `https://github.com/${REPO}/issues/${number}`;
+	const url = linkOf(number);
 	const board = [String(project.board), "--owner", project.owner, "--format", "json"];
 	const item = await gh("project", "item-add", ...board, "--url", url, "--jq", ".id");
 	// `gh` can only list all fields, which costs 101 of the 5000 points for an hour.
@@ -392,14 +420,12 @@ export const nextMilestone = () => firstMilestone(`"\\(.title): \\(.description)
 
 /** From the top of their column, in this order. */
 export async function placeInColumn(numbers: number[]): Promise<void> {
-	const data = await query(
-		`{ organization(login: "${project.owner}") { projectV2(number: ${project.board}) {
-			id items(first: 100, query: "is:open") { nodes { id content { ... on Issue { number } } } } } } }`,
-	);
-	const { id, items } = data.organization.projectV2;
+	const { organization } = await query(`{ organization(login: "${project.owner}") { projectV2(number: ${project.board}) { id } } }`);
+	const { id } = organization.projectV2;
+	const cards = await openCards("");
 	let above: string | undefined;
 	for (const number of numbers) {
-		const item: string | undefined = items.nodes.find((node: any) => node.content?.number === number)?.id;
+		const item: string | undefined = cards.find((node: any) => node.content?.number === number)?.id;
 		if (!item) throw new Error(`#${number} is not on the board.`);
 		await query(
 			`mutation($project: ID!, $item: ID!, $above: ID) { updateProjectV2ItemPosition(input: { projectId: $project, itemId: $item, afterId: $above }) { clientMutationId } }`,
@@ -468,7 +494,13 @@ export async function addComment(number: number, step: Step, once?: string): Pro
 	saveProgress(number, { told });
 }
 
+/** A pull request that went back to its builder is still open, then only its text is new. */
 export async function openPullRequest(title: string, branch: string, body: string): Promise<string> {
+	const open = await pullRequestOf(branch);
+	if (open?.state === "OPEN") {
+		await gh("pr", "edit", open.url, "--body", body);
+		return open.url;
+	}
 	// GitHub does not let someone review their own pull request.
 	const ask = project.agent === project.reviewer ? "--assignee" : "--reviewer";
 	return gh(
@@ -477,13 +509,26 @@ export async function openPullRequest(title: string, branch: string, body: strin
 	);
 }
 
-type PullRequest = { number: number; state: string; headRefOid: string };
+type PullRequest = { number: number; url: string; state: string; headRefOid: string };
 
 export async function pullRequestOf(branch: string): Promise<PullRequest | undefined> {
 	const found = JSON.parse(
-		await gh("pr", "list", "-R", REPO, "--head", branch, "--state", "all", "--json", "number,state,headRefOid"),
+		await gh("pr", "list", "-R", REPO, "--head", branch, "--state", "all", "--json", "number,url,state,headRefOid"),
 	);
 	return found[0];
+}
+
+const LOOKS_FOR_MERGEABLE = 30;
+const LOOK_FOR_MERGEABLE = 2_000;
+
+/** GitHub works this out after it is asked, until then it does not know. */
+export async function collidesWithMain(link: string): Promise<boolean> {
+	for (let look = 0; look < LOOKS_FOR_MERGEABLE; look++) {
+		const { mergeable } = JSON.parse(await gh("pr", "view", link, "--json", "mergeable"));
+		if (mergeable !== "UNKNOWN") return mergeable === "CONFLICTING";
+		await new Promise((done) => setTimeout(done, LOOK_FOR_MERGEABLE));
+	}
+	throw new Error(`GitHub does not say if ${link} can be merged.`);
 }
 
 const isOnMain = (commit: string) =>
