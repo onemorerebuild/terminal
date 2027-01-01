@@ -3463,10 +3463,12 @@ test("the longest time of each step is a setting", () => {
 
 test("the standstill of a feature that waits for a test that never starts is told once, also in a new process", async (context) => {
 	const issues = [{ number: 10, title: "feature", body: played(10).body, isFeature: true }, { ...played(1), feature: 10 }];
+	// Before the folder is made, so that the chain stops before the folder is removed.
+	let stopChain = async (): Promise<unknown> => undefined;
+	context.after(() => stopChain());
 	const board = await playBoard(newFolder(context), issues, { 10: "Building", 1: "Approved" }, STATUSES, { "mergeable-10": ["CONFLICTING"], "ci-10": ["success", "never"] });
 	const running = () => JSON.parse(board.logged("10.json") || "{}").running;
-	const stopChain = await board.runUntil(() => running()?.step === "CI");
-	context.after(stopChain);
+	stopChain = await board.runUntil(() => running()?.step === "CI");
 	await board.look();
 	const early = board.told().filter((text) => text.includes("stands still"));
 	// Instead of waiting half an hour.
