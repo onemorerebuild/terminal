@@ -18,7 +18,7 @@ The new settings with their defaults, as they are in `config.toml`.
 
 ## Feel first
 
-What the user has to try and feel before the rest of its feature can go on. None when the rest does not wait for that.
+What the user has to try and feel. The rest of the work does not wait for it. None when there is nothing to feel.
 
 ## Expected (never None, a list)
 

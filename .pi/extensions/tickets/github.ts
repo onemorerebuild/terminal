@@ -41,6 +41,10 @@ export const sortLock = path.join(logs, "sorting");
 export const lock = path.join(logs, "building");
 /** Holds the process that is moving a ticket. */
 const boardLock = path.join(logs, "moving");
+/** Holds the process that gets branches from GitHub or sends them. */
+const originLock = path.join(logs, "fetching");
+/** Holds the process that brings dev to main. */
+export const toMainLock = path.join(logs, "bringing");
 /** Holds the process that looks for what stands still. */
 export const watchLock = path.join(logs, "watching");
 /** What the user said about each message, written when it is finished. */
@@ -110,8 +114,23 @@ export function take(file: string): boolean {
 	}
 }
 
+/** Waits until no other process has the file. */
+async function holding<T>(file: string, work: () => Promise<T>): Promise<T> {
+	fs.mkdirSync(logs, { recursive: true });
+	while (!take(file)) await new Promise((done) => setTimeout(done, 100));
+	try {
+		return await work();
+	} finally {
+		fs.rmSync(file);
+	}
+}
+
 const gh = (...args: string[]) => command("gh", args);
 export const git = (...args: string[]) => command("git", args);
+
+/** Git refuses to get a branch that another process gets or sends at the same time. */
+export const withOrigin = <T>(work: () => Promise<T>) => holding(originLock, work);
+export const fetchOrigin = () => withOrigin(() => git("fetch", "-q", "--prune", "origin"));
 
 async function query(text: string, values: Record<string, string | number> = {}): Promise<any> {
 	const fields = Object.entries(values).flatMap(([name, value]) => [
@@ -219,9 +238,9 @@ export async function openBugs(): Promise<Bug[]> {
 }
 
 function checkingStateOf(number: number, status: string) {
-	const { built, ci, problem } = progressOf(number);
+	const { inDev, ci, problem } = progressOf(number);
 	const isChecking = status === "Checking";
-	return { status, built: isChecking && !!built, atCi: isChecking && !!ci && !problem };
+	return { status, built: !!inDev && (isChecking || status === "Review"), atCi: isChecking && !!ci && !problem };
 }
 
 function deliveryStateOf(number: number, feature: number | undefined) {
@@ -229,7 +248,7 @@ function deliveryStateOf(number: number, feature: number | undefined) {
 	return { holds: !!holds?.includes(number), asked: !!deliver, featureStopped: !!problem };
 }
 
-/** What is in Next, or approved and not merged, in the order of the board. What is built there is not waited for in its feature. */
+/** What is in Next, or approved and not merged, in the order of the board. */
 export async function waitingTickets(): Promise<Ticket[]> {
 	const cards = await openCards(`status:Next,Approved,${BEING_BUILT.join(",")}`, ", orderBy: { field: POSITION, direction: ASC }");
 	const numbers: number[] = cards.map((item: any) => item.content?.number);
@@ -314,15 +333,7 @@ const board: Board = {
 };
 
 /** An older move must not end after a newer one, also not one of another process. */
-async function aloneOnBoard(work: () => Promise<void>): Promise<void> {
-	fs.mkdirSync(logs, { recursive: true });
-	while (!take(boardLock)) await new Promise((done) => setTimeout(done, 100));
-	try {
-		await work();
-	} finally {
-		fs.rmSync(boardLock);
-	}
-}
+const aloneOnBoard = (work: () => Promise<void>) => holding(boardLock, work);
 
 export const move = (number: number, to: Status) => aloneOnBoard(() => moveOrLater(board, number, to));
 
@@ -331,9 +342,8 @@ export const moveFeature = (number: number, to: Status, from = BEING_BUILT) => a
 
 /** Makes the columns right that GitHub refused before, and throws what is still wrong. */
 export async function moveRefused(): Promise<void> {
-	const numbers = fs.readdirSync(logs).filter((name) => /^\d+\.json$/.test(name)).map((name) => Number.parseInt(name));
 	const problems: string[] = [];
-	for (const number of numbers.filter(board.refusedOf))
+	for (const number of withProgress().filter(board.refusedOf))
 		await aloneOnBoard(() => moveAgain(board, number)).catch((error) => problems.push(`#${number} is not moved: ${error.message}`));
 	if (problems.length) throw new Error(problems.join(" "));
 }
@@ -352,6 +362,8 @@ export async function newBug(title: string, text: string, label: string, foundIn
 	await move(number, "Ideas");
 	return number;
 }
+
+export const closeAsDone = (number: number) => gh("issue", "close", String(number), "-R", REPO, "--reason", "completed");
 
 export async function closeAsSame(number: number, sameAs: number, profile: string): Promise<void> {
 	const comment = asSaid(profile, `The same as #${sameAs}, everything that was asked is there.`);
@@ -479,12 +491,16 @@ export async function writeTicket(number: number, body: string, label: string, d
 	await move(number, "Refined");
 }
 
-export type Progress = { told?: string[]; branch?: string; build?: string; review?: string; built?: boolean; problem?: string; last?: string; said?: string; result?: Filled[]; found?: Finding[]; question?: string; loop?: Loop; ci?: Waiting; deliver?: boolean; holds?: number[]; delivery?: Delivery; refused?: Refused; running?: Running };
+/** `inDev` is the commit that put the ticket in `dev`, until that is on `main`. */
+export type Progress = { told?: string[]; branch?: string; build?: string; review?: string; inDev?: string; problem?: string; last?: string; said?: string; result?: Filled[]; found?: Finding[]; question?: string; loop?: Loop; ci?: Waiting; deliver?: boolean; holds?: number[]; delivery?: Delivery; refused?: Refused; running?: Running };
 
 export const progressOf = (number: number): Progress => {
 	const file = path.join(logs, `${number}.json`);
 	return fs.existsSync(file) ? JSON.parse(fs.readFileSync(file, "utf8")) : {};
 };
+
+/** The numbers of everything that the scripts worked on. */
+export const withProgress = () => fs.readdirSync(logs).filter((name) => /^\d+\.json$/.test(name)).map((name) => Number.parseInt(name));
 
 export const startStep = (number: number, step: TimedStep) => saveProgress(number, { running: { step, since: Date.now(), pid: process.pid } });
 
@@ -538,11 +554,12 @@ export async function collidesWithMain(link: string): Promise<boolean> {
 	throw new Error(`GitHub does not say if ${link} can be merged.`);
 }
 
-const isOnMain = (commit: string) =>
-	git("merge-base", "--is-ancestor", commit, "origin/main").then(
+export const isIn = (commit: string, branch: string) =>
+	git("merge-base", "--is-ancestor", commit, branch).then(
 		() => true,
 		() => false,
 	);
+export const isOnMain = (commit: string) => isIn(commit, "origin/main");
 
 /** After the merge the tickets of the pull request of a feature are done, and the feature when nothing is left. */
 export async function tidyFeature(folder: string): Promise<number[]> {
@@ -572,7 +589,7 @@ export async function tidy(): Promise<number[]> {
 	if (isTaken(lock)) return merged;
 	const folders = fs.existsSync(trees) ? fs.readdirSync(trees).filter((name) => /^\d+-/.test(name)) : [];
 	const features = featureFolders();
-	if (folders.length || features.length) await git("fetch", "-q", "--prune", "origin");
+	if (folders.length || features.length) await fetchOrigin();
 	for (const folder of features) merged.push(...(await tidyFeature(folder)));
 	for (const folder of folders) {
 		const branch = `ticket/${folder}`;

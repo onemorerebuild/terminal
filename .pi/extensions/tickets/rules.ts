@@ -13,6 +13,7 @@ export const isForLater = ({ status }: Pick<Ticket, "status">) => FOR_LATER.some
 
 export const LABELS = ["pty", "vt", "window", "settings", "core", "tools", "docs"] as const;
 
+/** `built` is in `dev`, and not in `main` yet. */
 export type Ticket = { number: number; title: string; status: string; label: string; type: string; author: string; difficulty?: string; hasText: boolean; blockers: number[]; feature?: number; featureBlockers?: number[]; isFeature?: boolean; built?: boolean; atCi?: boolean } & FeatureState;
 
 /** What the delivery of a feature knows about a ticket under it. */
@@ -293,33 +294,25 @@ const isOurs = (ticket: Ticket, us: string) => !wrongToBuild(ticket, us);
 /** A feature is not built itself, so the tickets under it wait for what it waits for. */
 const waitsForFirst = ({ blockers, featureBlockers = [] }: Pick<Ticket, "blockers" | "featureBlockers">) => [...blockers, ...featureBlockers];
 
-/** A ticket that is merged in main is no blocker anymore. Before that, being built is only enough inside the same feature. */
-const sameFeature = (ticket: Pick<Ticket, "feature">, other?: Pick<Ticket, "feature">) => ticket.feature !== undefined && other?.feature === ticket.feature;
-
-/** A ticket in Review is in the branch of the feature too. */
-const isBuiltBeside = (ticket: Pick<Ticket, "feature">, other?: Ticket) => sameFeature(ticket, other) && (!!other!.built || other!.status === "Review");
-
-/** The user has to feel a ticket before the rest of its feature goes on. What the pull request waits for is not the rest. */
-const waitsForFeeling = (ticket: Pick<Ticket, "number" | "feature">, tickets: Ticket[]) =>
-	!tickets.some((other) => other.number === ticket.number && other.holds) &&
-	tickets.some((other) => other.number !== ticket.number && sameFeature(ticket, other) && other.feel && isBuiltBeside(ticket, other));
+/** What is in main is closed, and no blocker anymore. A feature is in dev when everything under it is. */
+function isInDev(number: number, tickets: Ticket[]): boolean {
+	const ticket = tickets.find((other) => other.number === number);
+	return !!ticket?.built || (!!ticket?.isFeature && under(number, tickets).every((other) => other.built));
+}
 
 /** The user can change the board while other tickets are built. */
-export const mayStart = (ticket: Buildable & Pick<Ticket, "blockers" | "feature" | "featureBlockers">, tickets: Ticket[], us: string) =>
-	!wrongToBuild(ticket, us) && !waitsForFeeling(ticket, tickets) && waitsForFirst(ticket).every((number) => isBuiltBeside(ticket, tickets.find((other) => other.number === number)));
+export const mayStart = (ticket: Buildable & Pick<Ticket, "blockers" | "featureBlockers">, tickets: Ticket[], us: string) =>
+	!wrongToBuild(ticket, us) && waitsForFirst(ticket).every((number) => isInDev(number, tickets));
 
-/** The tickets come in the order of the board. What another ticket waits for goes first. */
-export function toBuild(tickets: Ticket[], us: string): number[] {
+/** The tickets come in the order of the board, `all` are the open ones. What another ticket waits for goes first. */
+export function toBuild(tickets: Ticket[], us: string, all = tickets): number[] {
 	const order: number[] = [];
 	const find = (number: number) => tickets.find((ticket) => ticket.number === number);
 	const add = (number: number, waiting: number[]): boolean => {
 		if (order.includes(number)) return true;
 		const ticket = find(number);
-		if (!ticket || !isOurs(ticket, us) || waitsForFeeling(ticket, tickets) || waiting.includes(number)) return false;
-		// What is outside of the feature still goes first, but this ticket has to wait for the merge.
-		const follows = waitsForFirst(ticket).map(
-			(other) => isBuiltBeside(ticket, find(other)) || (add(other, [...waiting, number]) && sameFeature(ticket, find(other))),
-		);
+		if (!ticket || !isOurs(ticket, us) || waiting.includes(number)) return false;
+		const follows = waitsForFirst(ticket).map((other) => isInDev(other, all) || add(other, [...waiting, number]));
 		if (follows.includes(false)) return false;
 		order.push(number);
 		return true;
@@ -366,7 +359,7 @@ export function wrongDelivery(feature: number, tickets: Ticket[]): string | unde
 
 export function wrongAnswer({ number, status, isFeature }: Pick<Ticket, "number" | "status" | "isFeature">, stopped: boolean, answer: string): string | undefined {
 	if (!answer.trim()) return "The answer is empty.";
-	if (isFeature) return `#${number} is a feature, it goes on with ticket_deliver.`;
+	if (isFeature) return `#${number} is a feature, only a ticket can go on.`;
 	if (status !== "Stopped") return `#${number} is in ${status}, only a ticket in Stopped can go on.`;
 	if (!stopped) return `#${number} did not stop.`;
 	return personal(answer);
@@ -388,16 +381,15 @@ export type Job = { number: number; review: boolean; answer?: Answer };
 
 /** What starts now: a place is for one agent, builder or reviewer. What is further goes before a new build. */
 export function nextJobs(waiting: Ticket[], all: Ticket[], us: string, busy: number[], atOnce: number, answered: Job[] = []): Job[] {
-	const reviews = toDeliver(all).map((number) => ({ number, review: true }));
-	const builds = toBuild(waiting, us)
+	const builds = toBuild(waiting, us, all)
 		.filter((number) => mayStart(waiting.find((ticket) => ticket.number === number)!, all, us))
 		.map((number) => ({ number, review: false }));
-	return [...reviews, ...answered, ...builds].filter(({ number }) => !busy.includes(number)).slice(0, Math.max(0, atOnce - busy.length));
+	return [...answered, ...builds].filter(({ number }) => !busy.includes(number)).slice(0, Math.max(0, atOnce - busy.length));
 }
 
 /** Also what waited when pi was closed. */
 export const hasWorkForChain = (waiting: Ticket[], all: Ticket[], us: string) =>
-	!!toBuild(waiting, us).length || !!toDeliver(all).length || waiting.some((ticket) => ticket.atCi);
+	!!toBuild(waiting, us, all).length || waiting.some((ticket) => ticket.atCi);
 
 export type Delivery = { tickets: number[]; closesFeature: boolean };
 
@@ -442,14 +434,24 @@ export const resultWithoutReview = (update: string): Filled[] => [
 	{ part: "Not solved", text: "See what the builder says under What works now, this ticket had no review of its own." },
 ];
 
+/** What several texts of a pull request say together. */
+const together = ({ parts }: Template, texts: Filled[][]): Filled[] =>
+	parts.filter((part) => !part.byItself).map(({ name, isList }) => {
+		const said = texts.map((filled) => filled.find(({ part }) => part === name)?.text.trim()).filter((text) => text && !isNone(text));
+		return { part: name, text: said.join(isList ? "\n" : "\n\n") || "None" };
+	});
+
+type Going = Pick<Ticket, "number" | "title"> & { result: Filled[] };
+
+/** The pull request of what goes from dev to main. */
+export const toMainTitle = (tickets: Pick<Ticket, "title">[]) => `To main: ${tickets.length === 1 ? tickets[0].title : `${tickets.length} tickets`}`;
+
+export const toMainText = (template: Template, tickets: Going[]) =>
+	fill(template, [...together(template, tickets.map(({ result }) => result)), { part: "Tickets", text: tickets.map(({ number, title }) => `- #${number}: ${title}`).join("\n") }]);
+
 /** What the feature says, with what the reviews of the tickets and of the whole add. */
 export function featureText(template: Template, feature: number, body: string, results: Filled[][], delivery: Delivery, sessions: string): string {
-	const parts = template.parts.filter((part) => !part.byItself).map(({ name, isList }) => {
-		const fromFeature = delivery.closesFeature ? section(body, name) : undefined;
-		const added = results.map((result) => result.find(({ part }) => part === name)?.text.trim());
-		const texts = [fromFeature, ...added].filter((text) => text && !isNone(text));
-		return { part: name, text: texts.join(isList ? "\n" : "\n\n") || "None" };
-	});
+	const parts = together(template, [...(delivery.closesFeature ? [partsIn(body)] : []), ...results]);
 	const closed = [...(delivery.closesFeature ? [feature] : []), ...delivery.tickets];
 	const closes = closed.map((number, index) => `${index ? "closes" : "Closes"} #${number}`).join(", ");
 	return fill(template, [...parts, { part: "Tickets", text: `${closes}. Sessions: ${sessions}.` }]);

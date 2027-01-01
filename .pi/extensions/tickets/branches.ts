@@ -1,8 +1,32 @@
-// The git side of a feature: its branch, and putting the tickets in it.
+// The git side of a ticket: putting it in `dev`, and the branch of a feature from before there was a `dev`.
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { command } from "./github.ts";
 import { ALL_CHANGES, folderName, wrongCommit } from "./rules.ts";
+
+/** Every ticket starts from it and goes into it. */
+export const DEV = "origin/dev";
+
+/** It is made when the first ticket starts. */
+export const hasDev = async (repo: string) => !!(await command("git", ["branch", "-r", "--list", DEV], repo));
+
+export type Merged = { dev: string; commit: string; collided?: undefined } | { dev: string; commit?: undefined; collided: string[] };
+
+/** The commit is on no branch, so nothing starts from it before it is tested. When the two collide, the files that collide are given. */
+export async function mergeWithDev(repo: string, branch: string, message: string): Promise<Merged> {
+	const git = (...args: string[]) => command("git", args, repo);
+	const dev = await git("rev-parse", DEV);
+	try {
+		const tree = await git("merge-tree", "--write-tree", "--name-only", "--no-messages", dev, branch);
+		return { dev, commit: await git("commit-tree", "-S", tree, "-p", dev, "-p", branch, "-m", message) };
+	} catch (error) {
+		// It gives 1 only when they collide, and then the files come after the tree.
+		const { code, stdout } = error as { code?: number; stdout?: string };
+		const [, ...collided] = code === 1 ? stdout!.trim().split("\n") : [];
+		if (!collided.length) throw error;
+		return { dev, collided };
+	}
+}
 
 /** The branch of a feature is found by its number, the title can change. */
 async function featureBranch(repo: string, number: number, title: string): Promise<string> {

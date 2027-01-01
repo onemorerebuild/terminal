@@ -8,9 +8,9 @@ import { describe, test, type TestContext } from "node:test";
 import { stopCommands, stopped } from "./commands.ts";
 import { playBoard, startsRun, stepsThatRun, type Played } from "./chain-in-test.ts";
 import { columnNow, moveAgain, moveOrLater, type Board, type Refused } from "./columns.ts";
-import { changedBy, featureTree, keep, putIn, startOfTicket, takeOut, wrongWork } from "./branches.ts";
+import { changedBy, DEV, featureTree, mergeWithDev, keep, putIn, startOfTicket, takeOut, wrongWork } from "./branches.ts";
 import { command } from "./github.ts";
-import { anotherBuilder, built as builtStep, commentOf, goesOn, inFeature as inFeatureStep, pullRequestOpen, reviewedGood, sentBack, started, stoppedAt, tellStep, testFailed, wentOn, wrongComment, type Step } from "./steps.ts";
+import { anotherBuilder, built as builtStep, commentOf, goesOn, inDev, pullRequestOpen, reviewedGood, sentBack, started, stoppedAt, tellStep, testFailed, wentOn, wrongComment, type Step } from "./steps.ts";
 import { ALL_CHANGES, approvalText, firstSentence, reviewText, BEING_BUILT, handoverText, STATUSES, type Status, wrongHandover, columnId, commentsText, ticketFile, deliveryOf, nextJobs, explain, featureText, fill, folderName, line, list, mayStart, orderChanges, readNews, readTemplate, section, toApprove, toBuild, toDeliver, toRefine, wrongClose, hasQuestion, type Ticket, wrongBody, wrongDelivery, wrongFound, wrongNew, wrongOrder, wrongParts, wrongTitle, wrongToBuild, wrongUpdate, hasText, refused, resultWithoutReview, wrongBack, wrongPlace, wrongToPlan, wrongWaits, ticketOfFinding, wrongResult, isSerious, type Finding, withAnswer, wrongAnswer, hasWorkForChain, wrongCommit, type Commit, asSaid, isAnswered, wrongReply, wrongText, wrongToRewrite, wrongKeptText, wrongToKeep } from "./rules.ts";
 import { startHost } from "./host.ts";
 import { reloadWhenNewer } from "./reload.ts";
@@ -142,7 +142,7 @@ test("an answer goes on only with a ticket that stopped", () => {
 	assert.equal(wrongAnswer(ticket, true, "Use the first one."), undefined);
 	assert.match(wrongAnswer(ticket, false, "Use the first one.")!, /did not stop/);
 	for (const status of ["Refined", "Building", "Checking"]) assert.match(wrongAnswer({ ...ticket, status }, true, "Use the first one.")!, new RegExp(`is in ${status}`));
-	assert.match(wrongAnswer({ ...ticket, isFeature: true }, true, "Use the first one.")!, /ticket_deliver/);
+	assert.match(wrongAnswer({ ...ticket, isFeature: true }, true, "Use the first one.")!, /only a ticket/);
 	assert.match(wrongAnswer(ticket, true, " ")!, /empty/);
 	assert.match(wrongAnswer(ticket, true, ["It is in ", "home", "someone"].join("/"))!, /home folder/);
 });
@@ -158,11 +158,10 @@ const approved = (number: number, blockers: number[] = [], other: Partial<Ticket
 
 test("approved tickets are built in the order of the board, and what others wait for goes first", () => {
 	assert.deepEqual(toBuild([approved(3), approved(1), approved(2)], "me"), [3, 1, 2]);
-	const under = { feature: 10 };
-	assert.deepEqual(toBuild([approved(3), approved(1, [2], under), approved(4), approved(2, [], under)], "me"), [3, 2, 1, 4]);
+	assert.deepEqual(toBuild([approved(3), approved(1, [2], { feature: 10 }), approved(4), approved(2)], "me"), [3, 2, 1, 4]);
 });
 
-test("a ticket waits for one that is not approved or merged", () => {
+test("a ticket waits for one that is not approved or in dev", () => {
 	assert.deepEqual(toBuild([approved(1, [9]), approved(2, [1]), approved(3)], "me"), [3]);
 	assert.deepEqual(toBuild([approved(1, [2]), approved(2, [], { status: "Refined" })], "me"), []);
 	assert.deepEqual(toBuild([approved(1, [2]), approved(2, [1])], "me"), []);
@@ -187,29 +186,27 @@ test("a ticket starts when it is still approved", () => {
 	assert.equal(mayStart(approved(1, [], { status: "Refined" }), [], "me"), false);
 });
 
-test("inside its feature a ticket only waits until the other one is built", () => {
-	const waiting = approved(1, [2], { feature: 10 });
-	assert.equal(mayStart(waiting, [built(2, 10)], "me"), true);
-	assert.deepEqual(toBuild([waiting, built(2, 10)], "me"), [1]);
-	assert.equal(mayStart(waiting, [approved(2, [], { feature: 10 })], "me"), false);
-	assert.deepEqual(toBuild([waiting, approved(2, [], { feature: 10 })], "me"), [2, 1]);
-});
-
-test("a ticket in Checking that is not built yet does not let another one start, one in Review does", () => {
-	const waiting = approved(1, [2], { feature: 10 });
-	for (const [status, starts] of [["Checking", false], ["Review", true]] as const) {
-		const other = approved(2, [], { feature: 10, status });
-		assert.equal(mayStart(waiting, [other], "me"), starts);
-		assert.deepEqual(toBuild([waiting, other], "me"), starts ? [1] : []);
+test("a ticket starts when what it waits for is in dev, in any feature", () => {
+	for (const [feature, other] of [[10, 10], [10, 20], [10, undefined], [undefined, 10], [undefined, undefined]]) {
+		const waiting = approved(1, [2], { feature });
+		for (const inDev of [built(2, other), { ...built(2, other), status: "Review" }]) {
+			assert.equal(mayStart(waiting, [inDev], "me"), true);
+			assert.deepEqual(toBuild([waiting, inDev], "me"), [1]);
+		}
+		// In Review without being in dev is a pull request from before there was a dev.
+		for (const status of ["Approved", "Building", "Checking", "Review"]) assert.equal(mayStart(waiting, [approved(2, [], { feature: other, status })], "me"), false, status);
+		assert.deepEqual(toBuild([waiting, approved(3), approved(2, [], { feature: other })], "me"), [2, 1, 3]);
 	}
 });
 
-test("outside of its feature a ticket waits until the other one is merged", () => {
-	for (const [feature, other] of [[10, 20], [10, undefined], [undefined, 10], [undefined, undefined]]) {
-		const waiting = approved(1, [2], { feature });
-		assert.equal(mayStart(waiting, [built(2, other)], "me"), false);
-		assert.deepEqual(toBuild([waiting, built(2, other)], "me"), []);
-		assert.deepEqual(toBuild([waiting, approved(3), approved(2, [], { feature: other })], "me"), [2, 3]);
+test("what waits for a feature starts when all tickets under that feature are in dev", () => {
+	const feature = approved(20, [], { isFeature: true, status: "Building" });
+	const last = (status: string) => approved(3, [], { feature: 20, status });
+	for (const waiting of [approved(1, [20]), approved(1, [], { feature: 10, featureBlockers: [20] })]) {
+		const starts = (...under: Ticket[]) => nextJobs([waiting], [waiting, feature, ...under], "me", [], 3).map(({ number }) => number);
+		assert.deepEqual(starts(built(2, 20), built(3, 20)), [1]);
+		// What is not approved is not among the tickets that are built.
+		assert.deepEqual(starts(built(2, 20), last("Refined")), []);
 	}
 });
 
@@ -246,9 +243,10 @@ test("a circle through a feature is refused", () => {
 
 test("a ticket also waits for what its feature waits for", () => {
 	const waiting = approved(1, [], { feature: 10, featureBlockers: [5] });
-	assert.deepEqual(toBuild([waiting, approved(5)], "me"), [5]);
-	assert.deepEqual(toBuild([waiting, approved(5, [], { isFeature: true })], "me"), []);
-	assert.equal(mayStart(waiting, [built(5)], "me"), false);
+	assert.deepEqual(toBuild([waiting, approved(5)], "me"), [5, 1]);
+	assert.deepEqual(toBuild([waiting, approved(5, [], { isFeature: true }), approved(6, [], { feature: 5, status: "Refined" })], "me"), []);
+	assert.equal(mayStart(waiting, [approved(5)], "me"), false);
+	assert.equal(mayStart(waiting, [built(5)], "me"), true);
 	const tickets = [approved(10, [5], { isFeature: true, status: "Refined" }), waiting, approved(5)];
 	assert.match(list(tickets, "me"), /^ {2}#1 .*\(waits for #5\)$/m);
 	assert.match(wrongOrder(5, [1], undefined, tickets)!, /#5 would wait for itself/);
@@ -353,6 +351,30 @@ test("a path of a home folder is seen in a binary file, and when git always give
 	await ticketBranch("binary", "main", "image", `\0${homePath}`);
 	for (const branch of ["text", "binary"])
 		assert.match(whyRefused({ diff: await git(path.join(folder, branch), "log", "-1", "--format=", ...ALL_CHANGES) }), /changes have the path/, branch);
+});
+
+test("a ticket is merged with dev beside it, signed, and dev stays until it is tested", async (context) => {
+	const { repo, git, ticketBranch } = await repository(context);
+	await canSign(repo, git);
+	await git(repo, "update-ref", "refs/remotes/origin/dev", "main");
+	await ticketBranch("one", DEV, "first", "1");
+	const before = await git(repo, "for-each-ref");
+	const { dev, commit } = await mergeWithDev(repo, "one", "Ticket 1: into dev");
+	assert.equal(dev, await git(repo, "rev-parse", "main"));
+	assert.equal(await git(repo, "log", "-1", "--format=%P %G? %s", commit!), `${dev} ${await git(repo, "rev-parse", "one")} G Ticket 1: into dev`);
+	assert.equal(await git(repo, "ls-tree", "--name-only", commit!), "first\nshared");
+	assert.equal(await git(repo, "for-each-ref"), before);
+});
+
+test("two tickets that change the same line collide, and the files are given", async (context) => {
+	const { repo, git, ticketBranch } = await repository(context);
+	await canSign(repo, git);
+	await git(repo, "update-ref", "refs/remotes/origin/dev", "main");
+	await ticketBranch("one", "main", "shared", "one\n");
+	await ticketBranch("two", "main", "shared", "two\n");
+	await git(repo, "update-ref", "refs/remotes/origin/dev", "one");
+	assert.deepEqual(await mergeWithDev(repo, "two", "Ticket 2: into dev"), { dev: await git(repo, "rev-parse", "one"), collided: ["shared"] });
+	await assert.rejects(mergeWithDev(repo, "not-there", "Ticket 3: into dev"), /not-there/);
 });
 
 const inFeature = { feature: 10, featureTitle: "Splits" };
@@ -501,19 +523,15 @@ test("the pull request opens earlier when the user says so", () => {
 	assert.match(wrongDelivery(10, [rest])!, /Nothing is built/);
 });
 
-test("the pull request opens earlier when the user has to feel a ticket, and the rest waits", () => {
+test("the rest does not wait until the user felt a ticket", () => {
 	const felt = { ...built(1, 10), feel: true };
 	const rest = approved(2, [], { feature: 10 });
-	assert.deepEqual(toDeliver([felt, rest]), [10]);
-	assert.deepEqual(toBuild([felt, rest], "me"), []);
-	const inReview = { ...felt, status: "Review", built: false };
-	assert.equal(mayStart(rest, [inReview], "me"), false);
-	assert.deepEqual(toBuild([rest], "me"), [2]);
+	assert.deepEqual(toBuild([felt, rest], "me"), [2]);
+	assert.equal(mayStart(rest, [{ ...felt, status: "Review" }], "me"), true);
 });
 
-test("the next pull request waits for the merge, the rest is built meanwhile", () => {
+test("the next pull request of a feature waits for the merge", () => {
 	const inReview = approved(1, [], { feature: 10, status: "Review" });
-	assert.equal(mayStart(approved(2, [1], { feature: 10 }), [inReview], "me"), true);
 	assert.deepEqual(toDeliver([inReview, built(2, 10)]), []);
 	assert.match(wrongDelivery(10, [inReview, built(2, 10)])!, /merged first/);
 });
@@ -524,13 +542,6 @@ test("only what the reviewer says has to be solved first holds the pull request"
 	assert.deepEqual(toDeliver([{ ...built(1, 10), feel: true }, first]), []);
 	assert.match(wrongDelivery(10, [built(1, 10), first])!, /waits for #2/);
 	assert.deepEqual(toBuild([{ ...built(1, 10), feel: true }, { ...first, status: "Approved" }], "me"), [2]);
-});
-
-test("what holds the pull request can start after a ticket that the user has to feel", () => {
-	const felt = { ...built(1, 10), feel: true };
-	const read = approved(2, [], { feature: 10 });
-	assert.equal(mayStart(read, [felt, { ...read, holds: true }], "me"), true);
-	assert.equal(mayStart(read, [felt, read], "me"), false);
 });
 
 const comment = (body: string, author = "me", date = "2026-12-01T10:00:00Z") => ({ author, body, createdAt: date });
@@ -601,12 +612,10 @@ test("what is not blocked starts while there is room, what others wait for first
 	assert.deepEqual(starts(tickets, [1, 3, 5], 2), []);
 });
 
-test("a review that waits goes before a new build, and both count for the limit", () => {
-	const tickets = [approved(1), built(2, 10), approved(3)];
-	assert.deepEqual(nextJobs(tickets, tickets, "me", [], 2), [{ number: 10, review: true }, { number: 1, review: false }]);
-	assert.deepEqual(starts(tickets, [10], 2), [1]);
-	assert.deepEqual(starts(tickets, [7], 1), []);
-	assert.deepEqual(starts(tickets, [], 1), [10]);
+test("a feature of which everything is in dev gets no work of its own", () => {
+	const tickets = [approved(10, [], { isFeature: true, status: "Building" }), built(2, 10), approved(3)];
+	assert.deepEqual(starts(tickets, [], 3), [3]);
+	assert.equal(hasWorkForChain(tickets.slice(0, 2), tickets.slice(0, 2), "me"), false);
 });
 
 test("with one agent at once the tickets are built one after another", () => {
@@ -793,8 +802,8 @@ After that it goes on without you:
   wrong, you get it back in this same session, so you still know everything.
   Small things become tickets of their own and do not come back to you.
 - When it is still not right after that, someone else takes over.
-- A script puts your work in the branch of its feature, opens the pull request
-  when all of it is ready, and moves the ticket on the board.
+- A script puts your work in \`dev\`, opens the pull request from there to \`main\`,
+  and moves the ticket on the board.
 - Another one follows along and writes the log.
 
 So you do not run the full test, push, open a pull request, touch the board or
@@ -874,7 +883,7 @@ After the second time someone else builds it. After the third time the user
 decides. So say it completely the first time: what is wrong, where, how you saw
 it, and what should happen.
 
-When it is good, a script puts it in the branch of its feature. Your last words
+When it is good, a script puts it in \`dev\`. Your last words
 become a part of the text of the pull request, for a user who does not read code: what works now, what to try, and what
 is not solved.`;
 
@@ -2052,9 +2061,11 @@ test("git is asked where a ticket is, at that moment", async (context) => {
 	assert.equal(await gitStatus(repo, 5), "No branch of its own. No commit of it.");
 	await git(repo, "checkout", "-q", "-b", "ticket/5-tabs");
 	await git(repo, "commit", "-q", "--allow-empty", "-m", "Ticket 5: tabs");
-	assert.match(await gitStatus(repo, 5), /^Branches: ticket\/5-tabs\. Its last commit \w{7} is in no main and no feature\.$/);
+	assert.match(await gitStatus(repo, 5), /^Branches: ticket\/5-tabs\. Its last commit \w{7} is in no main, no dev and no feature\.$/);
 	await git(repo, "branch", "feature/10-splits");
 	assert.match(await gitStatus(repo, 5), /is in feature\/10-splits\.$/);
+	await git(repo, "update-ref", "refs/remotes/origin/dev", "HEAD");
+	assert.match(await gitStatus(repo, 5), /is in feature\/10-splits, origin\/dev\.$/);
 });
 
 const project = path.resolve(import.meta.dirname, "../../..");
@@ -2130,7 +2141,7 @@ const green: Answer = { run: 7, attempt: 1, kind: "green" };
 const red: RedAnswer = { run: 7, attempt: 1, kind: "red", mistakes: "error: it does not compile", failed: [], passed: [] };
 const broken: Answer = { run: 7, attempt: 1, kind: "broken" };
 const pushed: Waiting = { commit: "abc", branch: "ticket/1-a" };
-const intoFeature: Waiting = { ...pushed, into: { feature: "feature/10-splits", commit: "def" } };
+const withDev: Waiting = { ...pushed, into: { branch: DEV, commit: "def" } };
 
 /** Runs the loop with a CI that is green and reviews that find what is given, and tells the steps it took. */
 async function looped(reviews: Finding[][], loop: Loop = newLoop()) {
@@ -2208,17 +2219,23 @@ test("a commit that was red and did not change is tested again, its old answer d
 	assert.equal(waitFor(loop, pushed.commit, pushed.branch).again, undefined);
 });
 
-test("red with the feature goes back to the builder to merge the feature", () => {
+test("red with dev goes back to the builder to merge dev", () => {
 	const loop = newLoop();
-	assert.equal(useAnswer(loop, intoFeature, red, 3).next, "red");
+	assert.equal(useAnswer(loop, withDev, red, 3).next, "red");
 	assert.equal(loop.comeBack!.wanted, "def");
-	assert.match(builderPrompt(loop, "feature/10-splits"), /red with your branch in feature\/10-splits\. Merge feature\/10-splits.*does not compile/s);
+	assert.match(builderPrompt(loop, DEV), /red with your branch in origin\/dev\. Merge origin\/dev.*does not compile/s);
 });
 
-test("green with the feature needs no new review", () => {
-	const loop = newLoop();
-	assert.equal(useAnswer(loop, intoFeature, green, 3).next, "green");
-	assert.equal(loop.atReview, false);
+test("green goes to the review, and what was reviewed and only merged again does not", () => {
+	for (const isReviewed of [false, true]) {
+		const loop = newLoop();
+		const waiting = { ...withDev, isReviewed };
+		// A try that failed by itself does not forget it.
+		const { waiting: again } = useAnswer(loop, waiting, broken, 3);
+		assert.equal(useAnswer(loop, again!, { ...green, attempt: 2 }, 3).next, "green");
+		assert.equal(loop.atReview, !isReviewed);
+		assert.equal(loop.tested!.commit, withDev.commit);
+	}
 });
 
 test("CI itself is tried once more without an agent, then it stops for the user", () => {
@@ -2242,6 +2259,24 @@ test("test.yml starts each run that is waited for", () => {
 			assert.ok(startsRun(event, event === "push" ? tested : "main"), `${event} of ${tested}`);
 		}
 	assert.equal(startsRun("push", "feature/10-splits"), false);
+});
+
+test("a ticket is compared with dev and a pull request with main, and before there is a dev both with main", async (context) => {
+	const { folder, repo, git, ticketBranch } = await repository(context);
+	const workflow = fs.readFileSync(path.resolve(import.meta.dirname, "../../../.github/workflows/test.yml"), "utf8");
+	const script = workflow.match(/^      - name: Look what to test\n[\s\S]*?^        run: \|\n((?: {10}.*\n|\n)+)/m)![1].replace(/^ {10}/gm, "");
+	await ticketBranch("rust", "main", "lib.rs", "new\n");
+	await ticketBranch("tools", "rust", "TOOLS.md", "new\n");
+	const looked = async (pullRequest = "") => {
+		const output = path.join(folder, "output");
+		fs.writeFileSync(output, "");
+		await command("env", [`GITHUB_OUTPUT=${output}`, `PULL_REQUEST_COMMIT=${pullRequest}`, "bash", "-eo", "pipefail", "-c", `gh() { echo 0; }\n${script}`], path.join(folder, "tools"));
+		return fs.readFileSync(output, "utf8").trim();
+	};
+	assert.equal(await looked(), "");
+	await git(repo, "update-ref", "refs/remotes/origin/dev", "rust");
+	assert.equal(await looked(), "tests=tools");
+	assert.equal(await looked(await git(repo, "rev-parse", "tools")), "");
 });
 
 const LOOK = "Look what to test";
@@ -2411,7 +2446,7 @@ test("a test that only fails with the ticket goes to the builder", () => {
 	assert.equal(withStart(loop, fails("a"), fails("a", "b")).next, "red");
 	assert.match(builderPrompt(loop, "main"), /also fail without your ticket, leave them as they are: a\./);
 	const merged = newLoop();
-	assert.equal(withStart(merged, green, fails("a"), intoFeature).next, "red");
+	assert.equal(withStart(merged, green, fails("a"), withDev).next, "red");
 	assert.equal(merged.comeBack!.wanted, "def");
 });
 
@@ -3044,7 +3079,7 @@ test("each step has its own comment, with what it tells and the session", () => 
 		[anotherBuilder("Two reviews in a row were not good.", "Heavy", "some/model", by), "Another builder", [/Two reviews/, /as Heavy/]],
 		[stoppedAt("the push was refused", "Say what has to change.", by), "Stopped", [/push was refused/, /Say what has to change/]],
 		[goesOn("Try it again.", by), "Goes on", [/Try it again\./]],
-		[inFeatureStep("#10 Scrolling", by), "In the branch of its feature", [/#10 Scrolling/]],
+		[inDev(by), "In dev", [/a pull request that you merge/]],
 		[pullRequestOpen("https://example.com/pull/3", by), "Pull request open", [/example\.com\/pull\/3/]],
 	];
 	for (const [step, name, says] of steps) {
@@ -3112,6 +3147,7 @@ describe("the columns of the board while the chain runs", { concurrency: true },
 		const script = { "ci-1": ["failure", "success"], "review-1": ["high"] };
 		const board = await playBoard(newFolder(context), [played(1)], { 1: "Approved" }, STATUSES, script);
 		await board.run();
+		await board.toMain();
 		const red = ["Building", "Checking"];
 		const sentBack = ["Building", "Checking"];
 		assert.deepEqual(board.movesOf(1), [...red, ...sentBack, "Building", "Checking", "Review"]);
@@ -3127,37 +3163,33 @@ describe("the columns of the board while the chain runs", { concurrency: true },
 		assert.deepEqual([board.columnOf(1), board.columnOf(2)], ["Stopped", "Stopped"]);
 		for (const number of [1, 2]) board.drag(number, "Approved");
 		await board.run();
+		await board.toMain();
 		assert.deepEqual(board.movesOf(1).slice(2), ["Building", "Checking", "Review"]);
 		assert.deepEqual(board.movesOf(2).slice(3), ["Checking", "Review"]);
 		assert.equal(await board.builds(2), 1);
 	});
 
-	test("a feature is in Checking while the whole is reviewed, and in Review with its tickets", async (context) => {
-		const issues = [played(10, { isFeature: true }), played(1, { feature: 10 }), played(2, { feature: 10, waitsFor: [1] })];
-		const board = await playBoard(newFolder(context), issues, { 10: "Building", 1: "Approved", 2: "Approved" }, STATUSES, { "feature-10": ["stops", "stops"] });
+	test("a feature stays where it is until all its tickets are on main, also when the user did not approve it", async (context) => {
+		const issues = [played(10, { isFeature: true }), played(20, { isFeature: true }), played(1, { feature: 10 }), played(2, { feature: 20 }), played(3, { feature: 20 })];
+		const columns = { 10: "Refined", 20: "Building", 1: "Approved", 2: "Approved", 3: "Refined" };
+		const board = await playBoard(newFolder(context), issues, columns, STATUSES);
 		await board.run();
-		assert.deepEqual(board.movesOf(10), ["Checking", "Stopped"]);
-		assert.deepEqual([board.columnOf(1), board.columnOf(2)], ["Checking", "Checking"]);
-		board.goesOn(10);
-		await board.run();
-		assert.deepEqual(board.movesOf(10).slice(2), ["Checking", "Review"]);
-		for (const number of [1, 2]) assert.deepEqual(board.movesOf(number), ["Building", "Checking", "Review"]);
-	});
-
-	test("a feature that the user did not approve keeps its column while a ticket under it is built", async (context) => {
-		const issues = [played(10, { isFeature: true }), played(1, { feature: 10 })];
-		const board = await playBoard(newFolder(context), issues, { 10: "Refined", 1: "Approved" }, STATUSES);
-		await board.run();
-		assert.equal(board.columnOf(1), "Review");
-		assert.equal(board.columnOf(10), "Refined");
+		await board.toMain();
+		assert.deepEqual([10, 20, 1, 2].map(board.columnOf), ["Refined", "Building", "Review", "Review"]);
+		await board.merge();
+		await board.toMain();
+		assert.deepEqual([10, 20, 1, 2, 3].map(board.columnOf), ["Done", "Building", "Done", "Done", "Refined"]);
+		assert.deepEqual(board.closed().sort(), [1, 10, 2]);
 	});
 
 	test("the work goes on when GitHub refuses a move, and the column is made right later", async (context) => {
 		const refuse = ["1 Building", "1 Building", "1 Checking", "1 Checking", "1 Review", "1 Review"];
 		const board = await playBoard(newFolder(context), [played(1)], { 1: "Approved" }, STATUSES, { refuse });
 		await board.run();
+		await board.toMain();
 		assert.deepEqual(board.movesOf(1), ["Checking"]);
-		await board.run();
+		await board.ask("moveRefused()").catch(() => {});
+		await board.ask("moveRefused()");
 		assert.deepEqual(board.movesOf(1), ["Checking", "Review"]);
 		assert.equal(await board.builds(1), 1);
 	});
@@ -3169,7 +3201,8 @@ describe("the columns of the board while the chain runs", { concurrency: true },
 		assert.equal(board.columnOf(1), "Building");
 		board.drag(1, "Approved");
 		await board.run();
-		assert.equal(board.columnOf(1), "Review");
+		assert.equal(board.columnOf(1), "Checking");
+		assert.equal((await board.onOrigin("dev"))[0], "Ticket 1: into dev");
 	});
 });
 
@@ -3190,11 +3223,14 @@ describe("with more than 100 open tickets", { concurrency: true }, () => {
 		assert.equal(await board.builds(150), 1);
 	});
 
-	test("a feature waits for a serious finding that is the newest", async (context) => {
+	test("a feature is not done while the newest ticket under it is left", async (context) => {
 		const issues = many([played(1, { isFeature: true }), played(2, { feature: 1 }), played(150, { feature: 1 })]);
 		const board = await playBoard(newFolder(context), issues, { 1: "Building", 2: "Approved", 150: "Refined" }, STATUSES);
 		await board.run();
-		assert.equal(board.columnOf(2), "Checking");
+		await board.toMain();
+		await board.merge();
+		await board.toMain();
+		assert.equal(board.columnOf(2), "Done");
 		assert.deepEqual(board.movesOf(1), []);
 	});
 });
@@ -3270,98 +3306,125 @@ test("a line that only names what follows is not the sentence", () => {
 	assert.equal(firstSentence("### The list\n\n1. It is 2.5 times as fast. More."), "It is 2.5 times as fast.");
 });
 
-describe("a pull request that collides with main", { concurrency: true }, () => {
-	const ready = (texts: string[]) => texts.filter((text) => text.startsWith("Ready to review"));
-
-	test("gives no message, and goes back to the builder", async (context) => {
-		const script = { "mergeable-1": ["CONFLICTING"], "build-1": ["works", "asks"] };
-		const board = await playBoard(newFolder(context), [played(1)], { 1: "Approved" }, STATUSES, script);
-		await board.run();
-		assert.deepEqual(ready(board.told()), []);
-		assert.deepEqual(board.movesOf(1), ["Building", "Checking", "Building", "Stopped"]);
-	});
-
-	test("is told when the builder took main in and GitHub can merge it", async (context) => {
-		const board = await playBoard(newFolder(context), [played(1)], { 1: "Approved" }, STATUSES, { "mergeable-1": ["UNKNOWN", "CONFLICTING"] });
-		await board.run();
-		assert.equal(await board.builds(1), 2);
-		assert.deepEqual(ready(board.told()), ["Ready to review: Work 1\nhttps://example.com/pull/1\nThere is nothing to try."]);
-		assert.equal(board.columnOf(1), "Review");
-	});
-
-	test("of a feature goes to a builder, through CI and the review again", async (context) => {
-		const issues = [played(10, { isFeature: true }), played(1, { feature: 10 })];
-		const script = { "mergeable-10": ["CONFLICTING"], "ci-10": ["failure", "success"] };
-		const board = await playBoard(newFolder(context), issues, { 10: "Building", 1: "Approved" }, STATUSES, script);
-		await board.run();
-		assert.equal(await board.builds(10), 2);
-		assert.deepEqual(ready(board.told()), ["Ready to review: Work 10\nhttps://example.com/pull/10\nThere is nothing to try."]);
-		assert.equal(board.columnOf(10), "Review");
-		assert.ok(board.waitedFor().includes("pull_request feature/10-work-10"));
-		assert.ok(!board.waitedFor().includes("push ticket/feature-10-work-10"));
-	});
-
-	for (const [does, when] of [["closes", "is not open"], ["main moves", "collides again"]])
-		test(`of a feature goes on when its pull request ${when}, so that it starts no test`, async (context) => {
-			const issues = [played(10, { isFeature: true }), played(1, { feature: 10 })];
-			const script = { "mergeable-10": ["CONFLICTING"], "build-10": [does] };
-			const board = await playBoard(newFolder(context), issues, { 10: "Building", 1: "Approved" }, STATUSES, script);
-			await board.run();
-			assert.ok(board.waitedFor().includes("push ticket/feature-10-work-10"));
-			assert.ok(!(await board.branchesOnOrigin()).includes("ticket/feature-10-work-10"));
-			assert.equal(board.columnOf(10), "Review");
-		});
-});
-
 describe("the whole way from approved to main", { concurrency: true }, () => {
-	/** The user merges the pull request of `number`, and what is merged is tidied up. */
-	async function mergeAndTidy(board: Awaited<ReturnType<typeof playBoard>>, number: number) {
-		await board.merge(number);
-		await board.ask("tidy()");
-	}
-	const onMain = (board: Awaited<ReturnType<typeof playBoard>>, file: string) => board.git("show", `origin/main:${file}`);
-	const bothInToolFiles = /export const work1 = 1;\nexport const work2 = 2;|export const work2 = 2;\nexport const work1 = 1;/;
+	type PlayedBoard = Awaited<ReturnType<typeof playBoard>>;
+	const on = (board: PlayedBoard, branch: string, file: string) => board.git("show", `origin/${branch}:${file}`);
+	/** Which tickets the pull requests to main have, the first one first. */
+	const ticketsToMain = (board: PlayedBoard) => board.pullRequests().reverse().map(({ body }) => [...section(body, "Tickets")!.matchAll(/^- #(\d+): /gm)].map(([, number]) => Number(number)));
+	const isReady = (text: string) => text.startsWith("Ready to review");
 
-	test("for a ticket without a feature", async (context) => {
-		const board = await playBoard(newFolder(context), [played(1)], { 1: "Approved" }, STATUSES);
+	test("three tickets of two features that wait for each other all get into dev without a merge", async (context) => {
+		const issues = [played(10, { isFeature: true }), played(20, { isFeature: true }), played(1, { feature: 10 }), played(2, { feature: 20, waitsFor: [1] }), played(3, { feature: 10, waitsFor: [2] })];
+		const board = await playBoard(newFolder(context), issues, { 10: "Building", 20: "Building", 1: "Approved", 2: "Approved", 3: "Approved" }, STATUSES);
 		await assert.rejects(board.git("commit", "-q", "--allow-empty", "-m", "wrong"), /is refused/);
 		await board.run();
-		await mergeAndTidy(board, 1);
-		assert.equal(board.columnOf(1), "Done");
-		assert.equal(await onMain(board, "work-1"), "more");
-		assert.equal(await board.git("log", "-1", "--format=%G?", "origin/main"), "N");
+		assert.deepEqual(await board.onOrigin("dev"), ["Ticket 3: into dev", "Ticket 2: into dev", "Ticket 1: into dev", "start"]);
+		assert.deepEqual(await board.onOrigin("main"), ["start"]);
+		assert.deepEqual(await board.branchesOnOrigin(), ["dev", "main"]);
+		// Dev never moved, so each was tested and reviewed once.
+		assert.deepEqual(board.runs(), ["push ticket/1-work-1", "push ticket/2-work-2", "push ticket/3-work-3"]);
+		for (const number of [1, 2, 3]) assert.deepEqual(board.movesOf(number), ["Building", "Checking"]);
+
+		await board.toMain();
+		await board.merge();
+		await board.toMain();
+		assert.deepEqual([10, 20, 1, 2, 3].map(board.columnOf), ["Done", "Done", "Done", "Done", "Done"]);
+		assert.deepEqual(board.closed().sort((a, b) => a - b), [1, 2, 3, 10, 20]);
+		// The main folder has what is on main, and nothing is left to open.
+		assert.equal(await board.git("rev-parse", "HEAD"), await board.commitOf("main"));
+		assert.equal(board.pullRequests().length, 1);
 	});
 
-	test("for a feature", async (context) => {
-		const issues = [played(10, { isFeature: true }), played(1, { feature: 10 }), played(2, { feature: 10, waitsFor: [1] })];
-		const board = await playBoard(newFolder(context), issues, { 10: "Building", 1: "Approved", 2: "Approved" }, STATUSES);
+	test("the commit that CI tested becomes dev, and who comes second is tested again without a new review", async (context) => {
+		const board = await playBoard(newFolder(context), [played(1), played(2)], { 1: "Approved", 2: "Approved" }, STATUSES);
 		await board.run();
-		await mergeAndTidy(board, 10);
-		assert.deepEqual([10, 1, 2].map(board.columnOf), ["Done", "Done", "Done"]);
-		for (const file of ["work-1", "work-2"]) assert.equal(await onMain(board, file), "more");
+		const log = await board.onOrigin("dev");
+		assert.deepEqual(log.slice().sort(), ["Ticket 1: into dev", "Ticket 2: into dev", "start"]);
+		const [second, first] = log.map((name) => name.match(/\d/)?.[0]);
+		const runsOf = (number?: string) => board.runs().filter((run) => run === `push ticket/${number}-work-${number}`).length;
+		assert.deepEqual([runsOf(first), runsOf(second)], [1, 2]);
+		for (const commit of ["dev", "dev~1"]) assert.ok(board.tested().includes(await board.commitOf(commit)));
+		assert.deepEqual([board.reviews(1), board.reviews(2)], [1, 1]);
 	});
 
-	test("for two tickets of a feature that collide in the files of the ticket tools", async (context) => {
-		const issues = [played(10, { isFeature: true }), played(1, { feature: 10 }), played(2, { feature: 10 })];
+	test("two tickets that collide, in the files of the ticket tools, both get in", async (context) => {
 		const script = { "build-1": ["tools"], "build-2": ["tools"] };
-		const board = await playBoard(newFolder(context), issues, { 10: "Building", 1: "Approved", 2: "Approved" }, STATUSES, script);
+		const board = await playBoard(newFolder(context), [played(1), played(2)], { 1: "Approved", 2: "Approved" }, STATUSES, script);
 		await board.run();
-		await mergeAndTidy(board, 10);
-		assert.deepEqual([10, 1, 2].map(board.columnOf), ["Done", "Done", "Done"]);
-		assert.match(await onMain(board, ".pi/extensions/tickets/rules.ts"), bothInToolFiles);
+		assert.match(await on(board, "dev", ".pi/extensions/tickets/rules.ts"), /export const work1 = 1;\nexport const work2 = 2;|export const work2 = 2;\nexport const work1 = 1;/);
+		// Only the second one went back.
+		assert.equal((await board.builds(1)) + (await board.builds(2)), 3);
 	});
 
-	test("for a feature that collides with a ticket that was merged while it was built", async (context) => {
-		const issues = [played(10, { isFeature: true }), played(1, { feature: 10 }), played(2)];
-		const script = { "build-1": ["asks", "tools"], "build-2": ["tools"] };
-		const board = await playBoard(newFolder(context), issues, { 10: "Building", 1: "Approved", 2: "Approved" }, STATUSES, script);
+	test("a red ticket stops, and the others go on", async (context) => {
+		const issues = [played(1), played(2), played(3, { waitsFor: [2] }), played(4, { waitsFor: [1] })];
+		const script = { "ci-1": ["failure", "failure", "failure", "failure", "failure", "failure"] };
+		const board = await playBoard(newFolder(context), issues, { 1: "Approved", 2: "Approved", 3: "Approved", 4: "Approved" }, STATUSES, script);
 		await board.run();
-		await mergeAndTidy(board, 2);
-		board.drag(1, "Approved");
+		assert.deepEqual([1, 2, 3, 4].map(board.columnOf), ["Stopped", "Checking", "Checking", "Approved"]);
+		assert.deepEqual(await board.onOrigin("dev"), ["Ticket 3: into dev", "Ticket 2: into dev", "start"]);
+	});
+
+	test("the open pull request stays as it is while dev goes on, and the next one has only what is new", async (context) => {
+		const issues = [played(1), played(2), played(3)];
+		const board = await playBoard(newFolder(context), issues, { 1: "Approved", 2: "Refined", 3: "Refined" }, STATUSES);
+		await board.toMain();
+		assert.deepEqual(board.pullRequests(), []);
 		await board.run();
-		await mergeAndTidy(board, 10);
-		assert.deepEqual([10, 1, 2].map(board.columnOf), ["Done", "Done", "Done"]);
-		assert.match(await onMain(board, ".pi/extensions/tickets/rules.ts"), bothInToolFiles);
+		await board.toMain();
+		const [opened] = board.pullRequests();
+		const commit = await board.commitOf("to-main");
+		assert.equal(opened.title, "To main: Work 1");
+		assert.equal(section(opened.body, "What works now"), "It works.");
+		assert.deepEqual(board.told().filter(isReady), ["Ready to review: To main: Work 1\nhttps://example.com/pull/to-main\nThere is nothing to try."]);
+
+		for (const number of [2, 3]) board.drag(number, "Approved");
+		await board.run();
+		await board.toMain();
+		assert.deepEqual(board.pullRequests(), [opened]);
+		assert.equal(await board.commitOf("to-main"), commit);
+		assert.deepEqual([1, 2, 3].map(board.columnOf), ["Review", "Checking", "Checking"]);
+
+		// Nothing is being built now.
+		await board.merge();
+		await board.toMain();
+		assert.deepEqual(ticketsToMain(board), [[1], [2, 3]]);
+		assert.equal(await board.commitOf("to-main"), await board.commitOf("dev"));
+		assert.deepEqual([1, 2, 3].map(board.columnOf), ["Done", "Review", "Review"]);
+		assert.deepEqual(board.closed(), [1]);
+
+		await board.merge();
+		await board.toMain();
+		for (const number of [1, 2, 3]) assert.equal(await on(board, "main", `work-${number}`), "more");
+		assert.equal(await board.git("log", "-1", "--format=%G?", "origin/main"), "N");
+		assert.deepEqual([board.closed(), board.pullRequests().length], [[1, 2, 3], 2]);
+	});
+
+	test("a pull request that the user closed is not opened again until dev has something new", async (context) => {
+		const board = await playBoard(newFolder(context), [played(1), played(2)], { 1: "Approved", 2: "Refined" }, STATUSES);
+		await board.run();
+		await board.toMain();
+		await board.close();
+		await board.toMain();
+		assert.equal(board.pullRequests().length, 1);
+		board.drag(2, "Approved");
+		await board.run();
+		await board.toMain();
+		assert.deepEqual(ticketsToMain(board), [[1], [1, 2]]);
+		assert.deepEqual(board.closed(), []);
+	});
+
+	test("what GitHub refuses after a merge is done at the next look", async (context) => {
+		const issues = [played(10, { isFeature: true }), played(1, { feature: 10 })];
+		const board = await playBoard(newFolder(context), issues, { 10: "Building", 1: "Approved" }, STATUSES, { "close-10": ["refused"] });
+		await board.run();
+		await board.toMain();
+		await board.merge();
+		await assert.rejects(board.toMain(), /GitHub refuses it/);
+		assert.deepEqual(board.closed(), [1]);
+		await board.toMain();
+		assert.ok(board.closed().includes(10));
+		assert.deepEqual([board.columnOf(1), board.columnOf(10)], ["Done", "Done"]);
 	});
 });
 
@@ -3461,25 +3524,24 @@ test("the longest time of each step is a setting", () => {
 	assert.deepEqual(longestMinutes(path.resolve(import.meta.dirname, "../../..")), { build: 45, review: 30, CI: 30, refine: 45 });
 });
 
-test("the standstill of a feature that waits for a test that never starts is told once, also in a new process", async (context) => {
-	const issues = [{ number: 10, title: "feature", body: played(10).body, isFeature: true }, { ...played(1), feature: 10 }];
+test("the standstill of a ticket that waits for a test that never ends is told once, also in a new process", async (context) => {
 	// Before the folder is made, so that the chain stops before the folder is removed.
 	let stopChain = async (): Promise<unknown> => undefined;
 	context.after(() => stopChain());
-	const board = await playBoard(newFolder(context), issues, { 10: "Building", 1: "Approved" }, STATUSES, { "mergeable-10": ["CONFLICTING"], "ci-10": ["never"] });
-	const running = () => JSON.parse(board.logged("10.json") || "{}").running;
+	const board = await playBoard(newFolder(context), [played(1)], { 1: "Approved" }, STATUSES, { "ci-1": ["never"] });
+	const running = () => JSON.parse(board.logged("1.json") || "{}").running;
 	stopChain = await board.runUntil(() => running()?.step === "CI");
 	await board.look();
 	const early = board.told().filter((text) => text.includes("stands still"));
 	// Instead of waiting half an hour.
-	board.log("10.json", JSON.stringify({ ...JSON.parse(board.logged("10.json")), running: { ...running(), since: Date.now() - 31 * MINUTE } }));
+	board.log("1.json", JSON.stringify({ ...JSON.parse(board.logged("1.json")), running: { ...running(), since: Date.now() - 31 * MINUTE } }));
 	board.log("chain.log", "the last thing that the chain said\n");
 	await board.look();
 	await board.look();
 	// It did not go on, so the wait is real.
-	assert.equal(board.columnOf(10), "Checking");
+	assert.equal(board.columnOf(1), "Checking");
 	assert.deepEqual(early, []);
 	assert.deepEqual(board.told().filter((text) => text.includes("stands still")), [
-		"#10 stands still: CI, 31 minutes, longer than its 30.\nThe last lines of chain.log:\nthe last thing that the chain said",
+		"#1 stands still: CI, 31 minutes, longer than its 30.\nThe last lines of chain.log:\nthe last thing that the chain said",
 	]);
 });

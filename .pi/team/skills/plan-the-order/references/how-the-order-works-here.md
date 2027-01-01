@@ -4,8 +4,8 @@
 
 - Only Approved tickets are built, several at the same time (`agents_at_once` in `.pi/team/settings.json`).
 - From top to bottom on the board, but what others wait for goes first.
-- A ticket can start when what it waits for **in the same feature** is built, or in Review. What it waits for **outside of its feature** has to be merged in `main`, so the user has to test it first. A wait across features costs far more than one inside.
-- A feature that waits for something makes every ticket under it wait for it.
+- A ticket can start when what it waits for is in `dev`: built, tested and reviewed. It does not matter in which feature that is, and no ticket waits for the merge of the user.
+- A feature that waits for something makes every ticket under it wait for it. What waits for a feature waits until everything under it is in `dev`.
 
 ## Reading
 
@@ -30,4 +30,4 @@ Without those tools, a wait is written with `waits_for` in `ticket_refine`. That
 - The ticket lands in Refined. An Approved one has to be approved again: tell the user which.
 - There is no tool for the order of step 6: the user drags the tickets on the board.
 
-Both ways refuse a ticket that would wait for itself, but not two features that wait for each other through different tickets: check that yourself.
+Both ways refuse a ticket that would wait for itself. Two features can wait for each other through different tickets: a feature is only a name.

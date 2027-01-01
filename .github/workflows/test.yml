@@ -23,7 +23,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
-          # To see where the branch left main
+          # To see where the branch left dev or main
           fetch-depth: 0
 
       # The merge queue always runs the full test.
@@ -46,7 +46,12 @@ jobs:
               exit
             fi
           fi
-          files=$(git diff --name-only --no-renames origin/main...HEAD)
+          # A ticket goes into dev, a pull request to main. Before the first ticket there is no dev.
+          base=origin/main
+          if [[ -z $PULL_REQUEST_COMMIT ]] && git rev-parse --quiet --verify origin/dev > /dev/null; then
+            base=origin/dev
+          fi
+          files=$(git diff --name-only --no-renames "$base...HEAD")
           if ! grep -qvE '^\.pi/|\.md$|^LICENSE$' <<< "$files" && ! grep -qx docs/settings.md <<< "$files"; then
             echo tests=tools >> "$GITHUB_OUTPUT"
           fi

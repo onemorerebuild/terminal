@@ -4,13 +4,13 @@ import * as fs from "node:fs";
 import * as path from "node:path";
 import {
 	branchOf, checkAccount, command, git, lock, logOfRun, logs, longCommand, makeWorktree, move, moveFeature, moveRefused, newBug, newTicket, openBugs, openPullRequest, openTickets, progressLog, progressOf, project,
-	pullRequestOf, readTicket, addComment, askApproval, collidesWithMain, root, runAgain, runOf, saveProgress, sessions, take, tell, tidy, tidyFeature, startStep, treeOf, trees, waitingTickets, writeBody, writeTicket, type FullTicket,
+	pullRequestOf, readTicket, addComment, askApproval, collidesWithMain, fetchOrigin, root, runAgain, runOf, saveProgress, sessions, take, tell, tidy, tidyFeature, startStep, treeOf, trees, waitingTickets, writeBody, writeTicket, withOrigin, type FullTicket,
 } from "./github.ts";
-import { changedBy, featureTree, keep, putIn, startOfTicket, takeOut, wrongWork } from "./branches.ts";
-import { deliveryOf, featureText, fill, isSerious, nextJobs, resultWithoutReview, reviewText, ticketOfFinding, type Finding, type Job, type Status, type Ticket } from "./rules.ts";
+import { changedBy, DEV, featureTree, hasDev, mergeWithDev, startOfTicket, wrongWork } from "./branches.ts";
+import { deliveryOf, featureText, isSerious, nextJobs, resultWithoutReview, reviewText, ticketOfFinding, type Finding, type Job, type Status, type Ticket } from "./rules.ts";
 import { buildAndReview, builderPrompt, buildUntilRight, featureReviewPrompt, newLoop, reviewPrompt, unreliableTests, useAnswer, waitFor, type AfterCi, type Loop } from "./loop.ts";
 import { answerOf, branchForCi, isBesideFeature, type Answer, type RedAnswer, type Waiting } from "./ci.ts";
-import { anotherBuilder, built, inFeature, orderWasWrong, pullRequestOpen, reviewedGood, sentBack, started, stoppedAt, testFailed, wentOn } from "./steps.ts";
+import { anotherBuilder, built, inDev, orderWasWrong, pullRequestOpen, reviewedGood, sentBack, started, stoppedAt, testFailed, wentOn } from "./steps.ts";
 import { agentArgs, readProfile, toolProblemIn, type Profile, type Step } from "./profiles.ts";
 import { addScriptLine } from "./progress.ts";
 import { keepBusy, oneAtATime, startAgainOnce } from "./schedule.ts";
@@ -116,60 +116,83 @@ async function buildRight(number: number, tree: string, start: string, loop: Loo
 	if (loop.comeBack) await attempt(command("git", ["merge-base", "--is-ancestor", loop.comeBack.wanted, "HEAD"], tree), "the branch that it had to take in is not merged in");
 }
 
-/** Gives nothing for a ticket of a feature, and for one that waits for CI. */
-async function build(ticket: FullTicket): Promise<Ready | undefined> {
+async function build(ticket: FullTicket): Promise<void> {
 	const { number } = ticket;
 	const loop = progressOf(number).loop ?? newLoop();
 	await move(number, loop.atReview ? "Checking" : "Building");
-	const start = await alone("git", async () => {
-		const start = await startOfTicket(root, ticket);
-		await makeWorktree(ticket, start);
-		return start;
-	});
-	saveProgress(number, { branch: branchOf(ticket), ci: undefined, review: undefined, last: undefined, built: undefined, problem: undefined });
-	return finish(ticket, start, loop);
+	await alone("git", () => makeWorktree(ticket, DEV));
+	saveProgress(number, { branch: branchOf(ticket), ci: undefined, review: undefined, last: undefined, inDev: undefined, problem: undefined });
+	await finish(ticket, loop);
 }
 
-async function finish(ticket: FullTicket, start: string, loop: Loop): Promise<Ready | undefined> {
+async function finish(ticket: FullTicket, loop: Loop): Promise<void> {
 	const { number } = ticket;
 	const tree = treeOf(ticket);
-	const here = (...args: string[]) => command("git", args, tree);
 	const reviewModel = modelsOf(ticket).review;
+	const save = async () => saveProgress(number, { loop });
 
 	const outcome = await buildAndReview(loop, {
 		build: async () => {
-			const build = () => builder(ticket, loop, builderPrompt(loop, start));
-			await buildRight(number, tree, start, loop, build, async () => saveProgress(number, { loop }));
-			if (!reviewModel) await takeUpdateAsResult(number);
-			loop.comeBack = undefined;
-			const commit = await here("rev-parse", "HEAD");
-			const { last, build: session } = progressOf(number);
-			await addComment(number, built(last, sessions({ build: session })), `built ${commit}`);
-			const { waiting, again } = waitFor(loop, commit, branchOf(ticket));
-			await handOver(number, waiting);
-			if (again) await runAgain(again);
+			do {
+				await buildRight(number, tree, DEV, loop, () => builder(ticket, loop, builderPrompt(loop, DEV)), save);
+				if (!reviewModel) await takeUpdateAsResult(number);
+				loop.comeBack = undefined;
+				const { last, build: session } = progressOf(number);
+				await addComment(number, built(last, sessions({ build: session })), `built ${await command("git", ["rev-parse", "HEAD"], tree)}`);
+			} while (!(await testWithDev(ticket, loop)));
 		},
-		review: async () => (reviewModel ? review(ticket, start, reviewModel, loop.found) : []),
+		review: async () => (reviewModel ? review(ticket, DEV, reviewModel, loop.found) : []),
 		reviewed: async (found) => {
 			if (reviewModel) await tellReview(number, found, loop.failed);
 		},
-		save: async () => saveProgress(number, { loop }),
+		save,
 	});
 	if (outcome === "ci") return;
 	if (outcome === "choose") throw new Problem(`after ${loop.failed} reviews it is still not right: ${loop.open.map(({ wrong }) => wrong).join("; ")}`);
-	if (ticket.feature) return void (await putInFeature(ticket, start));
+	await putInDev(ticket, loop);
+}
+
+/** CI tests the ticket merged with dev. Gives false when the two collide, then it is for the builder. */
+async function testWithDev(ticket: FullTicket, loop: Loop, isReviewed = false): Promise<boolean> {
+	const { number } = ticket;
 	const branch = branchOf(ticket);
-	const closes = { part: "Tickets", text: `Closes #${number}. Sessions: ${sessions(progressOf(number))}.` };
-	const body = fill(pullRequestTemplate(), [...progressOf(number).result!, closes]);
-	const { link, collides } = await pullRequest(ticket.title, branch, body);
-	if (collides) {
-		await wentOnByItself(number, "The pull request collides with main. It goes back to the builder.");
-		await alone("git", () => git("fetch", "-q", "--prune", "origin"));
-		return goBack(ticket, "origin/main", "Your branch collides with main.");
+	const { dev, commit, collided } = await mergeWithDev(root, branch, `Ticket ${number}: into dev`);
+	if (collided) {
+		await addComment(number, orderWasWrong(collided, sessions({ build: progressOf(number).build })));
+		loop.comeBack = { why: `Your branch collides with ${DEV} in ${collided.join(", ")}.`, branch: DEV, wanted: dev };
+		// What CI said was about the work before this.
+		loop.mistakes = undefined;
+		// The builder can stop, then it goes on with this.
+		saveProgress(number, { loop });
+		return false;
 	}
-	await addComment(number, pullRequestOpen(link, sessions(progressOf(number))));
-	await move(number, "Review");
-	return { branch, message: reviewText(ticket.title, link, body) };
+	await handOver(number, { commit, branch, into: { branch: DEV, commit: dev }, isReviewed });
+	return true;
+}
+
+/** The commit that CI tested becomes dev. When dev moved meanwhile, the ticket is merged and tested again. */
+async function putInDev(ticket: FullTicket, loop: Loop): Promise<void> {
+	const { number } = ticket;
+	const { commit, into } = loop.tested!;
+	const putIn = withOrigin(async () => {
+		await git("fetch", "-q", "origin");
+		if (into?.commit !== (await git("rev-parse", DEV))) return false;
+		await git("push", "-q", "origin", `${commit}:refs/heads/dev`);
+		// Before another process sees the new dev.
+		saveProgress(number, { inDev: commit });
+		return true;
+	});
+	if (!(await attempt(putIn, "the push to dev was refused"))) {
+		if (!(await testWithDev(ticket, loop, true))) await finish(ticket, loop);
+		return;
+	}
+	await addComment(number, inDev(sessions(progressOf(number))));
+	const branch = branchOf(ticket);
+	await alone("git", async () => {
+		await git("worktree", "remove", treeOf(ticket));
+		await git("branch", "-q", "-D", branch);
+	});
+	await withOrigin(() => git("push", "-q", "origin", "--delete", branch));
 }
 
 async function pullRequest(title: string, branch: string, body: string): Promise<{ link: string; collides: boolean }> {
@@ -178,7 +201,7 @@ async function pullRequest(title: string, branch: string, body: string): Promise
 	return { link, collides };
 }
 
-const pushForCi = ({ commit, branch }: Waiting) => attempt(alone("git", () => git("push", "-q", "--force", "origin", `${commit}:refs/heads/${branch}`)), "the push was refused");
+const pushForCi = ({ commit, branch }: Waiting) => attempt(withOrigin(() => git("push", "-q", "--force", "origin", `${commit}:refs/heads/${branch}`)), "the push was refused");
 
 /** Pushes what CI has to test, the watching does the rest. */
 async function handOver(number: number, waiting: Waiting): Promise<void> {
@@ -197,7 +220,7 @@ async function tellCi(number: number, ci: Waiting, answer: Answer, { next, waiti
 		await wentOnByItself(number, `The test \`${test}\` failed, and passed when it was tried again. It is in #${bug}.`);
 	}
 	// What is tried again still needs the branch.
-	if ((ci.before || isBesideFeature(ci.branch)) && !waiting) await alone("git", () => git("push", "-q", "origin", "--delete", ci.branch));
+	if ((ci.before || isBesideFeature(ci.branch)) && !waiting) await withOrigin(() => git("push", "-q", "origin", "--delete", ci.branch));
 	const log = ci.before ? `${number}-ci-start.log` : `${number}-ci.log`;
 	if (answer.kind !== "green") fs.writeFileSync(path.join(logs, log), await logOfRun(answer.run).catch((error) => error.message));
 	if (next === "red") await addComment(number, testFailed((ci.before?.answer ?? (answer as RedAnswer)).failed, sessions({ build: progressOf(number).build })));
@@ -211,7 +234,7 @@ async function tellCi(number: number, ci: Waiting, answer: Answer, { next, waiti
 const startOfCi = (commit: string, ci: Waiting, answer: Answer): Waiting => ({ commit, branch: branchForCi(`${ci.branch}-start`, false), before: { waiting: ci, answer: answer as RedAnswer } });
 
 /** Goes on where the ticket waited for CI. */
-async function answered(number: number, answer: Answer): Promise<Ready | undefined> {
+async function answered(number: number, answer: Answer): Promise<void> {
 	const ticket = await readTicket(number);
 	const { ci: asked, loop = newLoop() } = progressOf(number);
 	const ci = asked!;
@@ -219,10 +242,9 @@ async function answered(number: number, answer: Answer): Promise<Ready | undefin
 	saveProgress(number, { ci: after.waiting, loop });
 	await tellCi(number, ci, answer, after);
 	if (after.next === "retry") return;
-	const start = await alone("git", () => startOfTicket(root, ticket));
-	if (after.next === "start") return void (await handOver(number, startOfCi(await git("merge-base", start, ci.commit), ci, answer)));
-	if (after.next === "green" && ci.into) return void (await putInFeature(ticket, start, ci));
-	return finish(ticket, start, loop);
+	if (after.next === "start") return handOver(number, startOfCi(await git("merge-base", DEV, ci.commit), ci, answer));
+	if (after.next === "green" && !loop.atReview) return putInDev(ticket, loop);
+	await finish(ticket, loop);
 }
 
 async function allCommitted(tree: string): Promise<void> {
@@ -326,7 +348,7 @@ async function takeMainIntoFeature(feature: FullTicket, branch: string, tree: st
 	const { number } = feature;
 	const head = await command("git", ["rev-parse", "HEAD"], tree);
 	const { difficulty } = await hardestOf(inIt);
-	const loop: Loop = { ...newLoop(), comeBack: { why: "The branch of the feature collides with main.", feature: "origin/main", wanted: await git("rev-parse", "origin/main") } };
+	const loop: Loop = { ...newLoop(), comeBack: { why: "The branch of the feature collides with main.", branch: "origin/main", wanted: await git("rev-parse", "origin/main") } };
 	const build = () =>
 		builder({ ...feature, difficulty }, loop, builderPrompt(loop, head), { tree, move: moveFeature }).catch((error) => {
 			// A feature does not go on with an answer in its text.
@@ -395,56 +417,6 @@ async function deliver(number: number): Promise<Ready | undefined> {
 	return { branch, message: reviewText(feature.title, link, body) };
 }
 
-/** `tested` is the merge of the ticket with its feature that CI said is green. */
-async function putInFeature(ticket: FullTicket, feature: string, tested?: Waiting): Promise<void> {
-	const why = await alone(`feature-${ticket.feature}`, () => tryToPutIn(ticket, feature, tested));
-	if (why) await goBack(ticket, feature, why);
-}
-
-/** Gives why the builder has to take the ticket back, or nothing when it is in or CI tests it. */
-async function tryToPutIn(ticket: FullTicket, feature: string, tested?: Waiting): Promise<string | undefined> {
-	const { number } = ticket;
-	const branch = branchOf(ticket);
-	const tree = await alone("git", () => featureTree(root, trees, feature));
-	const here = (...args: string[]) => command("git", args, tree);
-	const now = await here("rev-parse", feature);
-	// Another ticket can be put in while CI tests, then the two are tested again.
-	if (tested?.into?.commit !== now) {
-		const collided = await putIn(tree, feature, branch, `Ticket ${number}: into the branch of its feature`);
-		if (collided.length) {
-			const files = collided.join(", ");
-			await addComment(number, orderWasWrong(collided, sessions({ build: progressOf(number).build })));
-			return `Your branch collides with ${feature} in ${files}.`;
-		}
-		const merged = await here("rev-parse", "HEAD");
-		await takeOut(tree, feature);
-		return void (await handOver(number, { commit: merged, branch, into: { feature, commit: now } }));
-	}
-	await keep(tree, feature, tested.commit);
-	saveProgress(number, { built: true });
-	await addComment(number, inFeature(`#${ticket.feature} ${ticket.featureTitle}`, sessions(progressOf(number))));
-	// A delivery that stopped is tried again with what is built now.
-	if (progressOf(ticket.feature!).problem) {
-		await moveFeature(ticket.feature!, "Building");
-		saveProgress(ticket.feature!, { problem: undefined });
-	}
-	await alone("git", async () => {
-		await git("worktree", "remove", treeOf(ticket));
-		await git("branch", "-q", "-D", branch);
-		await git("push", "-q", "origin", "--delete", branch);
-	});
-}
-
-/** The builder takes `into` in: the branch of the feature, or main. */
-async function goBack(ticket: FullTicket, into: string, why: string): Promise<Ready | undefined> {
-	const loop = progressOf(ticket.number).loop!;
-	// Other tickets can be put in while the builder works.
-	loop.comeBack = { why, feature: into, wanted: await git("rev-parse", into) };
-	// The builder can stop, then it goes on with this.
-	saveProgress(ticket.number, { loop });
-	return finish(ticket, into, loop);
-}
-
 async function waitForMerges(branches: string[]): Promise<void> {
 	let open = branches;
 	while (open.length) {
@@ -487,7 +459,7 @@ async function stop(error: unknown, number?: number, isFeature = false): Promise
 	// The same words for every ticket, so that the queue tells it once.
 	if (error instanceof NotTheTicket && written.length)
 		return error.tests.forEach((test) => tell("stopped", `The test \`${test}\` failed twice with a ticket, and also on the commit that the ticket started from, so it is not the ticket. Ask the user if the test is solved first, or what else has to happen, and put that in each ticket with ticket_go_on. Then it goes on.`, written));
-	const goesOn = isFeature ? "Then ticket_deliver tries it again." : "Put that in the ticket with ticket_go_on, then it goes on where it was.";
+	const goesOn = isFeature ? "" : "Put that in the ticket with ticket_go_on, then it goes on where it was.";
 	tell("stopped", `#${number} waits for you: ${problem}. Ask the user if it is tried again as it is, or what has to change. ${goesOn}`, written);
 }
 
@@ -511,7 +483,7 @@ async function due(busy: number[]): Promise<Job[]> {
 	try {
 		const all = await openTickets();
 		const jobs = nextJobs(await waitingTickets(), all, project.agent, busy, agentsAtOnce(root), await answers(all, busy));
-		if (jobs.length) await alone("git", () => git("fetch", "-q", "--prune", "origin"));
+		if (jobs.length) await fetchOrigin();
 		return jobs;
 	} catch (error) {
 		// While agents work or CI tests it looks again later, that is not a stop.
@@ -525,11 +497,9 @@ async function run({ number, review, answer }: Job): Promise<void> {
 	// Said at once, so that the work before the agent is not seen as a standstill.
 	if (!answer) startStep(number, review ? "review" : "build");
 	try {
-		const ready = review
-			? await alone(`feature-${number}`, () => deliver(number))
-			: answer
-				? await answered(number, answer)
-				: await build(await readTicket(number));
+		if (!review) return await (answer ? answered(number, answer) : build(await readTicket(number)));
+		// From before there was a dev, nothing asks for it anymore.
+		const ready = await alone(`feature-${number}`, () => deliver(number));
 		if (!ready) return;
 		branches.push(ready.branch);
 		const { delivery } = progressOf(number);
@@ -547,6 +517,7 @@ async function run({ number, review, answer }: Job): Promise<void> {
 if (!take(lock)) process.exit();
 try {
 	await checkAccount();
+	if (!(await hasDev(root))) await withOrigin(() => git("push", "-q", "origin", "origin/main:refs/heads/dev"));
 	await keepBusy(due, run, LOOK_AT_BOARD, () => waitsForCi);
 } catch (error) {
 	await stop(error);

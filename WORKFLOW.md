@@ -10,9 +10,9 @@ Tickets are issues on GitHub. Their status is the column on the [board](https://
 | Refined | refiner | Written out, for the user to read |
 | Approved | user | Only these are built. Approve with `/ticket` or on the board |
 | Building | by itself | A builder works on it |
-| Checking | by itself | CI runs the full test, or a reviewer reads. A built ticket of a feature stays here |
-| Review | user | The pull request is open. It says what to try. Merge it with a merge commit |
-| Done | by itself | Merged. Worktree and branch are removed |
+| Checking | by itself | CI runs the full test, or a reviewer reads. A ticket in `dev` stays here until its pull request opens |
+| Review | user | The ticket is in the open pull request to `main`. That says what to try. Merge it with a merge commit |
+| Done | by itself | It is on `main`, and closed |
 | Stopped | user | It needs the user. It goes on after an answer in the chat, or when dragged to Approved |
 
 A ticket moves when the step starts. When GitHub refuses that, the work goes on, and the column is made right later.
@@ -30,13 +30,14 @@ A ticket moves when the step starts. When GitHub refuses that, the work goes on,
 1. **Refine.** When nothing was added to Next for a while, the refiner writes out all of it. Then the planner sets the order and what waits for what.
 2. **Approve.** A feature that is approved approves its tickets in Refined, and moves to Building. A single ticket can be approved before the rest is worked out.
 3. **Build.** It starts by itself while pi is open, from the top, but what others wait for goes first. Agents build everything, also `.pi` and this file.
-4. **CI.** A script checks the commits and pushes the branch. Work that it refuses goes back to the builder once.
+4. **CI.** A script checks the commits, and merges the ticket with `dev` beside it. CI tests that commit. Work that the script refuses goes back to the builder once.
 5. **Review.** A fresh agent reads it. Some difficulties have none.
-6. **Pull request.** For a feature, or for a ticket without one. Only the user merges.
+6. **Into `dev`.** The commit that CI tested becomes `dev`.
+7. **Pull request.** From `dev` to `main`, one at a time. Only the user merges, and the work does not wait for it.
 
 **When it does not go well**
 
-- A test that fails is tried again, then also on the commit that the ticket started from. Failing there too, it is not the ticket, and the user hears it. A test that fails and then passes becomes a bug in Ideas.
+- A test that fails is tried again, then also on the commit of `dev` that it was merged with. Failing there too, it is not the ticket, and the user hears it. A test that fails and then passes becomes a bug in Ideas.
 - Red CI goes back to the same builder. After `red_before_new_builder` times, or two reviews that are not good, a new builder gets it, one difficulty higher. When that one fails as often, or a third review is not good, it stops.
 - When CI itself fails, it is tried once more. Then it stops.
 - What changed after a review goes through CI again first.
@@ -48,20 +49,20 @@ A ticket moves when the step starts. When GitHub refuses that, the work goes on,
 - Builders and reviewers count together. A ticket has no place while CI tests it. What is further goes before a new build.
 - Only one agent works in a worktree.
 
-## A ticket of a feature
+## The branch `dev`
 
-- The feature has a branch, made from `main` when its first ticket starts. Each ticket has its own branch, made from that one. A ticket without a feature starts from `main`.
-- It can start when what it waits for in the same feature is built. What it waits for outside the feature has to be merged.
-- After the review, a script merges it with the branch of the feature. CI tests that before the branch gets it, so nothing starts from something untested. Tickets go in one at a time.
-- When it collides or CI is red, it goes back to its builder.
+- All work goes into `dev`. A ticket starts from the newest `dev`, as soon as what it waits for is in there.
+- A feature is only a name for tickets that belong together. What waits for a feature waits until everything under it is in `dev`.
+- When `dev` moved after the test, a script merges the ticket again and CI tests it again, without a new review.
+- When it collides, it goes back to its builder.
+- What the user has to feel does not stop the rest.
 
-## The pull request of a feature
+## The pull request to `main`
 
-- It comes when all its open tickets are built. First a reviewer reads all commits together. What is serious becomes a ticket in the feature, in Refined, and the pull request waits for it. The rest goes to Ideas.
-- It closes the feature and its tickets. A feature that the user did not approve keeps its column.
-- It comes earlier when the user says so, or when a built ticket has something under "Feel first". It then closes only what is in it, and the feature goes on after the merge. After "Feel first", nothing more of the rest starts until then.
-- While it is not merged, the next one of that feature waits.
-- When its review or test stops, it is tried again after another ticket of the feature is built, or when the user says so.
+- It goes from the branch `to-main`, and stays on one commit of `dev` while it is open. It says which tickets are in it, what works now and what to try.
+- The next one opens by itself after the merge, with what came in `dev` meanwhile.
+- When the user closes it without a merge, the next one opens when there is something new in `dev`. What was in the closed one is in there too.
+- Every minute a script looks in git what is on `main`. Those tickets go to Done, and a feature when nothing under it is left.
 
 ## What reaches the user
 

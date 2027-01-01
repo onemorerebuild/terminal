@@ -5,10 +5,10 @@ import * as path from "node:path";
 import { StringEnum } from "@earendil-works/pi-ai";
 import { SessionManager, type ExtensionAPI, type ExtensionContext, type ExtensionCommandContext } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
-import { checkAccount, closeAsSame, commentsFile, git, giveEyes, isAlive, isTaken, keepLock, lock, logs, move, newBug, newTicket, nextMilestone, openTickets, placeInColumn, progressLog, progressOf, project, putUnder, queueFile, readTicket, refineLock, root, saidLog, say, sendBack, setDifficulty, setWaits, signal, sortLock, tell, tidy, trees, waitingTickets, writeTicket, writeBody, writtenSince, moveFeature, moveRefused, addComment, saveProgress, sessions } from "./github.ts";
+import { checkAccount, closeAsSame, commentsFile, fetchOrigin, giveEyes, isAlive, isTaken, keepLock, lock, logs, move, newBug, newTicket, nextMilestone, openTickets, placeInColumn, progressLog, progressOf, project, putUnder, queueFile, readTicket, refineLock, root, saidLog, say, sendBack, setDifficulty, setWaits, signal, sortLock, tell, tidy, trees, waitingTickets, writeTicket, writeBody, writtenSince, moveRefused, addComment, saveProgress, sessions } from "./github.ts";
 import { addFindings, addLine, addProposal, closedQuestions, decisions, giveAtStart, gitStatus, LINE_KINDS, linesOf, openQuestions, readLog, showLines } from "./progress.ts";
 import { addAgain, changeQueue, finish, listQueue, offer, put, putRefused, questionAnswered, readQueue, rememberLookedAt, settle, startKeeping, startRound, takeFirst, withTickets, type Item } from "./queue.ts";
-import { approvedFeatures, commentsText, explain, fill, FOR_LATER, hasQuestion, isAnswered, LABELS, line, list, type News, outsiderNote, PLACES_TO_PROPOSE, proposalText, readNews, refused, STATUSES, toApprove, hasWorkForChain, toRefine, wrongBack, wrongClose, wrongDelivery, wrongFound, wrongKeptText, wrongNew, wrongOrder, wrongParts, wrongPlace, wrongReply, wrongToKeep, wrongText, wrongToPlan, wrongToRewrite, wrongUpdate, wrongWaits, WEIGHTS, findingsText, isSerious, wrongResult, withAnswer, wrongAnswer } from "./rules.ts";
+import { approvedFeatures, commentsText, explain, fill, FOR_LATER, hasQuestion, isAnswered, LABELS, line, list, type News, outsiderNote, PLACES_TO_PROPOSE, proposalText, readNews, refused, STATUSES, toApprove, hasWorkForChain, toRefine, wrongBack, wrongClose, wrongFound, wrongKeptText, wrongNew, wrongOrder, wrongParts, wrongPlace, wrongReply, wrongToKeep, wrongText, wrongToPlan, wrongToRewrite, wrongUpdate, wrongWaits, WEIGHTS, findingsText, isSerious, wrongResult, withAnswer, wrongAnswer } from "./rules.ts";
 import { built, goesOn, wrongComment } from "./steps.ts";
 import { readComments, rewrite, takeComments, toRefineFor, toSort } from "./comments.ts";
 import { mistakesOf, mistakeText, readPitfalls, wrongLesson } from "./lessons.ts";
@@ -33,7 +33,7 @@ function refuse(reason: string | undefined): void {
 }
 
 /** Starts a script that goes on without this window of pi. */
-function start(script: "chain" | "refine" | "talk" | "keep" | "keep-log" | "watch", args: (string | number | boolean)[] = [], stdin: "ignore" | "pipe" = "ignore"): ChildProcess {
+function start(script: "chain" | "refine" | "talk" | "keep" | "keep-log" | "watch" | "to-main", args: (string | number | boolean)[] = [], stdin: "ignore" | "pipe" = "ignore"): ChildProcess {
 	fs.mkdirSync(logs, { recursive: true });
 	const log = fs.openSync(path.join(logs, `${script}.log`), "a");
 	const file = path.join(import.meta.dirname, `${script}.ts`);
@@ -378,7 +378,7 @@ function goOnTool(pi: ExtensionAPI): void {
 	pi.registerTool({
 		name: "ticket_go_on",
 		label: "Go on with a ticket that stopped",
-		description: "Put the answer of the user under the text of a ticket that stopped, and let the work go on. The user does not have to approve it again. Only with what the user said. A feature that stopped goes on with ticket_deliver.",
+		description: "Put the answer of the user under the text of a ticket that stopped, and let the work go on. The user does not have to approve it again. Only with what the user said.",
 		promptSnippet: "Give the answer of the user to a ticket that stopped, and go on",
 		parameters: Type.Object({ number: Type.Integer(), answer: Type.String() }),
 		async execute(_id, { number, answer: said }) {
@@ -487,27 +487,6 @@ function tidyTool(pi: ExtensionAPI): void {
 			if (!changeQueue(queueFile, (queue) => startKeeping(queue, tickets, keeperLimits(root), when))) throw new Error("The keeper can not start now: it has a round already, or the refiner works on a comment.");
 			start("keep");
 			return answer("The keeper looks through Ideas and Backlog. Its proposals come by themselves.");
-		},
-	});
-}
-
-function deliverTool(pi: ExtensionAPI): void {
-	pi.registerTool({
-		name: "ticket_deliver",
-		label: "Open the pull request of a feature",
-		description: "Only when the user says so: review what is built of a feature, and open its pull request now. The rest comes in a next one. number is the number of the feature.",
-		promptSnippet: "Open the pull request of a feature before all of it is built",
-		parameters: Type.Object({ number: Type.Integer() }),
-		async execute(_id, { number }) {
-			refuse(wrongDelivery(number, await openTickets()));
-			await checkAccount();
-			const progress = progressOf(number);
-			if (progress.problem) {
-				await moveFeature(number, "Building");
-				await addComment(number, goesOn("The pull request is tried again.", sessions(progress)));
-			}
-			saveProgress(number, { deliver: true, problem: undefined });
-			return answer(`The review of #${number} starts by itself, then its pull request opens.`);
 		},
 	});
 }
@@ -659,7 +638,7 @@ function messages(pi: ExtensionAPI, reloadIfNewer: (ctx: ExtensionContext) => Pr
 			if (isTaken(lock)) return;
 			if (!hasWorkForChain(tickets, all, project.agent)) return;
 			await checkAccount();
-			await git("fetch", "-q", "--prune", "origin");
+			await fetchOrigin();
 			start("chain");
 		};
 		const lookForComments = async () => {
@@ -686,17 +665,21 @@ function messages(pi: ExtensionAPI, reloadIfNewer: (ctx: ExtensionContext) => Pr
 		const lookAtBoard = tellProblem(() => look().finally(offerNext).then(moveRefused));
 		const lookAtComments = tellProblem(lookForComments);
 		const lookAtTools = tellProblem(() => reloadIfNewer(ctx));
-		const watch = tellProblem(
-			() =>
-				new Promise((done, failed) => {
-					start("watch").on("exit", (code) => (code ? failed(new Error("The look for what stands still failed, see watch.log.")) : done()));
-				}),
-		);
+		const ended = (script: "watch" | "to-main", problem: string) =>
+			tellProblem(
+				() =>
+					new Promise((done, failed) => {
+						start(script).on("exit", (code) => (code ? failed(new Error(`${problem} failed, see ${script}.log.`)) : done()));
+					}),
+			);
+		const watch = ended("watch", "The look for what stands still");
+		const bringToMain = ended("to-main", "Bringing dev to main");
 		const lookAgain = () => {
 			lookAtTools();
 			lookAtBoard();
 			lookAtComments();
 			watch();
+			bringToMain();
 		};
 		watcher = fs.watch(logs, (_kind, name) => {
 			if (name === path.basename(signal)) passOn(takeNews());
@@ -782,7 +765,6 @@ export default function (pi: ExtensionAPI) {
 		goOnTool(pi);
 		logTools(pi);
 		const isResearching = researchTool(pi);
-		deliverTool(pi);
 		userCommand(pi);
 		queueTools(pi);
 		tidyTool(pi);
