@@ -65,6 +65,9 @@ export const keeperLimits = (root: string): KeeperLimits => {
 /** How long a brief for the user can be, without its link. */
 export const briefWords = (root: string): number => settings(root).brief_words;
 
+/** When what waits for the user gets a brief from the script. */
+export const briefAfterMinutes = (root: string): number => settings(root).brief_after_minutes;
+
 /** When what waits for the user may come. */
 export const queueTimes = (root: string): { quietMinutes: number; interruptAfterMinutes: number } => {
 	const { quiet_minutes, interrupt_after_minutes } = settings(root);
