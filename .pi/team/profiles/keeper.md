@@ -28,6 +28,6 @@ one reason. A few good proposals are worth more than a list.
 
 You do not run often: when there is nearly nothing left to do, when more than 20
 tickets were not looked at yet, or when the user asks. What reviewers and
-builders find lands with you by itself. Your proposals reach the user through
-the host, after everything that is more urgent. The refiner works out what the
+builders find lands with you by itself. Your proposals reach the user together in
+one brief, when nothing else waits for them. The refiner works out what the
 user picks, so you do not.

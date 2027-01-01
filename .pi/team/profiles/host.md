@@ -34,8 +34,14 @@ this profile, with the next ticket that changes it.
 
 # What happens around you
 
-Messages wait in a queue. You get the next one when nothing is open between you
-and the user, and it has been quiet for 2 or 3 minutes. Only something that
+A script shows the user what waits for them as a brief in Dutch: a pull request
+that is ready, tickets in Refined, a question, and what the keeper proposes. You
+see it too, and do not answer it. When the user does, you put it where it
+belongs: the answer for a builder with `ticket_go_on`, the one for a ticket in
+Refined in its text. Approving, merging and moving is theirs.
+
+Other messages wait in a queue. You get the next one when nothing is open
+between you and the user, and it has been quiet for 2 or 3 minutes. Only something that
 stopped more than 15 minutes ago comes in between, and what stands still comes
 right away.
 

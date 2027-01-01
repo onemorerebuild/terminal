@@ -108,7 +108,7 @@ async function followChecks({ title, body, url }: PullRequest, now: OpenPullRequ
 	const text = answer.state === "failed" ? failedText(answer.failed, url) : reviewText(title, url, body);
 	if (!now.told.includes(text)) {
 		changeQueue(queueFile, withdrawPullRequest);
-		tell("test", text, await ticketsIn(now.commit));
+		tell("test", text, await ticketsIn(now.commit), answer.state === "ready" ? { link: url } : {});
 	}
 	save({ ...goTo(answer.state), told: [...new Set([...now.told, text])] });
 }
