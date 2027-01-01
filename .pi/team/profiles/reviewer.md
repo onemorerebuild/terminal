@@ -2,6 +2,7 @@
 name: reviewer
 tools: read, bash, grep, find, ls, ticket_result, ticket_found, ticket_log, ticket_log_read
 skills: review
+starts_with: decided, chosen
 ---
 # Your work
 
