@@ -35,14 +35,16 @@ Read the rule of a step before you do it. Finish a step for all tickets before t
    [rules/waits-not-needed.md](rules/waits-not-needed.md)
 6. **Choose the order:** real bugs, then what brings the next milestone closer, then the rest.
    [rules/choose-the-order.md](rules/choose-the-order.md)
-7. **Check:** can something start right away, is there no circle?
+7. **Give each new ticket its place:** under a feature that exists, under a new one, or alone.
+   [rules/a-place-for-each.md](rules/a-place-for-each.md)
+8. **Check:** can something start right away, is there no circle?
    [rules/check-the-whole.md](rules/check-the-whole.md)
 
 A real wait (step 3) and a collision (step 4) are written down with `waits_for`. The order of step 6 is not a wait, it is the place on the board. A ticket that is not worked out yet can not hold a wait: put that one in your list.
 
 When a ticket in Refined or Approved waits for one in Ideas or Backlog, put that one in Next with `ticket_next`. When something is needed that has no ticket at all, give the ticket that needs it back to the refiner with `ticket_back`, and say what is missing.
 
-At the end, tell the user in a list: the waits you added and took away, each with why, the order, what can start right away, and what goes back to the refiner.
+At the end, tell the user in a list: the waits you added and took away, each with why, the order, for each new ticket which place it has and why, what can start right away, and what goes back to the refiner.
 
 ## Where you go wrong by yourself
 
@@ -53,5 +55,6 @@ Go through the lists of these rules before you hand over.
 | Putting everything after each other to be safe | [waits-not-needed](rules/waits-not-needed.md) |
 | Making up a wait because two titles look alike | [makes-and-needs](rules/makes-and-needs.md) |
 | Missing a collision, because the subjects have nothing to do with each other | [collisions](rules/collisions.md) |
+| Putting tickets together because they have the same subject | [a-place-for-each](rules/a-place-for-each.md) |
 | Changing what a ticket asks, and not giving it back to the refiner | [give-it-back](rules/give-it-back.md) |
 | Deciding the order once, while things are built in the meantime | [decide-again](rules/decide-again.md) |

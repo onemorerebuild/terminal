@@ -30,7 +30,7 @@ export type News = {
 	tickets?: number[];
 	/** When the user wrote the comment that needs an answer under its ticket. */
 	comment?: string;
-	/** Of a pull request that can be merged. */
+	/** Of a pull request that can be merged, and of a brief that was made from the board. */
 	link?: string;
 	/** What the keeper wants to do with its ticket. */
 	proposes?: Proposal;
@@ -441,13 +441,16 @@ const together = ({ parts }: Template, texts: Filled[][]): Filled[] =>
 		return { part: name, text: said.join(isList ? "\n" : "\n\n") || "None" };
 	});
 
-type Going = Pick<Ticket, "number" | "title"> & { result: Filled[] };
+type Going = Pick<Ticket, "number" | "title" | "bringsMain"> & { result: Filled[] };
 
 /** The pull request of what goes from dev to main. */
 export const toMainTitle = (tickets: Pick<Ticket, "title">[]) => `To main: ${tickets.length === 1 ? tickets[0].title : `${tickets.length} tickets`}`;
 
+/** GitHub closes at the merge what has its closing word, and a ticket that still brings `main` into `dev` is not finished. */
+const goingLine = ({ number, title, bringsMain }: Going) => `- ${bringsMain ? "" : "Closes "}#${number}: ${title}`;
+
 export const toMainText = (template: Template, tickets: Going[]) =>
-	fill(template, [...together(template, tickets.map(({ result }) => result)), { part: "Tickets", text: tickets.map(({ number, title }) => `- #${number}: ${title}`).join("\n") }]);
+	fill(template, [...together(template, tickets.map(({ result }) => result)), { part: "Tickets", text: tickets.map(goingLine).join("\n") }]);
 
 type Placed = Pick<Ticket, "number" | "blockers" | "feature" | "isFeature">;
 
@@ -524,6 +527,15 @@ export function wrongReasons(waitsFor: Wait[]): string | undefined {
 export function wrongWaits(number: number, waitsFor: number[], tickets: (Placed & Pick<Ticket, "status">)[]): string | undefined {
 	const feature = tickets.find((ticket) => ticket.number === number)?.feature;
 	return wrongToPlan(number, tickets) ?? wrongOrder(number, waitsFor, feature, tickets);
+}
+
+// A feature that is not made yet has no number, and no ticket has this one.
+const NOT_MADE_YET = 0;
+
+/** A feature that the planner makes, with the tickets that go under it. */
+export function wrongFeature(title: string, text: string, numbers: number[], tickets: (Placed & Pick<Ticket, "status">)[]): string | undefined {
+	const wrongUnderIt = (number: number) => wrongToPlan(number, tickets) ?? wrongOrder(number, tickets.find((ticket) => ticket.number === number)!.blockers, NOT_MADE_YET, tickets);
+	return wrongNew(title, text) ?? numbers.map(wrongUnderIt).find(Boolean);
 }
 
 export function wrongPlace(numbers: number[], tickets: Pick<Ticket, "number" | "status">[]): string | undefined {

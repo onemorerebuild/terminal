@@ -11,7 +11,7 @@ import { columnNow, moveAgain, moveOrLater, type Board, type Refused } from "./c
 import { changedBy, DEV, mergeWithDev, wrongWork } from "./branches.ts";
 import { command, isAlive } from "./github.ts";
 import { anotherBuilder, built as builtStep, commentOf, goesOn, inDev, reviewedGood, sentBack, started, stoppedAt, tellStep, testFailed, waits, wentOn, wrongComment, type Step } from "./steps.ts";
-import { ALL_CHANGES, countWords, approvalText, firstSentence, reviewText, BEING_BUILT, handoverText, STATUSES, type Status, wrongHandover, columnId, commentsText, ticketFile, nextJobs, explain, fill, folderName, line, list, mayStart, orderChanges, readNews, readTemplate, section, toApprove, toBuild, toRefine, wrongClose, hasQuestion, type Ticket, wrongBody, wrongFound, wrongNew, wrongOrder, wrongParts, wrongTitle, wrongToBuild, wrongUpdate, hasText, refused, resultWithoutReview, withRepair, wrongBack, wrongToNext, neededText, wrongPlace, wrongToPlan, wrongWaits, ticketOfFinding, wrongResult, type Finding, withAnswer, wrongAnswer, hasWorkForChain, wrongCommit, type Commit, asSaid, isAnswered, wrongReply, wrongText, wrongKeptText, wrongToKeep } from "./rules.ts";
+import { ALL_CHANGES, countWords, approvalText, firstSentence, reviewText, toMainText, BEING_BUILT, handoverText, STATUSES, type Status, wrongHandover, columnId, commentsText, ticketFile, nextJobs, explain, fill, folderName, line, list, mayStart, orderChanges, readNews, readTemplate, section, toApprove, toBuild, toRefine, wrongClose, hasQuestion, type Ticket, wrongBody, wrongFound, wrongNew, wrongOrder, wrongParts, wrongTitle, wrongToBuild, wrongUpdate, hasText, refused, resultWithoutReview, withRepair, wrongBack, wrongFeature, wrongToNext, neededText, wrongPlace, wrongToPlan, wrongWaits, ticketOfFinding, wrongResult, type Finding, withAnswer, wrongAnswer, hasWorkForChain, wrongCommit, type Commit, asSaid, isAnswered, wrongReply, wrongText, wrongKeptText, wrongToKeep } from "./rules.ts";
 import { startHost } from "./host.ts";
 import { reloadWhenNewer } from "./reload.ts";
 import { isNewComment, kindIn, newsForHost, readComments, refineComments, rewrite, sortComments, takeComments, toRefineFor, toSort, whoAnswers, type CommentKind, type Taken, type Written } from "./comments.ts";
@@ -28,9 +28,11 @@ import { comeBack, lessonsText, mistakesOf, readPitfalls, unusedRules, wrongLess
 import { noteUnreliable, type Bug } from "./unreliable.ts";
 import { answerOfChecks, type Check, runsOf } from "./pull-request.ts";
 import { boardLine, changedLines, type CardTicket, type LineFacts } from "./board-line.ts";
-import { briefsOf } from "./brief.ts";
+import { briefsOf, overdueNews } from "./brief.ts";
 import { approveByYes, type Approving } from "./approve.ts";
 import { standstills, standstillText, toTell, type Facts, type Running, type Seen } from "./standstill.ts";
+import { currentList, keepList, liveList } from "./live-list.ts";
+import { linkOf, type MainPullRequest } from "./github.ts";
 
 test("a good text is not refused", () => {
 	assert.equal(wrongUpdate("Tabs open and close."), undefined);
@@ -113,6 +115,12 @@ test("a good text fits its template", () => {
 	assert.equal(wrongParts(ticketTemplate("Bug"), parts(bugParts)), undefined);
 	assert.equal(wrongParts(pullRequestTemplate(), parts(resultParts)), undefined);
 	assert.equal(wrongParts(pullRequestTemplate(), parts({ ...resultParts, "To try": "None" })), undefined);
+});
+
+test("every ticket in the pull request to main has its own closing word, but not one that still brings main into dev", () => {
+	const going = (number: number, bringsMain = false) => ({ number, title: `Work ${number}`, result: parts(resultParts), bringsMain });
+	const text = toMainText(pullRequestTemplate(), [going(1), going(2, true), going(3)]);
+	assert.equal(section(text, "Tickets"), "- Closes #1: Work 1\n- #2: Work 2\n- Closes #3: Work 3");
 });
 
 test("every part of a template is required", () => {
@@ -458,8 +466,8 @@ test("the list only counts what is for later", () => {
 test("dragging a feature approves what is in Refined, and nothing else", () => {
 	const under = (number: number, status: string, feature = 10) => approved(number, [], { feature, status });
 	const tickets = [
-		approved(10, [], { isFeature: true }), approved(20, [], { isFeature: true, status: "Refined" }),
-		under(1, "Refined"), under(2, "Ideas"), under(3, "Backlog"), under(4, "Next"), under(5, "Building"), under(6, "Refined", 20),
+		approved(10, [], { isFeature: true }), approved(20, [], { isFeature: true, status: "Refined" }), approved(30, [], { isFeature: true, status: "Building" }),
+		under(1, "Refined"), under(2, "Ideas"), under(3, "Backlog"), under(4, "Next"), under(5, "Building"), under(6, "Refined", 20), under(8, "Refined", 30),
 		approved(7, [], { status: "Refined" }),
 	];
 	assert.deepEqual(toApprove(tickets), [1]);
@@ -660,7 +668,7 @@ test("the researcher can not change the project or send another researcher", () 
 test("the planner only gets the tools for the order", async (context) => {
 	const planner = await toolsOfRole(context, { TICKET_ROLE: "plan" });
 	const { tools } = readProfile(path.resolve(import.meta.dirname, "../../.."), "plan");
-	assert.deepEqual([...planner].sort(), ["ticket_back", "ticket_difficulty", "ticket_feature", "ticket_list", "ticket_next", "ticket_place", "ticket_read", "ticket_waits"]);
+	assert.deepEqual([...planner].sort(), ["ticket_back", "ticket_difficulty", "ticket_feature", "ticket_list", "ticket_new_feature", "ticket_next", "ticket_place", "ticket_read", "ticket_waits"]);
 	assert.deepEqual(tools.filter((tool) => !["read", "grep", "find", "ls"].includes(tool)).sort(), [...planner].sort());
 });
 
@@ -685,6 +693,16 @@ test("a ticket that is being built is not changed", () => {
 	assert.match(wrongPlace([3, 4], tickets)!, /one column/);
 	assert.equal(wrongBack(4, "Too big.", tickets), undefined);
 	assert.match(wrongBack(4, " ", tickets)!, /empty/);
+});
+
+test("a new feature takes only tickets that can go under it", () => {
+	const tickets = [inColumn(1, "Refined"), inColumn(2, "Refined", [1], 10), inColumn(3, "Building"), inColumn(10, "Refined"), { ...inColumn(20, "Refined"), isFeature: true }];
+	const wrong = (...numbers: number[]) => wrongFeature("Title", "What it is for.", numbers, tickets);
+	assert.equal(wrong(1, 2), undefined);
+	assert.match(wrong(1, 3)!, /#3 is in Building/);
+	assert.match(wrong(1, 4)!, /#4 is not open/);
+	assert.match(wrong(1, 20)!, /#20 has tickets under it/);
+	assert.match(wrongFeature("Title", " ", [1, 2], tickets)!, /empty/);
 });
 
 test("only a ticket in Ideas or Backlog that a worked out ticket waits for goes to Next", () => {
@@ -736,7 +754,7 @@ async function roundOf({ refined, before = Object.fromEntries(Object.keys(refine
 	refined: Record<number, string>;
 	repaired?: Record<number, string>;
 	looks?: (Record<number, string[]> | "stops")[];
-	planner?: () => void;
+	planner?: (fresh: number[]) => void;
 	repair?: () => void;
 	/** The tickets of this round, else all of them. */
 	mine?: number[];
@@ -771,9 +789,9 @@ async function roundOf({ refined, before = Object.fromEntries(Object.keys(refine
 			tickets = ticketsOf(repaired);
 		},
 		sayOpen: async ({ number, points }) => void happened.push(`under #${number}: ${points}`),
-		plan: async () => {
+		plan: async (fresh) => {
 			happened.push("planner");
-			planner();
+			planner(fresh);
 		},
 		tickets: async () => tickets,
 		refineLog: "refine.log",
@@ -788,6 +806,12 @@ async function roundOf({ refined, before = Object.fromEntries(Object.keys(refine
 const stopsWith = (reason: string) => () => {
 	throw new Error(reason);
 };
+
+test("the planner hears which tickets are new in Refined", async () => {
+	let heard: number[] = [];
+	await roundOf({ before: { 1: "Next", 2: "old" }, refined: { 1: "a", 2: "old", 3: "c" }, planner: (fresh) => (heard = fresh) });
+	assert.deepEqual(heard, [1, 3]);
+});
 
 test("the message that a round is ready comes once, after the planner", async (context) => {
 	context.mock.method(console, "error", () => {});
@@ -2005,6 +2029,32 @@ test("a ticket is compared with dev and a pull request with main, and before the
 	assert.equal(await looked(await git(repo, "rev-parse", "tools")), "");
 });
 
+test("a feature is closed when no ticket under it is open, as not planned when all of them were", async (context) => {
+	const folder = fs.mkdtempSync(path.join(os.tmpdir(), "close-feature-"));
+	context.after(() => fs.rmSync(folder, { recursive: true }));
+	const workflow = fs.readFileSync(path.resolve(import.meta.dirname, "../../../.github/workflows/close-feature.yml"), "utf8");
+	const script = workflow.match(/^        run: \|\n((?: {10}.*\n|\n)+)/m)![1].replace(/^ {10}/gm, "");
+	// Only with --paginate gh asks for more than the first page.
+	const gh = `gh() {
+		if [[ $1 == issue ]]; then echo "$3 $5" >> closed; return; fi
+		pages=1; [[ " $* " == *" --paginate "* ]] && pages='$'
+		while [[ $1 != --jq ]]; do shift; done
+		sed -n "1,\${pages}p" answer | jq -r "$2"
+	}`;
+	const closed = async (...pages: string[][] | [null]) => {
+		const parentOf = (page: string[] | null) => page && { number: 7, state: "OPEN", subIssues: { nodes: page.map((ticket) => ({ state: ticket === "OPEN" ? "OPEN" : "CLOSED", stateReason: ticket === "OPEN" ? null : ticket })) } };
+		fs.writeFileSync(path.join(folder, "answer"), pages.map((page) => `${JSON.stringify({ data: { repository: { issue: { parent: parentOf(page) } } } })}\n`).join(""));
+		fs.writeFileSync(path.join(folder, "closed"), "");
+		await command("bash", ["-eo", "pipefail", "-c", `${gh}\n${script}`], folder);
+		return fs.readFileSync(path.join(folder, "closed"), "utf8").trim();
+	};
+	assert.equal(await closed(["COMPLETED", "NOT_PLANNED"]), "7 completed");
+	assert.equal(await closed(["NOT_PLANNED", "NOT_PLANNED"]), "7 not planned");
+	assert.equal(await closed(["COMPLETED", "OPEN"]), "");
+	assert.equal(await closed(Array(100).fill("COMPLETED"), ["OPEN"]), "");
+	assert.equal(await closed(null), "");
+});
+
 const LOOK = "Look what to test";
 const TOOLS = "Test the ticket tools";
 const FULL = "devenv test";
@@ -2901,8 +2951,8 @@ describe("the columns of the board while the chain runs", { concurrency: true },
 		assert.match(await board.run(), /#1 is not moved: The board has no column Stopped\./);
 		assert.equal(board.columnOf(1), "Building");
 		// It waits for the user, so it is not started again.
-		await seeTwice(board);
-		assert.deepEqual(board.told().slice(1).map((text) => text.split(",")[0]), ["#1 stands still: answer"]);
+		await seeTwice(board, 10);
+		assert.deepEqual(board.told().slice(1), ["Waits for you: #1."]);
 		assert.deepEqual([board.sessionsOf("build"), triedLines(board)], [["1-build"], []]);
 		board.drag(1, "Approved");
 		await board.run();
@@ -3002,11 +3052,11 @@ test("a line that only names what follows is not the sentence", () => {
 
 type PlayedBoard = Awaited<ReturnType<typeof playBoard>>;
 
-async function seeTwice(board: PlayedBoard): Promise<void> {
+async function seeTwice(board: PlayedBoard, minutes = 1): Promise<void> {
 	await board.look();
 	// Instead of waiting for the second look.
 	const seen: Record<string, { first: number }> = JSON.parse(board.logged("standstills.json"));
-	for (const one of Object.values(seen)) one.first -= MINUTE;
+	for (const one of Object.values(seen)) one.first -= minutes * MINUTE;
 	board.log("standstills.json", JSON.stringify(seen));
 	await board.look();
 }
@@ -3025,7 +3075,7 @@ function makeOlder(board: PlayedBoard, file: string, minutes: number): void {
 describe("the whole way from approved to main", { concurrency: true }, () => {
 	const on = (board: PlayedBoard, branch: string, file: string) => board.git("show", `origin/${branch}:${file}`);
 	/** Which tickets the pull requests to main have, the first one first. */
-	const ticketsToMain = (board: PlayedBoard) => board.pullRequests().reverse().map(({ body }) => [...section(body, "Tickets")!.matchAll(/^- #(\d+): /gm)].map(([, number]) => Number(number)));
+	const ticketsToMain = (board: PlayedBoard) => board.pullRequests().reverse().map(({ body }) => [...section(body, "Tickets")!.matchAll(/^- (?:Closes )?#(\d+): /gm)].map(([, number]) => Number(number)));
 	const isReady = (text: string) => text.startsWith("Ready to review");
 
 	test("three tickets of two features that wait for each other all get into dev without a merge", async (context) => {
@@ -3158,8 +3208,9 @@ describe("the whole way from approved to main", { concurrency: true }, () => {
 		await board.toMain();
 		await board.toMain();
 		// No window takes the message here, so the monitor sees that the user did not hear it.
-		await seeTwice(board);
-		assert.deepEqual(board.told().map((text) => text.split("\n")[0]), ["Ready to review: To main: Work 1", "#1 stands still: merge, 1 minutes, and the user was not told."]);
+		await seeTwice(board, 10);
+		assert.deepEqual(board.told().map((text) => text.split("\n")[0]), ["Ready to review: To main: Work 1", "Waits for you: #1."]);
+		assert.equal(JSON.parse(board.logged("signal").split("\n")[1]).link, "https://example.com/pull/to-main");
 		assert.equal(board.writtenLines().at(-1), "1: You: merge its pull request");
 		assert.equal(board.reruns(), 0);
 	});
@@ -3258,7 +3309,19 @@ describe("the whole way from approved to main", { concurrency: true }, () => {
 		await board.toMain();
 		assert.equal(board.columnOf(1), "Review");
 		assert.equal(section(board.pullRequests()[0].body, "What works now"), "Built 1-build.\n\nIt works.");
+		assert.equal(section(board.pullRequests()[0].body, "Tickets"), "- Closes #1: Work 1\n- Closes #2: Work 2");
 		assert.equal(board.told().filter(isReady).length, 1);
+	});
+
+	test("a pull request that opens while a builder brings main in does not close its ticket", async (context) => {
+		const board = await withOpenPullRequest(context, { "build-1": ["works", "asks"] }, [played(1, { difficulty: "Simple" }), played(2)]);
+		await board.changeMain("work-1", "from main\n");
+		await board.toMain();
+		await board.close();
+		board.drag(2, "Approved");
+		await board.run();
+		await board.toMain();
+		assert.equal(section(board.pullRequests()[0].body, "Tickets"), "- #1: Work 1\n- Closes #2: Work 2");
 	});
 
 	test("the pull request goes to the commit that solves the collision, not to what came in dev after it", async (context) => {
@@ -3274,6 +3337,21 @@ describe("the whole way from approved to main", { concurrency: true }, () => {
 		assert.notEqual(await board.commitOf("dev"), solved);
 		assert.deepEqual(ticketsToMain(board), [[1]]);
 		assert.deepEqual([1, 2].map(board.columnOf), ["Review", "Checking"]);
+	});
+
+	test("tickets that GitHub closed at the merge are still finished, and that is told once", async (context) => {
+		const board = await withOpenPullRequest(context, {}, [played(1), played(2)]);
+		// The checks are seen to be done, so the line says to merge.
+		await board.toMain();
+		await board.look();
+		assert.equal(board.writtenLines().at(-1), "1: You: merge its pull request");
+		await board.merge({ closesTickets: true });
+		assert.deepEqual(board.closed(), [1]);
+		await board.toMain();
+		await board.toMain();
+		assert.equal(board.columnOf(1), "Done");
+		assert.match(board.writtenLines().findLast((line) => line.startsWith("1:"))!, /^1: ?$/);
+		assert.deepEqual(board.told().filter((text) => text.startsWith("On main")), ["On main: #1"]);
 	});
 
 	test("what GitHub refuses after a merge is done at the next look", async (context) => {
@@ -3298,7 +3376,7 @@ type Progressed = ReturnType<Facts["progressOf"]>;
 function factsOf(tickets: Ticket[], other: Partial<Facts> = {}, progress: Record<number, Progressed> = {}): Facts {
 	return {
 		tickets, waiting: tickets, us: "us", progressOf: (number) => progress[number] ?? {}, writtenAt: () => 0, isAlive: (pid) => pid === 1, chainRuns: true,
-		queue: queueWith(), said: [], longestMinutes: { build: 45, review: 30, CI: 30, refine: 45 }, now: 100 * MINUTE, ...other,
+		queue: queueWith(), said: [], longestMinutes: { build: 45, review: 30, CI: 30, refine: 45 }, briefAfterMinutes: 10, now: 100 * MINUTE, ...other,
 	};
 }
 
@@ -3306,8 +3384,8 @@ const runs = (step: Running["step"], minute: number, pid = 1): Running => ({ ste
 
 /** Looks twice, a minute after each other, as the window does. */
 function lookTwice(facts: Facts, seen: Seen = {}) {
-	const first = toTell(seen, standstills(facts), facts.now);
-	const second = toTell(first.seen, standstills({ ...facts, now: facts.now + MINUTE }), facts.now + MINUTE);
+	const first = toTell(seen, standstills(facts), facts.now, 10);
+	const second = toTell(first.seen, standstills({ ...facts, now: facts.now + MINUTE }), facts.now + MINUTE, 10);
 	return { tell: [...first.tell, ...second.tell], seen: second.seen };
 }
 
@@ -3317,7 +3395,7 @@ test("an approved ticket that waits for nothing, with nothing running, is told",
 	assert.deepEqual(told(factsOf([standing(1, "Approved")])), ["1 build nothing runs"]);
 	assert.deepEqual(told(factsOf([standing(1, "Approved", { blockers: [2] })])), []);
 	// Between two looks the chain can still start it.
-	assert.deepEqual(toTell({}, standstills(factsOf([standing(1, "Approved")])), 0).tell, []);
+	assert.deepEqual(toTell({}, standstills(factsOf([standing(1, "Approved")])), 0, 10).tell, []);
 	// There is no room for its agent, however long that takes.
 	assert.deepEqual(told(factsOf([standing(1, "Approved")], {}, { 1: { running: { ...runs("build", 1), waits: true } } })), []);
 });
@@ -3331,7 +3409,7 @@ test("what was left halfway is told, with the step that it was in", () => {
 
 test("a wait for CI over its longest time is told, also when the process is alive", () => {
 	const facts = factsOf([standing(9, "Checking")], {}, { 9: { running: runs("CI", 69), ci: {} } });
-	const { tell } = toTell({}, standstills(facts), facts.now);
+	const { tell } = toTell({}, standstills(facts), facts.now, 10);
 	assert.deepEqual(tell.map(({ tickets, step, why }) => [tickets, step, why]), [[[9], "CI", "over time"]]);
 	const text = standstillText(tell[0], facts, { name: "chain.log", lines: "waiting" });
 	assert.equal(text, "#9 stands still: CI, 31 minutes, longer than its 30.\nThe last lines of chain.log:\nwaiting");
@@ -3370,16 +3448,78 @@ test("of what nobody refines only the tickets that were not tried yet are tried 
 	assert.equal(standstillText(tell[1], facts, { name: "refine.log", lines: "x" }).split("\n")[0], "#4 stands still: refine, 0 minutes, and nothing runs for it. It was tried again.");
 });
 
-test("what waits for the user is told when the user was not", () => {
-	const tickets = [standing(1, "Refined"), standing(2, "Review"), standing(3, "Stopped")];
-	assert.deepEqual(told(factsOf(tickets)), ["1 approve not told", "2 merge not told", "3 answer not told"]);
-	const queue = queueWith(["approve", "read", 0, [1]]);
-	const said = [{ at: new Date(50 * MINUTE).toISOString(), kind: "test", tickets: [2] }, { at: new Date(50 * MINUTE).toISOString(), kind: "stopped", tickets: [3] }];
-	assert.deepEqual(told(factsOf(tickets, { queue, said })), []);
-	// The planner of its round still runs, then the user hears it.
-	assert.deepEqual(told(factsOf([standing(1, "Refined"), standing(4, "Refined")], { queue: { ...queueWith(), refiners: [refining([1], { step: "plan" })] } })), ["4 approve not told"]);
-	// It stopped again after what the user heard.
-	assert.deepEqual(told(factsOf(tickets, { queue, said, writtenAt: (number) => (number === 3 ? 60 * MINUTE : 0) })), ["3 answer not told"]);
+const unbriefed = (facts: Facts) => standstills(facts).filter(({ why }) => why === "no brief").map(({ tickets }) => tickets[0]);
+const threeWaiting = [standing(1, "Refined"), standing(2, "Review"), standing(3, "Stopped")];
+
+test("what waits for you without a brief gets one after the minutes of the setting, once, also after a restart", () => {
+	const dueAfter = (minutes: number, setting: number) => {
+		const facts = factsOf(threeWaiting, { briefAfterMinutes: setting });
+		const { seen } = toTell({}, standstills(facts), 0, setting);
+		const later = toTell(JSON.parse(JSON.stringify(seen)), standstills(facts), minutes * MINUTE, setting);
+		const again = toTell(JSON.parse(JSON.stringify(later.seen)), standstills(facts), 100 * MINUTE, setting);
+		return [later.tell.length, again.tell.length];
+	};
+	assert.deepEqual([dueAfter(9, 10), dueAfter(10, 10), dueAfter(10, 20), dueAfter(20, 20)], [[0, 3], [3, 0], [0, 3], [3, 0]]);
+});
+
+test("no brief comes for what was heard, and one comes again when it changed after that", () => {
+	const said = [
+		{ at: new Date(50 * MINUTE).toISOString(), kind: "approve", tickets: [1] },
+		{ at: new Date(50 * MINUTE).toISOString(), kind: "test", tickets: [2] },
+		{ at: new Date(50 * MINUTE).toISOString(), kind: "stopped", tickets: [3] },
+	];
+	assert.deepEqual(unbriefed(factsOf(threeWaiting, { said })), []);
+	// It stopped again.
+	assert.deepEqual(unbriefed(factsOf(threeWaiting, { said, writtenAt: (number) => (number === 3 ? 60 * MINUTE : 0) })), [3]);
+});
+
+test("what the host has but did not say still gets a brief, what waits to be shown as one does not", () => {
+	const queue = queueWith(["approve", "read", 0, [1]], ["test", "failed", 0, [2]], ["stopped", "broke", 0, [3]]);
+	assert.deepEqual(unbriefed(factsOf(threeWaiting, { queue })), [2, 3]);
+	offer(queue, moment(100));
+	assert.deepEqual(unbriefed(factsOf(threeWaiting, { queue })), [2, 3]);
+});
+
+test("no brief comes while the refiner is still in its round", () => {
+	const queue = { ...queueWith(), refiners: [refining([1], { step: "plan" })] };
+	assert.deepEqual(unbriefed(factsOf([standing(1, "Refined"), standing(4, "Refined")], { queue })), [4]);
+});
+
+test("the brief of what waited too long says what to do, with the link, also when no script noted a problem", () => {
+	const all = [
+		refined(1),
+		refined(2, { status: "Stopped" }),
+		refined(3, { body: "## Do\n\n**Question for you:** Which key?" }),
+		refined(4, { status: "Stopped" }),
+		refined(5, { status: "Review" }),
+		refined(6, { status: "Review" }),
+	];
+	const questionOf = (number: number) => (number === 4 ? "Which one?" : undefined);
+	const briefs = (state: "ready" | "failed") => {
+		const news = overdueNews(all, { questionOf, pullRequest: { state }, pullRequestLink: "https://example.com/pull/5" });
+		const queue = waitingFor(...news);
+		// Nothing of it is solved while it stays in its column.
+		settle(queue, all, () => false, MINUTE);
+		return briefsOf(takeForBriefs(queue, all, () => false, briefMoment()), { tickets: all, questionOf, words: 60 }).map(({ text }) => text);
+	};
+	assert.deepEqual(briefs("failed").filter((text) => /Work [256]"/.test(text)), [
+		`Werk is gestopt: "Work 2".\nZeg in de chat hoe het verder gaat.\n${issue(2)}`,
+		`De pull request kan niet gemerged worden: "Work 5", "Work 6".\nZeg in de chat hoe het verder gaat.\nhttps://example.com/pull/5`,
+	]);
+	assert.deepEqual(briefs("ready").map((text) => text.split("\n")[0]).sort(), [
+		`De bouwer van "Work 4" vraagt: Which one?`,
+		`Pull request klaar om te mergen: "Work 5", "Work 6".`,
+		`Ticket klaar om te lezen in Refined: "Work 1".`,
+		`Vraag bij "Work 3": Which key?`,
+		`Werk is gestopt: "Work 2".`,
+	]);
+});
+
+test("a ticket that the host puts in Refined in the chat gets no brief", async (context) => {
+	const board = await playBoard(newFolder(context), [played(1), played(2)], { 1: "Ideas", 2: "Refined" }, STATUSES);
+	await board.tool("", "ticket_refine", refineWaiting([]));
+	await seeTwice(board, 10);
+	assert.deepEqual(board.told(), ["Waits for you: #2."]);
 });
 
 test("a pull request with running checks is told after the longest time of CI, and one that collides is not", () => {
@@ -3409,14 +3549,14 @@ test("a standstill reaches the host while another message is open, which stays o
 	assert.deepEqual(queue.items.map(({ text }) => text), ["two"]);
 });
 
-test("the reason of a wait does not make the monitor say that the user was not told", async (context) => {
+test("the reason of a wait does not make the monitor give a brief again", async (context) => {
 	const board = await playBoard(newFolder(context), [played(1), played(2), played(3)], { 1: "Refined", 2: "Refined", 3: "Refined" }, STATUSES);
 	board.log("queue.log", JSON.stringify({ at: new Date(Date.now() - 10 * MINUTE).toISOString(), kind: "approve", tickets: [1, 2] }));
 	const reason = JSON.stringify(waits(1, "both change `rules.ts`", "`plan-1`"));
 	await board.ask(`addReason(2, ${reason}, "waits for #1")`);
-	await seeTwice(board);
+	await seeTwice(board, 10);
 	// #3 was never told, so the monitor does look.
-	assert.deepEqual(board.told().map((text) => text.split("\n")[0].split(":")[0]), ["#3 stands still"]);
+	assert.deepEqual(board.told(), ["Waits for you: #3."]);
 });
 
 const refineWaiting = (waits_for: object[]) => ({
@@ -3809,11 +3949,24 @@ test("a look writes the lines on the board, and the next one not again", { concu
 	await board.look();
 	await board.look();
 	assert.deepEqual(board.writtenLines(), ["1: You: approve it", "2: Waits for #1: You: approve it"]);
+	assert.match(JSON.parse(board.logged("live.json")).text, /#1 .*: You: approve it/);
 	board.drag(1, "Backlog");
 	await board.look();
 	assert.deepEqual(board.writtenLines().slice(2), ["1: ", "2: Waits for #1: You: move it to Next"]);
 	await board.ask("closeAsDone(2)");
 	assert.deepEqual(board.writtenLines().slice(4), ["2:"]);
+});
+
+test("the host gets the live list right after the newest message, and the same one while it works on it", { concurrency: false }, async (context) => {
+	const board = await playBoard(newFolder(context), [played(1)], { 1: "Refined" }, STATUSES);
+	const asked = [{ role: "user", content: "what waits?", timestamp: 1 }];
+	const working = [...asked, { role: "assistant", content: "I look.", timestamp: 2 }];
+	const next = [...working, { role: "user", content: "and now?", timestamp: 3 }];
+	const [first, second, third] = await board.requests("since then", asked, working, next);
+	assert.deepEqual([first.map(({ role }) => role), second.map(({ role }) => role)], [["user", "custom"], ["user", "custom", "assistant"]]);
+	assert.match(first[1].content, /^Live status, .*\n[^]*#1 .*: You: approve it/);
+	assert.equal(second[1].content, first[1].content);
+	assert.deepEqual([third.length, third.at(-1)!.content.split("\n").at(-1)], [4, "since then"]);
 });
 
 /** A script of its own that moves ticket 7 with our tools, with a `gh` that only writes down that it was asked. */
@@ -3895,4 +4048,52 @@ test("the brief about what to read carries the tickets that a yes can approve, n
 	const queue = waitingFor(toRead(1), toRead(2), { kind: "question", text: "asks", tickets: [3] });
 	const briefs = briefsOf(takeForBriefs(queue, all, isStopped, briefMoment()), { tickets: all, questionOf: () => "Which?", words: 60 });
 	assert.deepEqual(briefs.map(({ asked }) => asked), [undefined, { toApprove: [1, 2] }]);
+});
+
+const pullRequest = (state: MainPullRequest["state"], other: Partial<MainPullRequest> = {}): MainPullRequest =>
+	({ state, title: "To main: tabs", url: "https://example.com/pull/1", mergedAt: state === "MERGED" ? new Date(30 * MINUTE).toISOString() : null, headRefName: "to-main", ...other });
+
+test("the live list has what runs, what stands still, what waits for the user with its link, and the pull requests", () => {
+	const tickets = [onBoard(1, "Building"), onBoard(2, "Refined"), onBoard(3, "Building"), onBoard(4, "Review"), onBoard(5, "Approved", { blockers: [1] }), onBoard(6, "Ideas")];
+	const facts = lineFacts(tickets, {}, { 1: { running: runs("build", 60) } });
+	const seen = { "3 nothing build": { first: facts.now - MINUTE } };
+	assert.equal(liveList(facts, seen, [pullRequest("OPEN")]), [
+		"Runs:",
+		`- #1 t: Builder works on it since ${at(60)}`,
+		"Stands still:",
+		"- #3 t: Nothing works on it",
+		"Waits for the user:",
+		`- #2 t: You: approve it ${linkOf(2)}`,
+		"- #4 t: You: merge its pull request https://example.com/pull/1",
+		"Pull requests to main:",
+		"- open: To main: tabs https://example.com/pull/1",
+	].join("\n"));
+	// Only between two steps, it does not stand still yet.
+	assert.match(liveList(facts, {}, []), /Stands still: nothing\n/);
+});
+
+test("what was merged does not wait for the user, also before a script moved its tickets", () => {
+	const text = liveList(lineFacts([onBoard(4, "Review")]), {}, [pullRequest("MERGED")]);
+	assert.match(text, /Waits for the user: nothing\n/);
+	assert.match(text, new RegExp(`- merged at ${at(30)}: To main: tabs`));
+});
+
+test("with 120 open tickets the live list stays under 400 words, and has each one that waits", () => {
+	const tickets = Array.from({ length: 120 }, (_, index) => onBoard(index + 1, "Refined", { title: "a title of some words that is long" }));
+	const text = liveList(lineFacts(tickets), {}, [pullRequest("OPEN"), pullRequest("MERGED"), pullRequest("MERGED"), pullRequest("MERGED")]);
+	assert.ok(countWords(text) <= 350, `${countWords(text)} words`);
+	for (const { number } of tickets) assert.match(text, new RegExp(`#${number}\\b`));
+});
+
+test("a fresh live list is not looked up, an old one is, and one that can not be says how old it is", async (context) => {
+	const file = path.join(newFolder(context), "live.json");
+	const lookUp = async () => keepList(file, { at: Date.now(), text: "new" });
+	keepList(file, { at: Date.now(), text: "fresh" });
+	assert.match(await currentList(file, lookUp), /\nfresh$/);
+	keepList(file, { at: Date.now() - MINUTE, text: "old" });
+	assert.match(await currentList(file, lookUp), /\nnew$/);
+	keepList(file, { at: Date.now() - 3 * MINUTE, text: "old" });
+	const down = async () => Promise.reject(new Error("GitHub does not answer"));
+	assert.match(await currentList(file, down), /3 minutes old.*\n.*GitHub does not answer\nold$/);
+	assert.match(await currentList(file, () => new Promise(() => {}), 10), /no answer.*\nold$/);
 });

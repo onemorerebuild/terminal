@@ -25,6 +25,9 @@ const checkTask = (tickets: RoundTicket[]) =>
 const repairTask = (found: Checked[]) =>
 	`Someone who has only the text and the code checked your tickets, and found this:\n\n${found.map(({ number, points }) => `#${number}:\n${pointsText(points)}`).join("\n\n")}\n\nSolve it in the texts of these tickets. What only the user can choose becomes a question or a proposal in the text. This is not a new round: leave the other tickets as they are.`;
 
+const planTask = (fresh: number[]) =>
+	["Plan the order of all tickets that are not done.", fresh.length && `New in Refined, each needs its place: ${fresh.map((number) => `#${number}`).join(", ")}.`].filter(Boolean).join(" ");
+
 async function roomInRound(): Promise<void> {
 	waitsFor("refine");
 	await roomForAgent();
@@ -53,11 +56,11 @@ try {
 			await refiningAgent(readProfile(root, "refine"), "refine", session, repairTask(found), found.map(({ number }) => number), `${session}-repair`);
 		},
 		sayOpen: async ({ number, points }) => say(number, readProfile(root, "check").name, `Still open after the check:\n\n${pointsText(points)}`),
-		plan: async () => {
+		plan: async (fresh) => {
 			waitsFor("plan");
 			await withPlanner(async () => {
 				await roomForAgent();
-				await refiningAgent(readProfile(root, "plan"), "plan", `plan-${started}`, "Plan the order of all tickets that are not done.", numbers);
+				await refiningAgent(readProfile(root, "plan"), "plan", `plan-${started}`, planTask(fresh), numbers);
 			});
 		},
 		workedOn: () => readQueue(queueFile).refiners.find(({ pid }) => pid === process.pid)!.tickets,

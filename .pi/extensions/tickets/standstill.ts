@@ -1,6 +1,6 @@
-// What stands still: a step over its longest time, work that nothing runs for, and what the user was not told.
+// What stands still: a step over its longest time, work that nothing runs for, and what waits for the user without a brief.
 import type { OpenPullRequest } from "./pull-request.ts";
-import type { Queue } from "./queue.ts";
+import { isForBrief, type Queue } from "./queue.ts";
 import { aliveRefiners, refinerOf } from "./refiners.ts";
 import { nextJobs, type Ticket, type WaitingKind } from "./rules.ts";
 
@@ -14,7 +14,7 @@ export type Standstill = {
 	key: string;
 	tickets: number[];
 	step: TimedStep | Waits;
-	why: "over time" | "nothing runs" | "not told";
+	why: "over time" | "nothing runs" | "no brief";
 	/** Without it, it stands still since it was first seen. */
 	since?: number;
 	triedAgain?: boolean;
@@ -34,10 +34,11 @@ export type Facts = {
 	isAlive: (pid: number) => boolean;
 	chainRuns: boolean;
 	queue: Queue;
-	/** Without it, what is in Review is told as before. */
+	/** Without it, what is in Review can be merged. */
 	pullRequest?: Pick<OpenPullRequest, "state" | "since" | "triedAgain">;
 	said: Said[];
 	longestMinutes: Record<TimedStep, number>;
+	briefAfterMinutes: number;
 	now: number;
 };
 
@@ -111,7 +112,7 @@ function notRefined(facts: Facts): Standstill[] {
 
 const FOR_THE_USER: Record<string, { step: Waits; kinds: WaitingKind[] }> = {
 	Refined: { step: "approve", kinds: ["approve", "refining", "question"] },
-	Review: { step: "merge", kinds: ["test"] },
+	Review: { step: "merge", kinds: ["test", "stopped"] },
 	Stopped: { step: "answer", kinds: ["stopped", "question"] },
 };
 
@@ -121,24 +122,25 @@ export function waitsForUser({ status }: Pick<Ticket, "status">, pullRequest?: P
 	return status in FOR_THE_USER && !canNotMergeYet;
 }
 
-function isTold({ queue, said, writtenAt }: Facts, number: number, kinds: string[]): boolean {
+function isHeard({ queue, said, writtenAt }: Facts, number: number, kinds: string[]): boolean {
 	const about = ({ kind, tickets }: Pick<Said, "kind" | "tickets">) => kinds.includes(kind) && tickets.includes(number);
 	// What was said before the last change was about something else.
 	const saidSince = said.some((one) => about(one) && Date.parse(one.at) >= writtenAt(number));
-	return saidSince || queue.items.some(about) || (!!queue.open && about(queue.open));
+	// What the host has, it may keep to itself. What becomes a brief by itself is coming.
+	return saidSince || queue.items.some((item) => isForBrief(item) && about(item));
 }
 
-function notTold(facts: Facts): Standstill[] {
+function noBrief(facts: Facts): Standstill[] {
 	return facts.tickets.filter((ticket) => waitsForUser(ticket, facts.pullRequest)).flatMap(({ number, status }) => {
 		const waits = FOR_THE_USER[status];
 		// The refiner tells what is Refined only at the end of its round.
 		const isStillComing = status === "Refined" && aliveRefiners(facts.queue, facts.isAlive).some(({ tickets }) => tickets.includes(number));
-		if (isStillComing || runningOf(facts, number) || isTold(facts, number, waits.kinds)) return [];
-		return [{ key: `${number} ${status}`, tickets: [number], step: waits.step, why: "not told" as const }];
+		if (isStillComing || runningOf(facts, number) || isHeard(facts, number, waits.kinds)) return [];
+		return [{ key: `${number} ${status}`, tickets: [number], step: waits.step, why: "no brief" as const }];
 	});
 }
 
-export const standstills = (facts: Facts): Standstill[] => [...overTime(facts), ...notStarted(facts), ...notRefined(facts), ...notTold(facts)];
+export const standstills = (facts: Facts): Standstill[] => [...overTime(facts), ...notStarted(facts), ...notRefined(facts), ...noBrief(facts)];
 
 /** What was seen at the last look, by the key of the standstill. */
 export type Seen = Record<string, { first: number; told?: boolean }>;
@@ -146,13 +148,18 @@ export type Seen = Record<string, { first: number; told?: boolean }>;
 // A little less than the minute between two looks. Two windows can look right after each other.
 const SECOND_LOOK = 45_000;
 
+/** What is more than the moment between two steps. */
+export const lasting = (seen: Seen, found: Standstill[], now: number): Standstill[] =>
+	found.filter(({ key, why }) => why === "over time" || (why === "nothing runs" && !!seen[key] && now - seen[key].first >= SECOND_LOOK));
+
 /** Each standstill is given once. Between two steps nothing runs for a moment, so only a step over time is given at the first look. */
-export function toTell(seen: Seen, found: Standstill[], now: number): { tell: Standstill[]; seen: Seen } {
+export function toTell(seen: Seen, found: Standstill[], now: number, briefAfterMinutes: number): { tell: Standstill[]; seen: Seen } {
+	const waitOf: Record<Standstill["why"], number> = { "over time": 0, "nothing runs": SECOND_LOOK, "no brief": briefAfterMinutes * MINUTE };
 	const next: Seen = {};
 	const tell: Standstill[] = [];
 	for (const one of found) {
 		const before = seen[one.key] ?? { first: now };
-		const isDue = !before.told && (one.why === "over time" || now - before.first >= SECOND_LOOK);
+		const isDue = !before.told && now - before.first >= waitOf[one.why];
 		if (isDue) tell.push({ ...one, since: one.since ?? before.first });
 		next[one.key] = isDue ? { ...before, told: true } : before;
 	}
@@ -167,8 +174,7 @@ export function standstillText({ tickets, step, why, since, triedAgain }: Stands
 	const because = {
 		"over time": `longer than its ${longestMinutes[step as TimedStep]}`,
 		"nothing runs": "and nothing runs for it",
-		"not told": "and the user was not told",
-	}[why];
+	}[why as Exclude<Standstill["why"], "no brief">];
 	const head = `${who} stands still: ${step}, ${Math.floor((now - since!) / MINUTE)} minutes, ${because}.${triedAgain ? " It was tried again." : ""}`;
 	return log.lines ? `${head}\nThe last lines of ${log.name}:\n${log.lines}` : `${head}\n${log.name} is empty.`;
 }

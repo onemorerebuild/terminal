@@ -1,0 +1,45 @@
+name: Close a finished feature
+
+on:
+  issues:
+    types: [closed]
+
+permissions:
+  issues: write
+
+jobs:
+  close:
+    name: close the feature
+    runs-on: ubuntu-latest
+    steps:
+      - name: Close the feature when no ticket under it is open
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TICKET: ${{ github.event.issue.number }}
+        run: |
+          # One line for each ticket under the open feature of this ticket: feature, state, reason
+          tickets=$(gh api graphql --paginate -F owner='{owner}' -F repo='{repo}' -F ticket="$TICKET" -f query='
+            query($owner: String!, $repo: String!, $ticket: Int!, $endCursor: String) {
+              repository(owner: $owner, name: $repo) {
+                issue(number: $ticket) {
+                  parent {
+                    number
+                    state
+                    subIssues(first: 100, after: $endCursor) {
+                      nodes { state stateReason }
+                      pageInfo { hasNextPage endCursor }
+                    }
+                  }
+                }
+              }
+            }' --jq '.data.repository.issue.parent | select(.state == "OPEN") | .number as $feature | .subIssues.nodes[] | "\($feature) \(.state) \(.stateReason)"')
+          if [[ -z $tickets ]] || grep -q ' OPEN ' <<< "$tickets"; then
+            exit
+          fi
+          reason="not planned"
+          if grep -q ' COMPLETED$' <<< "$tickets"; then
+            reason=completed
+          fi
+          gh issue close "${tickets%% *}" --reason "$reason"

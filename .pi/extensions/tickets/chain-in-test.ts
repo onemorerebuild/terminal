@@ -184,6 +184,10 @@ function playGitHub(folder: string, args: string[]): string {
 		return "";
 	}
 	if (command === "run view") return "test\tcargo\t2026-01-01T00:00:00Z error: could not compile `core`";
+	if (command === "pr list" && after("--base") === "main" && !args.includes("--head")) {
+		const all = fs.readdirSync(folder).filter((name) => name.startsWith("pr-")).flatMap((name) => JSON.parse(read(name) || "[]"));
+		return JSON.stringify(all);
+	}
 	if (command === "pr list") return JSON.stringify(pullRequestsIn(folder, after("--head")).map((request: any) => (request.state === "OPEN" ? { ...request, headRefOid: commitIn(folder, request.headRefName) } : request)));
 	if (command === "pr edit") {
 		const [request, ...before] = pullRequestsIn(folder, args[2]);
@@ -480,11 +484,24 @@ export async function playBoard(folder: string, issues: Played[], columns: Recor
 				await tools.get(${JSON.stringify(name)}).execute("call", ${JSON.stringify(params)}, undefined, undefined, { sessionManager: { getSessionId: () => "${role}-1" } });`;
 			await promisify(execFile)("node", ["--input-type=module", "-e", work], { env: { ...env, TICKET: "", TICKET_ROLE: role } });
 		},
+		/** What the model gets with each of these requests of the host. After the first one someone else looks the live list up, and writes `since`. */
+		async requests(since: string, ...conversations: object[][]): Promise<{ role: string; content: string }[][]> {
+			const work = `import { giveLiveList, keepList } from ${from("live-list.ts")};
+				let context;
+				giveLiveList({ on: (_event, handler) => (context = handler) });
+				const given = [];
+				for (const messages of ${JSON.stringify(conversations)}) {
+					given.push((await context({ messages })).messages);
+					if (given.length === 1) keepList(${JSON.stringify(path.join(logs, "live.json"))}, { at: Date.now(), text: ${JSON.stringify(since)} });
+				}
+				console.log(JSON.stringify(given));`;
+			return JSON.parse((await promisify(execFile)("node", ["--input-type=module", "-e", work], { env })).stdout);
+		},
 		waitsOf: (number: number): number[] => (JSON.parse(read("issues")) as Played[]).find((issue) => issue.number === number)!.waitsFor ?? [],
 		drag: (number: number, column: string) => write(`column-${number}`, column),
 		git,
 		/** The user merges the pull request. GitHub makes the merge, so it does not have our signature. */
-		async merge(): Promise<void> {
+		async merge({ closesTickets = false } = {}): Promise<void> {
 			const [request, ...before] = pullRequestsIn(folder, "to-main");
 			const inOrigin = (...args: string[]) => command("git", args, file("origin"));
 			const head = await inOrigin("rev-parse", request.headRefName);
@@ -493,6 +510,7 @@ export async function playBoard(folder: string, issues: Played[], columns: Recor
 			const merge = await inOrigin(...github, "commit-tree", tree, "-p", "main", "-p", head, "-m", `Merge pull request #${before.length + 1} from onemorerebuild/${request.headRefName}`);
 			await inOrigin("update-ref", "refs/heads/main", merge);
 			write("pr-to-main", JSON.stringify([{ ...request, state: "MERGED", headRefOid: head }, ...before]));
+			if (closesTickets) for (const [, number] of request.body.matchAll(/\bCloses #(\d+)/g)) fs.appendFileSync(file("closed"), `${number}\n`);
 		},
 		columnOf: (number: number) => read(`column-${number}`),
 		/** What is written under a ticket. */

@@ -1,22 +1,21 @@
 // One look for what stands still, which it lets go on once, and for the lines of the board. Without a model. Runs on its own, a window of pi starts it every minute.
 import * as fs from "node:fs";
 import * as path from "node:path";
-import { checkAccount, checksOf, isAlive, isTaken, lock, logs, move, openTickets, progressOf, project, pullRequestFile, queueFile, root, runOf, saidLog, saveProgress, startScript, startStep, stopRun, take, tell, waitingTickets, watchLock, withToMain, writeLines } from "./github.ts";
+import { boardLink, checkAccount, checksOf, isAlive, logs, move, progressOf, pullRequestFile, pullRequestOf, queueFile, root, runOf, saveProgress, startScript, startStep, stopRun, take, tell, watchLock, withToMain, writeLines } from "./github.ts";
 import { changedLines, type LineFacts } from "./board-line.ts";
+import { overdueNews } from "./brief.ts";
+import { gatherFacts, readSeen, seenFile, writeLiveList } from "./live-list.ts";
 import { triedAgain, wentOnByItself } from "./progress.ts";
 import { BRANCH, readPullRequest, runsOf, withStopped } from "./pull-request.ts";
 import { changeQueue, readQueue } from "./queue.ts";
 import { giveRound, refinerOf } from "./refiners.ts";
-import { overTimeText, type Said, type Seen, type Standstill, standstills, standstillText, type TimedStep, toTell } from "./standstill.ts";
+import { overTimeText, type Standstill, standstills, standstillText, type TimedStep, toTell } from "./standstill.ts";
 import { longestMinutes } from "./templates.ts";
 
 const LAST_LINES = 10;
 const LINE_CHARACTERS = 300;
 
-const seenFile = path.join(logs, "standstills.json");
-
 const read = (file: string) => (fs.existsSync(file) ? fs.readFileSync(file, "utf8") : "");
-const writtenAt = (file: string) => fs.statSync(file, { throwIfNoEntry: false })?.mtimeMs;
 
 const newestRound = () => fs.readdirSync(logs).filter((name) => /^refine-\d+\.log$/.test(name)).sort().at(-1) ?? "refine.log";
 
@@ -85,7 +84,7 @@ const pullRequestAgain = ({ tickets, since }: Standstill) =>
 
 /** Gives false when there is nothing that a script can do. */
 async function tryAgain(one: Standstill, { tickets }: LineFacts): Promise<boolean> {
-	if (one.triedAgain || one.why === "not told") return false;
+	if (one.triedAgain) return false;
 	const [number] = one.tickets;
 	if (one.why === "nothing runs") {
 		if (one.step === "refine") return refineAgain(one.tickets);
@@ -95,37 +94,34 @@ async function tryAgain(one: Standstill, { tickets }: LineFacts): Promise<boolea
 	return progressOf(number).ci ? ciAgain(number) : pullRequestAgain(one);
 }
 
+async function giveBriefs(overdue: Standstill[], { tickets, pullRequest }: LineFacts): Promise<void> {
+	const waiting = overdue.map(({ tickets: [number] }) => tickets.find((ticket) => ticket.number === number)!);
+	const isInReview = waiting.some(({ status }) => status === "Review");
+	// Without a pull request the board shows what is in Review.
+	const pullRequestLink = (isInReview && (await pullRequestOf(BRANCH))?.url) || boardLink;
+	const facts = { questionOf: (number: number) => progressOf(number).question, pullRequest, pullRequestLink };
+	for (const { kind, text, tickets: numbers, link } of overdueNews(waiting, facts)) tell(kind, text, numbers, { link });
+}
+
 async function look(): Promise<void> {
-	const [waiting, tickets] = await Promise.all([waitingTickets(), openTickets()]);
-	const said: Said[] = read(saidLog).split("\n").filter(Boolean).map((line) => JSON.parse(line));
-	const facts: LineFacts = {
-		tickets,
-		waiting,
-		us: project.agent,
-		progressOf,
-		writtenAt: (number) => writtenAt(path.join(logs, `${number}.json`)) ?? 0,
-		isAlive,
-		chainRuns: isTaken(lock),
-		queue: readQueue(queueFile),
-		pullRequest: readPullRequest(pullRequestFile),
-		said,
-		longestMinutes: longestMinutes(root),
-		now: Date.now(),
-	};
-	const before: Seen = JSON.parse(read(seenFile) || "{}");
-	const { tell: due, seen } = toTell(before, standstills(facts), facts.now);
+	const facts = await gatherFacts();
+	const before = readSeen();
+	const { tell: due, seen } = toTell(before, standstills(facts), facts.now, facts.briefAfterMinutes);
 	if (due.length) await checkAccount();
 	const left: Standstill[] = [];
-	for (const one of due) if (!(await tryAgain(one, facts))) left.push(one);
+	for (const one of due) if (one.why !== "no brief" && !(await tryAgain(one, facts))) left.push(one);
 	for (const one of left) {
 		const name = logOf(one);
 		tell("standstill", standstillText(one, facts, { name, lines: lastLines(name) }), one.tickets);
 	}
+	await giveBriefs(due.filter(({ why }) => why === "no brief"), facts);
 	fs.writeFileSync(seenFile, JSON.stringify(seen));
 	const lines = changedLines(facts);
-	if (!lines.length) return;
-	if (!due.length) await checkAccount();
-	await writeLines(lines);
+	if (lines.length) {
+		if (!due.length) await checkAccount();
+		await writeLines(lines);
+	}
+	await writeLiveList(facts, seen);
 }
 
 // Another window of pi looks right now.

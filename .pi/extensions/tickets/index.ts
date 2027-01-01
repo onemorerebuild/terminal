@@ -9,7 +9,7 @@ import { checkAccount, closeAsSame, commentsFile, fetchOrigin, giveEyes, isAlive
 import { addFindings, addLine, addProposal, closedQuestions, decisions, giveAtStart, gitStatus, LINE_KINDS, linesOf, openQuestions, readLog, showLines } from "./progress.ts";
 import { changeQueue, finish, isForBrief, listQueue, offer, put, putRefused, questionAnswered, readQueue, rememberLookedAt, settle, startKeeping, takeFirst, takeForBriefs, withTickets, type Item } from "./queue.ts";
 import { addAgain, addToRefiner, refinerOf, startRound } from "./refiners.ts";
-import { approvedFeatures, commentsText, explain, fill, FOR_LATER, hasQuestion, isAnswered, LABELS, line, list, type News, outsiderNote, pointsText, questionText, PLACES_TO_PROPOSE, proposalText, readNews, refused, STATUSES, toApprove, hasWorkForChain, toRefine, wrongBack, wrongToNext, neededText, wrongClose, wrongFound, wrongKeptText, wrongNew, wrongOrder, wrongParts, wrongPlace, wrongReply, wrongToKeep, wrongText, wrongToPlan, wrongToRewrite, wrongUpdate, wrongWaits, WEIGHTS, findingsText, isSerious, wrongResult, withAnswer, wrongAnswer, wrongReasons, type Ticket, type Wait } from "./rules.ts";
+import { approvedFeatures, commentsText, explain, fill, FOR_LATER, hasQuestion, isAnswered, LABELS, line, list, type News, outsiderNote, pointsText, questionText, PLACES_TO_PROPOSE, proposalText, readNews, refused, STATUSES, toApprove, hasWorkForChain, toRefine, wrongBack, wrongToNext, neededText, wrongClose, wrongFeature, wrongFound, wrongKeptText, wrongNew, wrongOrder, wrongParts, wrongPlace, wrongReply, wrongToKeep, wrongText, wrongToPlan, wrongToRewrite, wrongUpdate, wrongWaits, WEIGHTS, findingsText, isSerious, wrongResult, withAnswer, wrongAnswer, wrongReasons, type Ticket, type Wait } from "./rules.ts";
 import { briefsOf } from "./brief.ts";
 import { approveByYes } from "./approve.ts";
 import { readPullRequest } from "./pull-request.ts";
@@ -18,6 +18,7 @@ import { readComments, rewrite, takeComments, toRefineFor, toSort } from "./comm
 import { mistakesOf, mistakeText, readPitfalls, wrongLesson } from "./lessons.ts";
 import { wrongTools, readNamedProfile } from "./profiles.ts";
 import { startHost } from "./host.ts";
+import { giveLiveList } from "./live-list.ts";
 import { stopCommands } from "./commands.ts";
 import { handoverTool, researchTool } from "./research.ts";
 import { reloadWhenNewer } from "./reload.ts";
@@ -294,6 +295,7 @@ function refiningTools(pi: ExtensionAPI): void {
 			await writeTicket(number, body, label, difficulty, others, part_of);
 			await writeReasons();
 			passOnQuestion(number, body);
+			heardInChat(number);
 			return answer(`#${number} is in Refined.`);
 		},
 	});
@@ -311,6 +313,7 @@ function refiningTools(pi: ExtensionAPI): void {
 			workOn(number);
 			const column = await rewrite(number, status, text.trim(), { move, write: writeBody });
 			passOnQuestion(number, text);
+			if (column === "Refined") heardInChat(number);
 			return answer(`The text of #${number} is changed, it is in ${column}.${column === status ? "" : " Say in your answer that the user has to approve it again."}`);
 		},
 	});
@@ -390,6 +393,23 @@ function planningTools(pi: ExtensionAPI): void {
 	readingTools(pi);
 	placingTools(pi);
 	orderTool(pi);
+
+	pi.registerTool({
+		name: "ticket_new_feature",
+		label: "Make a feature for tickets that belong together",
+		description: "Make a feature for tickets that belong together and that no feature holds, and put them under it. The feature lands in Next, and a refiner gets it at the next look to write its text. The title is at most 72 characters. The text is at most 300 words: what the whole is for.",
+		promptSnippet: "Make a new feature and put tickets under it",
+		parameters: Type.Object({ title: Type.String(), text: Type.String(), tickets: Type.Array(Type.Integer(), { minItems: 2, uniqueItems: true }) }),
+		async execute(_id, { title, text, tickets }) {
+			refuse(wrongFeature(title, text, tickets, await openTickets()));
+			await checkAccount();
+			const feature = await newTicket(title.trim(), "Feature", text.trim(), "Ideas");
+			for (const number of tickets) await putUnder(number, feature);
+			// A refiner gets it at once, and has to find the tickets under it.
+			await move(feature, "Next");
+			return answer(`#${feature} is in Next, with ${tickets.map((number) => `#${number}`).join(", ")} under it.`);
+		},
+	});
 
 	pi.registerTool({
 		name: "ticket_waits",
@@ -578,8 +598,13 @@ const toTell = (item: Item) =>
 		? withTickets(item)
 		: `From the queue, ${item.id}: ${withTickets(item)}\nThis is the only thing now. When it is finished, or has to wait, say so with ticket_finish.`;
 
-const logSaid = ({ id, kind, text, tickets }: Item, said: string, back: boolean) =>
+const logSaid = ({ id, kind, text, tickets }: Pick<Item, "kind" | "text" | "tickets"> & { id?: number }, said: string, back: boolean) =>
 	fs.appendFileSync(saidLog, `${JSON.stringify({ at: new Date().toISOString(), id, kind, tickets, text, said, back })}\n`);
+
+/** What the host puts in Refined it wrote with the user, so that no brief is missing. */
+function heardInChat(number: number): void {
+	if (!isRefiner()) logSaid({ kind: "approve", text: `#${number} is in Refined.`, tickets: [number] }, "Written with the user in the chat.", false);
+}
 
 function queueTools(pi: ExtensionAPI): void {
 	pi.registerTool({
@@ -875,6 +900,7 @@ export default function (pi: ExtensionAPI) {
 		userCommand(pi);
 		queueTools(pi);
 		tidyTool(pi);
+		giveLiveList(pi);
 		messages(pi, reloadWhenNewer(pi, root, isResearching));
 	});
 }
