@@ -1,7 +1,10 @@
 import type { Answer } from "./ci.ts";
 
-export const STATUSES = ["Ideas", "Backlog", "Next", "Refined", "Approved", "Building", "Testing", "Done"] as const;
+export const STATUSES = ["Ideas", "Backlog", "Next", "Refined", "Approved", "Building", "Checking", "Review", "Done", "Stopped"] as const;
 export type Status = (typeof STATUSES)[number];
+
+/** After the user approved it, and before it is merged. */
+export const BEING_BUILT: readonly string[] = ["Building", "Checking", "Review", "Stopped"] satisfies Status[];
 
 /** Where a new ticket can start. */
 export const FOR_LATER = ["Ideas", "Backlog"] as const;
@@ -68,7 +71,7 @@ export function wrongTitle(title: string): string | undefined {
 const LIST_NUMBER_OR_FENCE = /^\s*(\d+\. |```.*$)/gm;
 
 /** Markup, such as a dash, the number of a step or the line of a table, is not a word. */
-const countWords = (text: string) => text.replace(LIST_NUMBER_OR_FENCE, "\n").split(/\s+/).filter((word) => /[\p{L}\p{N}]/u.test(word)).length;
+export const countWords = (text: string) => text.replace(LIST_NUMBER_OR_FENCE, "\n").split(/\s+/).filter((word) => /[\p{L}\p{N}]/u.test(word)).length;
 
 function wrongLength(what: string, text: string): string | undefined {
 	const words = countWords(text);
@@ -80,7 +83,7 @@ function wrongLength(what: string, text: string): string | undefined {
 export const wrongBody = (body: string) => wrongLength("ticket", body);
 
 /** What is put under a ticket. */
-export const wrongComment = (text: string) => wrongLength("answer", text);
+export const wrongReply = (text: string) => wrongLength("answer", text);
 
 export const wrongNew = (title: string, text: string) => wrongTitle(title) ?? wrongBody(text);
 
@@ -293,8 +296,8 @@ const waitsForFirst = ({ blockers, featureBlockers = [] }: Pick<Ticket, "blocker
 /** A ticket that is merged in main is no blocker anymore. Before that, being built is only enough inside the same feature. */
 const sameFeature = (ticket: Pick<Ticket, "feature">, other?: Pick<Ticket, "feature">) => ticket.feature !== undefined && other?.feature === ticket.feature;
 
-/** A ticket in Testing is in the branch of the feature too. */
-const isBuiltBeside = (ticket: Pick<Ticket, "feature">, other?: Ticket) => sameFeature(ticket, other) && (!!other!.built || other!.status === "Testing");
+/** A ticket in Review is in the branch of the feature too. */
+const isBuiltBeside = (ticket: Pick<Ticket, "feature">, other?: Ticket) => sameFeature(ticket, other) && (!!other!.built || other!.status === "Review");
 
 /** The user has to feel a ticket before the rest of its feature goes on. What the pull request waits for is not the rest. */
 const waitsForFeeling = (ticket: Pick<Ticket, "number" | "feature">, tickets: Ticket[]) =>
@@ -356,7 +359,7 @@ const under = (feature: number, tickets: Ticket[]) => tickets.filter((ticket) =>
 export function wrongDelivery(feature: number, tickets: Ticket[]): string | undefined {
 	const all = under(feature, tickets);
 	if (!all.some((ticket) => ticket.built)) return `Nothing is built under #${feature}.`;
-	if (all.some((ticket) => ticket.status === "Testing")) return `A pull request of #${feature} is waiting, it has to be merged first.`;
+	if (all.some((ticket) => ticket.status === "Review")) return `A pull request of #${feature} is waiting, it has to be merged first.`;
 	const first = all.find((ticket) => ticket.holds && !ticket.built);
 	if (first) return `The pull request of #${feature} waits for #${first.number}.`;
 }
@@ -364,7 +367,7 @@ export function wrongDelivery(feature: number, tickets: Ticket[]): string | unde
 export function wrongAnswer({ number, status, isFeature }: Pick<Ticket, "number" | "status" | "isFeature">, stopped: boolean, answer: string): string | undefined {
 	if (!answer.trim()) return "The answer is empty.";
 	if (isFeature) return `#${number} is a feature, it goes on with ticket_deliver.`;
-	if (status !== "Building") return `#${number} is in ${status}, only a ticket in Building can go on.`;
+	if (status !== "Stopped") return `#${number} is in ${status}, only a ticket in Stopped can go on.`;
 	if (!stopped) return `#${number} did not stop.`;
 	return personal(answer);
 }
@@ -462,7 +465,6 @@ export function wrongOrder(number: number, waitsFor: number[], partOf: number | 
 	if (circle !== undefined) return `#${circle} would wait for itself.`;
 }
 
-const BEING_BUILT: string[] = ["Building", "Testing"];
 const CAN_GO_BACK: string[] = ["Refined", "Approved"];
 
 export const isBeingBuilt = (status: string) => BEING_BUILT.includes(status);

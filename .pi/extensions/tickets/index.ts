@@ -5,10 +5,11 @@ import * as path from "node:path";
 import { StringEnum } from "@earendil-works/pi-ai";
 import { SessionManager, type ExtensionAPI, type ExtensionContext, type ExtensionCommandContext } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
-import { checkAccount, closeAsSame, commentsFile, git, giveEyes, isAlive, isTaken, keepLock, lock, logs, move, newBug, newTicket, nextMilestone, openTickets, placeInColumn, progressLog, progressOf, project, putUnder, queueFile, readTicket, refineLock, report, root, say, sendBack, setDifficulty, setWaits, signal, sortLock, tell, tidy, trees, waitingTickets, writeTicket, writeBody, writtenSince } from "./github.ts";
+import { checkAccount, closeAsSame, commentsFile, git, giveEyes, isAlive, isTaken, keepLock, lock, logs, move, newBug, newTicket, nextMilestone, openTickets, placeInColumn, progressLog, progressOf, project, putUnder, queueFile, readTicket, refineLock, root, say, sendBack, setDifficulty, setWaits, signal, sortLock, tell, tidy, trees, waitingTickets, writeTicket, writeBody, writtenSince, moveFeature, moveRefused, addComment, saveProgress, sessions } from "./github.ts";
 import { addFindings, addLine, addProposal, closedQuestions, giveAtStart, gitStatus, LINE_KINDS, linesOf, openQuestions, readLog, showLines } from "./progress.ts";
 import { addAgain, changeQueue, finish, listQueue, offer, put, putRefused, questionAnswered, readQueue, rememberLookedAt, settle, startKeeping, startRound, takeFirst, withTickets, type Item } from "./queue.ts";
-import { approvedFeatures, commentsText, explain, fill, FOR_LATER, hasQuestion, isAnswered, LABELS, line, list, type News, outsiderNote, PLACES_TO_PROPOSE, proposalText, readNews, refused, STATUSES, toApprove, hasWorkForChain, toRefine, wrongBack, wrongClose, wrongComment, wrongDelivery, wrongFound, wrongKeptText, wrongNew, wrongOrder, wrongParts, wrongPlace, wrongToKeep, wrongText, wrongToPlan, wrongToRewrite, wrongUpdate, wrongWaits, WEIGHTS, findingsText, isSerious, wrongResult, withAnswer, wrongAnswer } from "./rules.ts";
+import { approvedFeatures, commentsText, explain, fill, FOR_LATER, hasQuestion, isAnswered, LABELS, line, list, type News, outsiderNote, PLACES_TO_PROPOSE, proposalText, readNews, refused, STATUSES, toApprove, hasWorkForChain, toRefine, wrongBack, wrongClose, wrongDelivery, wrongFound, wrongKeptText, wrongNew, wrongOrder, wrongParts, wrongPlace, wrongReply, wrongToKeep, wrongText, wrongToPlan, wrongToRewrite, wrongUpdate, wrongWaits, WEIGHTS, findingsText, isSerious, wrongResult, withAnswer, wrongAnswer } from "./rules.ts";
+import { built, goesOn, wrongComment } from "./steps.ts";
 import { readComments, rewrite, takeComments, toRefineFor, toSort } from "./comments.ts";
 import { mistakesOf, mistakeText, readPitfalls, wrongLesson } from "./lessons.ts";
 import { wrongTools, readNamedProfile } from "./profiles.ts";
@@ -108,8 +109,8 @@ function resultTool(pi: ExtensionAPI, number: number): void {
 		async execute(id, { found, parts }, _signal, _onUpdate, ctx) {
 			refuse(wrongResult(pullRequestTemplate(), found, parts, [...readPitfalls(root).keys()]));
 			const result = found.some(isSerious) ? undefined : parts;
-			const last = result ? fill(pullRequestTemplate(), [...result, { part: "Tickets", text: `#${number}` }]) : findingsText(found);
-			await report(number, { found, result, last });
+			const said = result ? fill(pullRequestTemplate(), [...result, { part: "Tickets", text: `#${number}` }]) : findingsText(found);
+			saveProgress(number, { found, result, said });
 			addFindings(progressLog, number, ownProfile(), messageOfCall(ctx, id), found);
 			return answer(`The result of #${number} is saved.`);
 		},
@@ -125,7 +126,7 @@ function questionTool(pi: ExtensionAPI, number: number): void {
 		parameters: Type.Object({ question: Type.String() }),
 		async execute(id, { question }, _signal, _onUpdate, ctx) {
 			refuse(wrongUpdate(question));
-			await report(number, { question: question.trim() });
+			saveProgress(number, { question: question.trim() });
 			// A ticket that is not clear is a mistake of the refiner.
 			addFindings(progressLog, number, ownProfile(), messageOfCall(ctx, id), [{ wrong: question.trim(), pitfall: "new", skill: "write-tickets" }]);
 			return { ...answer("The question goes to the user. Stop now."), terminate: true };
@@ -141,9 +142,9 @@ function updateTool(pi: ExtensionAPI, number: number): void {
 		promptSnippet: "Tell how it goes with your ticket",
 		parameters: Type.Object({ text: Type.String() }),
 		async execute(_id, { text }) {
-			refuse(wrongUpdate(text));
-			await report(number, { last: text.trim() });
-			return answer(`Posted on #${number}.`);
+			refuse(wrongUpdate(text) ?? wrongComment(built(text.trim(), sessions({ build: progressOf(number).build }))));
+			saveProgress(number, { last: text.trim() });
+			return answer(`The update of #${number} is saved.`);
 		},
 	});
 }
@@ -258,7 +259,7 @@ function refiningTools(pi: ExtensionAPI): void {
 	pi.registerTool({
 		name: "ticket_text",
 		label: "Change the text of a ticket",
-		description: "Change only the text of a ticket, such as for a comment of the user. text replaces all of it, so keep what does not change, with the headings when it has them. The column stays, but what is in Approved goes back to Refined. A ticket in Building or Testing keeps its text.",
+		description: "Change only the text of a ticket, such as for a comment of the user. text replaces all of it, so keep what does not change, with the headings when it has them. The column stays, but what is in Approved goes back to Refined. A ticket in Building, Checking, Review or Stopped keeps its text.",
 		promptSnippet: "Change only the text of a ticket",
 		parameters: Type.Object({ number: Type.Integer(), text: Type.String() }),
 		async execute(_id, { number, text }) {
@@ -278,7 +279,7 @@ function refiningTools(pi: ExtensionAPI): void {
 		promptSnippet: "Answer the user under a ticket",
 		parameters: Type.Object({ number: Type.Integer(), text: Type.String() }),
 		async execute(_id, { number, text }) {
-			refuse(wrongComment(text));
+			refuse(wrongReply(text));
 			await checkAccount();
 			await say(number, ownProfile(), text);
 			return answer(`Your answer is under #${number}.`);
@@ -380,10 +381,12 @@ function goOnTool(pi: ExtensionAPI): void {
 		parameters: Type.Object({ number: Type.Integer(), answer: Type.String() }),
 		async execute(_id, { number, answer: said }) {
 			const ticket = await readTicket(number);
-			refuse(wrongAnswer(ticket, !!progressOf(number).problem, said));
+			const step = goesOn(said, sessions(progressOf(number)));
+			refuse(wrongAnswer(ticket, !!progressOf(number).problem, said) ?? wrongComment(step));
 			await checkAccount();
 			await writeBody(number, withAnswer(ticket.body, said));
 			await move(number, "Approved");
+			await addComment(number, step);
 			return answer(`The answer is in #${number}, the work goes on by itself.`);
 		},
 	});
@@ -496,7 +499,12 @@ function deliverTool(pi: ExtensionAPI): void {
 		async execute(_id, { number }) {
 			refuse(wrongDelivery(number, await openTickets()));
 			await checkAccount();
-			await report(number, { deliver: true, problem: undefined });
+			const progress = progressOf(number);
+			if (progress.problem) {
+				await moveFeature(number, "Building");
+				await addComment(number, goesOn("The pull request is tried again.", sessions(progress)));
+			}
+			saveProgress(number, { deliver: true, problem: undefined });
 			return answer(`The review of #${number} starts by itself, then its pull request opens.`);
 		},
 	});
@@ -640,7 +648,10 @@ function messages(pi: ExtensionAPI): void {
 			if (changeQueue(queueFile, (queue) => startKeeping(queue, all, keeperLimits(root), when))) start("keep");
 			for (const number of toApprove(all)) await move(number, "Approved");
 			// The feature leaves Approved, so what is refined later is not approved with it.
-			for (const number of approvedFeatures(all)) await move(number, "Building");
+			for (const number of approvedFeatures(all)) {
+				await move(number, "Building");
+				if (progressOf(number).problem) saveProgress(number, { problem: undefined });
+			}
 			if (isTaken(lock)) return;
 			if (!hasWorkForChain(tickets, all, project.agent)) return;
 			await checkAccount();
@@ -668,7 +679,7 @@ function messages(pi: ExtensionAPI): void {
 						last = error.message;
 					});
 		};
-		const lookAtBoard = tellProblem(() => look().finally(offerNext));
+		const lookAtBoard = tellProblem(() => look().finally(offerNext).then(moveRefused));
 		const lookAtComments = tellProblem(lookForComments);
 		const lookAgain = () => {
 			lookAtBoard();

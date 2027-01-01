@@ -31,10 +31,10 @@ export const newLoop = (): Loop => ({ failed: 0, found: [], open: [] });
 const FAILED_FOR_HARDER = 2;
 const FAILED_FOR_CHOICE = 3;
 
-type Steps = { build(): Promise<void>; review(): Promise<Finding[]>; save(): Promise<void> };
+type Steps = { build(): Promise<void>; review(): Promise<Finding[]>; reviewed(found: Finding[]): Promise<void>; save(): Promise<void> };
 
 /** Reviews what CI said is green, and builds when there is something to build. "ci": CI has to answer first. "choose": only the user can say how it goes on. */
-export async function buildAndReview(loop: Loop, { build, review, save }: Steps): Promise<"ci" | "good" | "choose"> {
+export async function buildAndReview(loop: Loop, { build, review, reviewed, save }: Steps): Promise<"ci" | "good" | "choose"> {
 	if (loop.atReview) {
 		const found = await review();
 		loop.atReview = false;
@@ -42,6 +42,7 @@ export async function buildAndReview(loop: Loop, { build, review, save }: Steps)
 		loop.open = found.filter(isSerious);
 		loop.failed = loop.open.length ? loop.failed + 1 : 0;
 		if (loop.failed === FAILED_FOR_HARDER) loop.harder = true;
+		await reviewed(found);
 		await save();
 		if (!loop.open.length) return "good";
 		if (loop.failed >= FAILED_FOR_CHOICE) return "choose";

@@ -168,7 +168,7 @@ function isSolved({ kind, tickets, comment }: Item, all: Ticket[], hasProblem: (
 		// A builder stops to ask, a refiner asks in the text of a refined ticket.
 		if (kind === "stopped" || kind === "question") return hasProblem(number);
 		if (kind === "refining" || kind === "approve") return status === "Refined";
-		if (kind === "test") return status === "Testing";
+		if (kind === "test") return status === "Review";
 		if (kind === "proposal") return isForLater({ status });
 		return true;
 	};
