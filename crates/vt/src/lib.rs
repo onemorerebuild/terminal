@@ -71,6 +71,17 @@ pub struct Theme {
 
 const USE_DEFAULT_CURSOR: &[u8] = b"\x1b[0 q";
 
+/// No page of history in libghostty is larger than this.
+const PAGE_BYTES: usize = 512 * 1024;
+
+/// libghostty removes history in whole pages, until it is within the limit.
+/// A page more than asked keeps at least the asked lines.
+fn line_limit(lines: usize, columns: u16) -> usize {
+    // A line takes 8 bytes, and 8 for each cell.
+    let page_lines = PAGE_BYTES / (8 * (usize::from(columns) + 1));
+    lines.saturating_add(page_lines)
+}
+
 struct Effects {
     replies: Sender<Vec<u8>>,
     clipboard: async_channel::Sender<ClipboardRequest>,
@@ -145,9 +156,11 @@ impl Vt {
             palette.set(PaletteIndex(index), color_from_u32(color));
         }
         // Without this only 10,000 bytes are kept, however many lines are asked for.
+        // A line limit of 0 still keeps a page, only 0 bytes keep nothing.
+        let max_bytes = if scrollback.lines == 0 { 0 } else { usize::MAX };
         terminal
-            .set_scrollback_max_bytes(Some(usize::MAX))?
-            .set_scrollback_max_lines(Some(scrollback.lines))?;
+            .set_scrollback_max_bytes(Some(max_bytes))?
+            .set_scrollback_max_lines(Some(line_limit(scrollback.lines, columns)))?;
         terminal
             .set_default_color_palette(Some(palette))?
             .set_default_fg_color(Some(color_from_u32(theme.foreground)))?
@@ -197,7 +210,17 @@ impl Vt {
     }
 
     pub fn resize(&mut self, rows: u16, columns: u16) -> Result<()> {
-        self.terminal.resize(columns, rows, 0, 0)
+        // Narrower pages hold more lines: the limit has to fit both widths while resizing.
+        let narrowest = columns.min(self.terminal.cols()?);
+        self.limit_lines(narrowest)?;
+        self.terminal.resize(columns, rows, 0, 0)?;
+        self.limit_lines(columns)
+    }
+
+    fn limit_lines(&mut self, columns: u16) -> Result<()> {
+        let limit = line_limit(self.scrollback.lines, columns);
+        self.terminal.set_scrollback_max_lines(Some(limit))?;
+        Ok(())
     }
 }
 

@@ -83,7 +83,7 @@ The history is the output that has left the screen.
 
 | Setting | What it does | You can fill in | Default |
 |---|---|---|---|
-| `lines` | About how many lines of history are kept. It can be some hundred lines more or less, and `0` still keeps some | A whole number, 0 or more | `10000` |
+| `lines` | How many lines of history are kept, at least. It can be some hundred lines more, and some thousand in a very narrow window. With `0` there is no history | A whole number, 0 or more | `10000` |
 | `wheel_lines` | How many lines one notch of the wheel scrolls. A touchpad follows your fingers instead, and a program that uses the mouse decides for itself | A whole number from 0 to 65535 (0: the wheel does not scroll) | `3` |
 | `bottom_on_typing` | Typing or pasting goes back to the newest line | `true`, `false` | `true` |
 | `bottom_on_output` | New output goes back to the newest line | `true`, `false` | `false` |
