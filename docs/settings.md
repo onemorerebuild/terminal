@@ -159,7 +159,7 @@ A shortcut is a list of keys, and each of them works. `[]` turns it off. A key i
 
 | Setting | What it does | You can fill in | Default |
 |---|---|---|---|
-| `ignore_case` | Capital and small letters count as the same. Only from a to z: `É` and `é` stay different | `true`, `false` | `true` |
+| `ignore_case` | Capital and small letters count as the same, in every alphabet that has both | `true`, `false` | `true` |
 | `bottom_on_close` | Closing the search goes to the newest line | `true`, `false` (stay where you are) | `true` |
 
 ## `[notifications]`

@@ -5,6 +5,7 @@ on:
     branches: [main, "ticket/**"]
   pull_request:
     branches: [main]
+  merge_group:
 
 permissions:
   contents: read
@@ -25,12 +26,13 @@ jobs:
           # To see where the branch left main
           fetch-depth: 0
 
+      # The merge queue always runs the full test.
       # Nothing is tested when a pull request has all of main, and its commit was green at the push of its branch.
       # Only the ticket tools are tested when every changed file is in .pi or is a document.
       # A test of Rust reads docs/settings.md.
       - name: Look what to test
         id: look
-        if: github.ref != 'refs/heads/main' && !endsWith(github.ref, '-start')
+        if: github.event_name != 'merge_group' && github.ref != 'refs/heads/main' && !endsWith(github.ref, '-start')
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}

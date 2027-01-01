@@ -6,7 +6,7 @@ import * as os from "node:os";
 import * as path from "node:path";
 import { describe, test, type TestContext } from "node:test";
 import { stopCommands, stopped } from "./commands.ts";
-import { playBoard, startsRun, type Played } from "./chain-in-test.ts";
+import { playBoard, startsRun, stepsThatRun, type Played } from "./chain-in-test.ts";
 import { columnNow, moveAgain, moveOrLater, type Board, type Refused } from "./columns.ts";
 import { changedBy, featureTree, keep, putIn, startOfTicket, takeOut, wrongWork } from "./branches.ts";
 import { command } from "./github.ts";
@@ -2241,6 +2241,28 @@ test("test.yml starts each run that is waited for", () => {
 	assert.equal(startsRun("push", "feature/10-splits"), false);
 });
 
+const LOOK = "Look what to test";
+const TOOLS = "Test the ticket tools";
+const FULL = "devenv test";
+const testsOf = (event: string, ref: string, tests: "" | "tools" | "none") => stepsThatRun(event, ref, tests).filter((step) => [LOOK, TOOLS, FULL].includes(step));
+
+test("the merge queue always gets the full test", () => {
+	const workflow = fs.readFileSync(path.resolve(import.meta.dirname, "../../../.github/workflows/test.yml"), "utf8");
+	assert.match(workflow, /^  merge_group:$/m);
+	assert.doesNotMatch(workflow, /^    if:/m);
+	for (const tests of ["", "tools", "none"] as const) assert.deepEqual(testsOf("merge_group", "refs/heads/gh-readonly-queue/main/pr-1-abc", tests), [FULL]);
+});
+
+test("a push of a ticket and a pull request are tested for what they changed", () => {
+	for (const [event, ref] of [["push", "refs/heads/ticket/1-a"], ["pull_request", "refs/pull/1/merge"]]) {
+		assert.deepEqual(testsOf(event, ref, ""), [LOOK, FULL]);
+		assert.deepEqual(testsOf(event, ref, "tools"), [LOOK, TOOLS]);
+		assert.deepEqual(testsOf(event, ref, "none"), [LOOK]);
+	}
+	assert.deepEqual(testsOf("push", "refs/heads/ticket/1-a-start", "tools"), [FULL]);
+	assert.deepEqual(testsOf("push", "refs/heads/main", "tools"), []);
+});
+
 const ciOf = (conclusion: string, log = "", attempt = 1, status = "completed") => ({
 	runOf: async () => ({ databaseId: 7, status, conclusion, attempt }),
 	logOf: async () => log,
@@ -3286,4 +3308,56 @@ describe("a pull request that collides with main", { concurrency: true }, () => 
 			assert.ok(!(await board.branchesOnOrigin()).includes("ticket/feature-10-work-10"));
 			assert.equal(board.columnOf(10), "Review");
 		});
+});
+
+describe("the whole way from approved to main", { concurrency: true }, () => {
+	/** The user merges the pull request of `number`, and what is merged is tidied up. */
+	async function mergeAndTidy(board: Awaited<ReturnType<typeof playBoard>>, number: number) {
+		await board.merge(number);
+		await board.ask("tidy()");
+	}
+	const onMain = (board: Awaited<ReturnType<typeof playBoard>>, file: string) => board.git("show", `origin/main:${file}`);
+	const bothInToolFiles = /export const work1 = 1;\nexport const work2 = 2;|export const work2 = 2;\nexport const work1 = 1;/;
+
+	test("for a ticket without a feature", async (context) => {
+		const board = await playBoard(newFolder(context), [played(1)], { 1: "Approved" }, STATUSES);
+		await assert.rejects(board.git("commit", "-q", "--allow-empty", "-m", "wrong"), /is refused/);
+		await board.run();
+		await mergeAndTidy(board, 1);
+		assert.equal(board.columnOf(1), "Done");
+		assert.equal(await onMain(board, "work-1"), "more");
+		assert.equal(await board.git("log", "-1", "--format=%G?", "origin/main"), "N");
+	});
+
+	test("for a feature", async (context) => {
+		const issues = [played(10, { isFeature: true }), played(1, { feature: 10 }), played(2, { feature: 10, waitsFor: [1] })];
+		const board = await playBoard(newFolder(context), issues, { 10: "Building", 1: "Approved", 2: "Approved" }, STATUSES);
+		await board.run();
+		await mergeAndTidy(board, 10);
+		assert.deepEqual([10, 1, 2].map(board.columnOf), ["Done", "Done", "Done"]);
+		for (const file of ["work-1", "work-2"]) assert.equal(await onMain(board, file), "more");
+	});
+
+	test("for two tickets of a feature that collide in the files of the ticket tools", async (context) => {
+		const issues = [played(10, { isFeature: true }), played(1, { feature: 10 }), played(2, { feature: 10 })];
+		const script = { "build-1": ["tools"], "build-2": ["tools"] };
+		const board = await playBoard(newFolder(context), issues, { 10: "Building", 1: "Approved", 2: "Approved" }, STATUSES, script);
+		await board.run();
+		await mergeAndTidy(board, 10);
+		assert.deepEqual([10, 1, 2].map(board.columnOf), ["Done", "Done", "Done"]);
+		assert.match(await onMain(board, ".pi/extensions/tickets/rules.ts"), bothInToolFiles);
+	});
+
+	test("for a feature that collides with a ticket that was merged while it was built", async (context) => {
+		const issues = [played(10, { isFeature: true }), played(1, { feature: 10 }), played(2)];
+		const script = { "build-1": ["asks", "tools"], "build-2": ["tools"] };
+		const board = await playBoard(newFolder(context), issues, { 10: "Building", 1: "Approved", 2: "Approved" }, STATUSES, script);
+		await board.run();
+		await mergeAndTidy(board, 2);
+		board.drag(1, "Approved");
+		await board.run();
+		await mergeAndTidy(board, 10);
+		assert.deepEqual([10, 1, 2].map(board.columnOf), ["Done", "Done", "Done"]);
+		assert.match(await onMain(board, ".pi/extensions/tickets/rules.ts"), bothInToolFiles);
+	});
 });
