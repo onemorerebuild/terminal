@@ -23,7 +23,7 @@ import { changeQueue, finish, isForBrief, offer, passedOver, put, putRefused, qu
 import { addAgain, addRefiner, changeRefiner, endRefiner, hasTurn, startRound, type Refiner } from "./refiners.ts";
 import { keepBusy, oneAtATime, runRound, startAgainOnce } from "./schedule.ts";
 import { logNewPart, messageWithCall, startAfter, type Entry, type Followed } from "./session-log.ts";
-import { agentsAtOnce, briefWords, difficultyModels, difficultyNames, featureTemplate, logModel, longestMinutes, pullRequestTemplate, redBeforeNewBuilder, ticketTemplate, oneHigher } from "./templates.ts";
+import { briefWords, difficultyModels, difficultyNames, featureTemplate, logModel, longestMinutes, pullRequestTemplate, redBeforeNewBuilder, ticketTemplate, tooMuch, oneHigher } from "./templates.ts";
 import { comeBack, lessonsText, mistakesOf, readPitfalls, unusedRules, wrongLesson } from "./lessons.ts";
 import { noteUnreliable, type Bug } from "./unreliable.ts";
 import { answerOfChecks, type Check, runsOf } from "./pull-request.ts";
@@ -2428,9 +2428,9 @@ test("a ticket that stopped during the review goes on with the review", async ()
 });
 
 // The played ways bring their own, so only this sees that ours can not be read.
-test("the settings have a number for how much runs at once, for how long, and how long a brief is", () => {
-	const numbers = { agentsAtOnce: agentsAtOnce(project), redBeforeNewBuilder: redBeforeNewBuilder(project), briefWords: briefWords(project), ...longestMinutes(project) };
-	for (const name of ["agentsAtOnce", "redBeforeNewBuilder", "briefWords", "build", "review", "CI", "refine"] as const) assert.equal(typeof numbers[name], "number", name);
+test("the settings have a number for each limit of the computer, of a step and of a brief", () => {
+	const numbers = { ...tooMuch(project), redBeforeNewBuilder: redBeforeNewBuilder(project), briefWords: briefWords(project), ...longestMinutes(project) };
+	for (const name of ["cpuPercent", "memoryPercent", "redBeforeNewBuilder", "briefWords", "build", "review", "CI", "refine"] as const) assert.equal(typeof numbers[name], "number", name);
 });
 
 test("a harder builder is one difficulty higher, and after the highest it stays there", (context) => {
