@@ -119,6 +119,14 @@ function playGitHub(folder: string, args: string[]): string {
 		const repository = number ? { issue: issueOf(issues.find((issue) => issue.number === number)!) } : { issues: pageOf(query, open.map(issueOf)) };
 		return JSON.stringify({ data: { repository } });
 	}
+	if (command === "issue edit") {
+		const issue = issues.find(({ number }) => number === Number(args[2]))!;
+		const given = (flag: string) => args.flatMap((arg, at) => (arg === flag ? [Number(args[at + 1])] : []));
+		issue.waitsFor = [...(issue.waitsFor ?? []), ...given("--add-blocked-by")].filter((other) => !given("--remove-blocked-by").includes(other));
+		write("issues", JSON.stringify(issues));
+		return "";
+	}
+	if (command === "issue view") return JSON.stringify({ labels: [] });
 	if (command === "issue close") {
 		if (next(`close-${args[2]}`) === "refused") throw new Error("GitHub refuses it");
 		fs.appendFileSync(file("closed"), `${args[2]}\n`);
@@ -292,7 +300,9 @@ export async function playBoard(folder: string, issues: Played[], columns: Recor
 	fs.writeFileSync(path.join(file("origin"), "hooks/post-receive"), `#!/bin/sh\nexec node ${JSON.stringify(import.meta.filename)} push ${JSON.stringify(folder)}\n`, { mode: 0o755 });
 	await command("bash", [path.join(repo, ".pi/extensions/tickets/install-commit-check.sh"), process.execPath], repo);
 	// Node starts for every call of `gh` and every check of a commit, without the cache that doubles the time.
-	const env = { ...process.env, HOME: home, PATH: `${bin}:${process.env.PATH}`, NODE_COMPILE_CACHE: file("compiled") };
+	// It is the window of the user, also when an agent runs the tests.
+	const { TICKET_ROLE: _role, PI_SESSION_ID: _session, ...own } = process.env;
+	const env = { ...own, HOME: home, PATH: `${bin}:${process.env.PATH}`, NODE_COMPILE_CACHE: file("compiled") };
 
 	const scripted = (script: string) => spawn("node", [path.join(repo, ".pi/extensions/tickets", script)], { env });
 	const ended = (script: string) =>
@@ -393,6 +403,21 @@ export async function playBoard(folder: string, issues: Played[], columns: Recor
 			const work = `import * as github from ${github}; console.log(JSON.stringify((await github.${call}) ?? null));`;
 			return JSON.parse((await promisify(execFile)("node", ["--input-type=module", "-e", work], { env })).stdout);
 		},
+		/** An agent with this role calls a tool of the extension. */
+		async tool(role: string, name: string, params: object): Promise<void> {
+			const extension = JSON.stringify(path.join(repo, ".pi/extensions/tickets/index.ts"));
+			const packages = `data:text/javascript,const any = new Proxy(() => any, { get: () => any }); export { any as StringEnum, any as Type, any as SessionManager };`;
+			const work = `
+				import { registerHooks } from "node:module";
+				registerHooks({ resolve: (name, from, next) => (name === "typebox" || name.startsWith("@earendil-works/") ? { url: ${JSON.stringify(packages)}, shortCircuit: true } : next(name, from)) });
+				const tools = new Map();
+				const any = () => {};
+				const { default: start } = await import(${extension});
+				start({ registerTool: (tool) => tools.set(tool.name, tool), on: any, getAllTools: () => [], registerFlag: any, registerCommand: any, registerMessageRenderer: any });
+				await tools.get(${JSON.stringify(name)}).execute("call", ${JSON.stringify(params)}, undefined, undefined, { sessionManager: { getSessionId: () => "${role}-1" } });`;
+			await promisify(execFile)("node", ["--input-type=module", "-e", work], { env: { ...env, TICKET: "", TICKET_ROLE: role } });
+		},
+		waitsOf: (number: number): number[] => (JSON.parse(read("issues")) as Played[]).find((issue) => issue.number === number)!.waitsFor ?? [],
 		drag: (number: number, column: string) => write(`column-${number}`, column),
 		git,
 		/** The user merges the pull request. GitHub makes the merge, so it does not have our signature. */
