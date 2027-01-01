@@ -96,6 +96,11 @@ function playGitHub(folder: string, args: string[]): string {
 	});
 	const command = args.slice(0, 2).join(" ");
 	if (command === "api user") return NAME;
+	const commented = args[1].match(/issues\/(\d+)\/comments$/)?.[1];
+	if (commented) {
+		fs.appendFileSync(file(`comments-${commented}`), `${after("-f").replace("body=", "")}\n`);
+		return "";
+	}
 	if (command === "api graphql") {
 		const query = args.join("\n");
 		if (query.includes('field(name: "Now")') && query.includes("projectV2(")) return JSON.stringify({ data: { organization: { projectV2: { id: "board", field: { id: "now" } } } } });
@@ -207,10 +212,21 @@ async function hangs(folder: string, wasStartedAgain: boolean): Promise<void> {
 }
 
 async function playRound(folder: string, prompt: string): Promise<void> {
-	const { move, refinerFile } = await import("./github.ts");
+	const { move, refinerFile, saveProgress } = await import("./github.ts");
 	await hangs(folder, JSON.parse(fs.readFileSync(refinerFile, "utf8")).triedAgain);
 	if (process.env.TICKET_ROLE === "plan") return;
-	for (const [, number] of prompt.split("Refine all of Next:")[1].matchAll(/#(\d+)/g)) await move(Number(number), "Refined");
+	if (process.env.TICKET_ROLE === "check") {
+		for (const [, number] of prompt.matchAll(/^# Ticket (\d+):/gm)) {
+			const point = inFolder(folder).next(`check-${number}`);
+			if (point === "stops") process.exit(1);
+			saveProgress(Number(number), { points: point ? [point] : [] });
+		}
+		return;
+	}
+	const [, toRefine] = prompt.split("Refine all of Next:");
+	// Else it gets back what the checker found.
+	if (toRefine) for (const [, number] of toRefine.matchAll(/#(\d+)/g)) await move(Number(number), "Refined");
+	else inFolder(folder).write("repair", prompt);
 }
 
 async function playAgent(folder: string, prompt: string): Promise<void> {
@@ -243,7 +259,7 @@ async function playAgent(folder: string, prompt: string): Promise<void> {
 	saveProgress(number, { found: does === "high" ? [serious] : [], result, said: "Read." });
 }
 
-/** `script` says what CI, GitHub and the agents do, a line for each time: `ci-1`, `build-1`, `review-1`, `close-1`. */
+/** `script` says what CI, GitHub and the agents do, a line for each time: `ci-1`, `build-1`, `review-1`, `check-1`, `close-1`. */
 export async function playBoard(folder: string, issues: Played[], columns: Record<number, string>, names: readonly string[], script: Record<string, string[]> = {}) {
 	const { file, read, write } = inFolder(folder);
 	const { command, isAlive } = await import("./github.ts");
@@ -391,6 +407,10 @@ export async function playBoard(folder: string, issues: Played[], columns: Recor
 			write("pr-to-main", JSON.stringify([{ ...request, state: "MERGED", headRefOid: head }, ...before]));
 		},
 		columnOf: (number: number) => read(`column-${number}`),
+		/** What is written under a ticket. */
+		commentsOf: (number: number) => read(`comments-${number}`),
+		/** What the refiner got back from the checker the last time. */
+		repair: () => read("repair"),
 		/** Each time a line of the board was written, as `number: line`. */
 		writtenLines: () => read("lines").split("\n").filter(Boolean),
 		closed: () => read("closed").split("\n").filter(Boolean).map(Number),

@@ -24,6 +24,7 @@
 		"build": "builder",
 		"review": "reviewer",
 		"refine": "refiner",
+		"check": "checker",
 		"plan": "planner"
 	}
 }
