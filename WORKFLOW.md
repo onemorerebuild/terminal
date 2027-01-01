@@ -19,10 +19,11 @@ A ticket moves when the step starts. When GitHub refuses that, the work goes on,
 
 ## Workflows of the project
 
-The board does some things by itself. These switches are set in the browser: the [board](https://github.com/orgs/onemorerebuild/projects/1), the menu with the three dots, Workflows.
+The board does some things by itself. These switches are set in the browser: the [board](https://github.com/orgs/onemorerebuild/projects/1), the menu with the three dots, Workflows. These are the ones we know of, the page can have more.
 
 | Workflow | Switch | Why |
 |---|---|---|
+| Item closed | on, sets Done | A closed issue goes to Done |
 | Auto-close issue | on, for the status Done | Dragging a ticket to Done closes its issue |
 | Auto-add to project | on, for the repository `terminal`, only issues | Every new issue comes on the board. One from someone else has no column, and is in "No Status" |
 | Item added to project | off | It gives each new card a column, and could do that after our tools already chose one |
