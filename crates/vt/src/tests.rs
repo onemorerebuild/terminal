@@ -1555,3 +1555,71 @@ fn other_spelling_in_old_output_is_scrolled_to() {
 
     assert_eq!(marks(&mut vt, 1), ["cccc.."]);
 }
+
+fn keeping(lines: usize, columns: u16) -> Vt {
+    let scrollback = Scrollback {
+        lines,
+        ..SCROLLBACK
+    };
+    Vt::new(
+        30,
+        columns,
+        THEME,
+        scrollback,
+        channel().0,
+        no_clipboard(),
+        no_alerts(),
+    )
+    .unwrap()
+}
+
+fn history(vt: &Vt) -> usize {
+    vt.terminal.scrollback_rows().unwrap()
+}
+
+#[test]
+fn no_lines_keep_no_history() {
+    let mut vt = keeping(0, 100);
+
+    vt.write("line\r\n".repeat(30_000).as_bytes());
+    assert_eq!(history(&vt), 0);
+
+    vt.resize(10, 40).unwrap();
+    assert_eq!(history(&vt), 0);
+}
+
+#[test]
+fn at_least_the_asked_lines_are_kept() {
+    for columns in [10, 100, 500] {
+        for lines in [1, 1000, 10_000] {
+            let mut vt = keeping(lines, columns);
+
+            vt.write("line\r\n".repeat(30_000).as_bytes());
+
+            let kept = history(&vt);
+            let a_little_more = 65_536 / usize::from(columns);
+            assert!(
+                (lines..=lines + a_little_more).contains(&kept),
+                "{kept} lines kept of {lines} at {columns} columns"
+            );
+        }
+    }
+}
+
+#[test]
+fn at_least_the_asked_lines_are_kept_after_a_change_of_width() {
+    for (before, after) in [(100, 10), (10, 100)] {
+        let mut vt = keeping(10_000, before);
+        vt.write("line\r\n".repeat(30_000).as_bytes());
+
+        vt.resize(30, after).unwrap();
+        assert!(history(&vt) >= 10_000, "{} after the resize", history(&vt));
+
+        vt.write("line\r\n".repeat(30_000).as_bytes());
+        let kept = history(&vt);
+        assert!(
+            (10_000..=10_000 + 65_536 / usize::from(after)).contains(&kept),
+            "{kept} lines kept after going from {before} to {after} columns"
+        );
+    }
+}
