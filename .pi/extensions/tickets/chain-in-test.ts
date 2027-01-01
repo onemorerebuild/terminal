@@ -6,8 +6,8 @@ import { promisify } from "node:util";
 
 const EMAIL = "after@thelastrebuild.net";
 const NAME = "AfterTheLastRebuild";
-/** A way that takes longer waits for something that does not come. */
-const SECONDS_FOR_A_WAY = 30;
+/** Without a next step in this time it waits for something that does not come. The whole way takes longer on a slow computer. */
+const SECONDS_FOR_A_STEP = 30;
 const TOOL_FILE = ".pi/extensions/tickets/rules.ts";
 
 export type Played = { number: number; title: string; body: string; feature?: number; isFeature?: boolean; type?: string; waitsFor?: number[] };
@@ -230,7 +230,6 @@ export async function playBoard(folder: string, issues: Played[], columns: Recor
 	await git("push", "-q", "origin", "main");
 	fs.writeFileSync(path.join(file("origin"), "hooks/post-receive"), `#!/bin/sh\nexec node ${JSON.stringify(import.meta.filename)} push ${JSON.stringify(folder)}\n`, { mode: 0o755 });
 	await command("bash", [path.join(repo, ".pi/extensions/tickets/install-commit-check.sh"), process.execPath], repo);
-	const until = Date.now() + SECONDS_FOR_A_WAY * 1000;
 	// Node starts for every call of `gh` and every check of a commit, without the cache that doubles the time.
 	const env = { ...process.env, HOME: home, PATH: `${bin}:${process.env.PATH}`, NODE_COMPILE_CACHE: file("compiled") };
 
@@ -243,6 +242,13 @@ export async function playBoard(folder: string, issues: Played[], columns: Recor
 			child.on("exit", (code) => (code ? failed(new Error(`${script} stopped with ${code}\n${said}`)) : done()));
 		});
 
+	/** Counts from now, or from the last step after that. */
+	const watchSteps = () => {
+		const start = Date.now();
+		const lastStep = () => fs.statSync(file("step"), { throwIfNoEntry: false })?.mtimeMs ?? 0;
+		return () => Date.now() - Math.max(start, lastStep()) >= SECONDS_FOR_A_STEP * 1000;
+	};
+
 	return {
 		/** A script leaves what it knows here: `building`, `chain.log` or the progress of a ticket, `1.json`. */
 		logged: (name: string) => (fs.existsSync(path.join(logs, name)) ? fs.readFileSync(path.join(logs, name), "utf8") : ""),
@@ -253,8 +259,9 @@ export async function playBoard(folder: string, issues: Played[], columns: Recor
 			let said = "";
 			for (const stream of [chain.stdout, chain.stderr]) stream.on("data", (text) => (said += text));
 			const ended = new Promise((done) => chain.on("exit", done));
+			const standsStill = watchSteps();
 			while (!isThere()) {
-				if (chain.exitCode !== null || Date.now() >= until) {
+				if (chain.exitCode !== null || standsStill()) {
 					chain.kill();
 					throw new Error(`The chain did not get there, at: ${read("step")}\n${said}`);
 				}
@@ -316,12 +323,13 @@ export async function playBoard(folder: string, issues: Played[], columns: Recor
 			const lock = path.join(logs, "building");
 			const exited = { now: false };
 			ended.then(() => (exited.now = true));
+			const standsStill = watchSteps();
 			while (!fs.existsSync(lock) && !exited.now) await new Promise((done) => setTimeout(done, 5));
-			while (fs.existsSync(lock) && !exited.now && Date.now() < until) await new Promise((done) => setTimeout(done, 20));
+			while (fs.existsSync(lock) && !exited.now && !standsStill()) await new Promise((done) => setTimeout(done, 20));
 			const hangs = fs.existsSync(lock) && !exited.now;
 			chain.kill();
 			await ended;
-			if (hangs) throw new Error(`The way hangs after ${SECONDS_FOR_A_WAY} seconds, at: ${read("step")}\n${said}`);
+			if (hangs) throw new Error(`The way hangs, ${SECONDS_FOR_A_STEP} seconds without a step, at: ${read("step")}\n${said}`);
 			return said;
 		},
 	};
