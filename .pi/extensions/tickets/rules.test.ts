@@ -22,7 +22,7 @@ import { agentArgs, BUILD_PROMPT, readNamedProfile, readProfile, toolProblemIn, 
 import { addAgain, changeQueue, finish, offer, passedOver, put, putRefused, questionAnswered, readQueue, rememberLookedAt, settle, startKeeping, startRound, takeFirst, withTickets, type Moment, type Queue } from "./queue.ts";
 import { keepBusy, oneAtATime, runRound, startAgainOnce } from "./schedule.ts";
 import { logNewPart, messageWithCall, startAfter, type Entry, type Followed } from "./session-log.ts";
-import { difficultyModels, difficultyNames, featureTemplate, logModel, pullRequestTemplate, ticketTemplate, oneHigher } from "./templates.ts";
+import { agentsAtOnce, difficultyModels, difficultyNames, featureTemplate, logModel, longestMinutes, pullRequestTemplate, redBeforeNewBuilder, ticketTemplate, oneHigher } from "./templates.ts";
 import { comeBack, lessonsText, mistakesOf, readPitfalls, unusedRules, wrongLesson } from "./lessons.ts";
 import { noteUnreliable, type Bug } from "./unreliable.ts";
 import { standstills, standstillText, toTell, type Facts, type Running, type Seen } from "./standstill.ts";
@@ -829,7 +829,7 @@ function startedHost(argv: string[]) {
 		setModel: async (model: string) => !!(seen.model = model),
 		setThinkingLevel: (level: string) => (seen.model += `:${level}`),
 	};
-	startHost(pi as any, { ...readNamedProfile(root, "host"), model: "some/model:low" }, argv, () => (seen.added = true));
+	startHost(pi as any, readNamedProfile(root, "host"), argv, () => (seen.added = true));
 	return seen;
 }
 
@@ -856,7 +856,9 @@ test("the host starts with the model of its profile, a session that goes on keep
 	await host.on.get("session_start")!({}, sessionWith("message"));
 	assert.equal(host.model, "of the user");
 	await host.on.get("session_start")!({}, sessionWith("model_change"));
-	assert.equal(host.model, "some/model:low");
+	const { model } = readNamedProfile(path.resolve(import.meta.dirname, "../../.."), "host");
+	assert.match(model!, /^[^/]+\/.+:\w+$/);
+	assert.equal(host.model, model);
 });
 
 test("with --plain the tools and the model of the user stay, and nothing takes from the queue", () => {
@@ -2203,6 +2205,12 @@ test("after the user chose it goes on with the same builder, and stops again whe
 
 test("a ticket that stopped during the review goes on with the review", async () => {
 	assert.deepEqual((await looped([[]], { ...newLoop(), atReview: true })).steps, ["review"]);
+});
+
+// The played ways bring their own, so only this sees that ours can not be read.
+test("the settings have a number for how much runs at once and for how long", () => {
+	const numbers = { agentsAtOnce: agentsAtOnce(project), redBeforeNewBuilder: redBeforeNewBuilder(project), ...longestMinutes(project) };
+	for (const name of ["agentsAtOnce", "redBeforeNewBuilder", "build", "review", "CI", "refine"] as const) assert.equal(typeof numbers[name], "number", name);
 });
 
 test("a harder builder is one difficulty higher, and after the highest it stays there", (context) => {
