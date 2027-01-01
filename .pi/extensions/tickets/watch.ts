@@ -1,13 +1,14 @@
 // One look for what stands still, which it lets go on once, and for the lines of the board. Without a model. Runs on its own, a window of pi starts it every minute.
 import * as fs from "node:fs";
 import * as path from "node:path";
-import { checkAccount, checksOf, isAlive, isTaken, lock, logs, move, openTickets, progressOf, project, pullRequestFile, queueFile, refineLock, refinerFile, root, runOf, saidLog, saveProgress, startScript, startStep, stopRun, take, tell, waitingTickets, watchLock, withToMain, writeLines } from "./github.ts";
+import { checkAccount, checksOf, isAlive, isTaken, lock, logs, move, openTickets, progressOf, project, pullRequestFile, queueFile, root, runOf, saidLog, saveProgress, startScript, startStep, stopRun, take, tell, waitingTickets, watchLock, withToMain, writeLines } from "./github.ts";
 import { changedLines, type LineFacts } from "./board-line.ts";
 import { triedAgain, wentOnByItself } from "./progress.ts";
 import { BRANCH, readPullRequest, runsOf, withStopped } from "./pull-request.ts";
-import { readQueue } from "./queue.ts";
+import { changeQueue, readQueue } from "./queue.ts";
+import { giveRound, refinerOf } from "./refiners.ts";
 import { overTimeText, type Said, type Seen, type Standstill, standstills, standstillText, type TimedStep, toTell } from "./standstill.ts";
-import { agentsAtOnce, longestMinutes, refineAfterMinutes } from "./templates.ts";
+import { longestMinutes } from "./templates.ts";
 
 const LAST_LINES = 10;
 const LINE_CHARACTERS = 300;
@@ -20,8 +21,11 @@ const writtenAt = (file: string) => fs.statSync(file, { throwIfNoEntry: false })
 const newestRound = () => fs.readdirSync(logs).filter((name) => /^refine-\d+\.log$/.test(name)).sort().at(-1) ?? "refine.log";
 
 /** The log of the agent that is too long at it, else the one of the script. */
-function logOf({ tickets: [number], step, why }: Standstill): string {
-	if (step === "refine") return newestRound();
+function logOf({ tickets: [number], step, why, since }: Standstill): string {
+	if (step === "refine") {
+		const log = why === "over time" && readQueue(queueFile).refiners.find((refiner) => refiner.since === since)?.log;
+		return log ? `${log}.log` : newestRound();
+	}
 	if (why === "over time" && (step === "build" || step === "review")) return `${progressOf(number)[step]}.log`;
 	// What waits for CI without this waits for the checks of the pull request.
 	if (why === "over time" && step === "CI" && !progressOf(number).ci) return "to-main.log";
@@ -44,8 +48,13 @@ async function stepAgain(number: number, step: TimedStep, status: string): Promi
 }
 
 async function refineAgain(numbers: number[]): Promise<boolean> {
-	startScript("refine", numbers);
-	for (const number of numbers) await triedAgain(number, "refine", startedAgain("refine"));
+	const left = changeQueue(queueFile, (queue) => {
+		// A window can have given them meanwhile.
+		const free = numbers.filter((number) => !refinerOf(queue, number, isAlive));
+		if (free.length) giveRound(queue, free, isAlive, (tickets) => startScript("refine", tickets).pid!);
+		return free;
+	});
+	for (const number of left) await triedAgain(number, "refine", startedAgain("refine"));
 	return true;
 }
 
@@ -93,18 +102,14 @@ async function look(): Promise<void> {
 		tickets,
 		waiting,
 		us: project.agent,
-		atOnce: agentsAtOnce(root),
 		progressOf,
 		writtenAt: (number) => writtenAt(path.join(logs, `${number}.json`)) ?? 0,
 		isAlive,
 		chainRuns: isTaken(lock),
-		refiningSince: isTaken(refineLock) ? writtenAt(refineLock) : undefined,
-		refiner: fs.existsSync(refinerFile) ? JSON.parse(read(refinerFile)) : undefined,
 		queue: readQueue(queueFile),
 		pullRequest: readPullRequest(pullRequestFile),
 		said,
 		longestMinutes: longestMinutes(root),
-		refineAfterMinutes: refineAfterMinutes(root),
 		now: Date.now(),
 	};
 	const before: Seen = JSON.parse(read(seenFile) || "{}");

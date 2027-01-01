@@ -24,6 +24,8 @@ devenv shell -- node --test --test-name-pattern="refused" .pi/extensions/tickets
 
 Test what the ticket touches. `devenv test` is only run when you are asked to. With a name filter, read the count: a filter that matches nothing is green with `0 passed`.
 
+**A test of the whole way** is `tests/real_terminal`, and every test of the ticket tools that uses `playBoard`. Only one process at a time runs those on this computer: the next one waits for its turn by itself. So the full `rules.test.ts` can stand still for a while. Run only your unit tests with a name filter, and start the full run in the background (`> /tmp/<ticket>.log 2>&1 &`) while you go on.
+
 No test opens a window on the screen of the user.
 
 ## vt
@@ -61,5 +63,6 @@ A new setting is read by a test and has its row in `docs/settings.md` (`every_se
 - Git is real: `repository(context)` makes one in a temporary folder.
 - Files are real, in `fs.mkdtempSync`, removed with `context.after`.
 - Two windows of pi are two real processes, see `two processes that look at the same time start a ticket once`. A restart is reading the file again.
+- The computer of a played board never has too much to do, `board.tooMuch` changes that.
 - Wait for something with `until(() => ..)`, not with a fixed sleep.
 - GitHub is the one thing no test talks to. Keep the decision in a function that gets the tickets as data, and test that.

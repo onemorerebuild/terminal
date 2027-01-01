@@ -104,8 +104,9 @@ export async function sortComments(file: string, { statusOf, sort, toHost }: Omi
 	}
 }
 
-export async function refineComments(file: string, { statusOf, refine, toHost }: Omit<Talk, "sort">): Promise<void> {
-	for (let comment; (comment = toRefineFor(readComments(file))[0]); ) {
+/** All comments under one ticket. */
+export async function refineComments(file: string, number: number, { statusOf, refine, toHost }: Omit<Talk, "sort">): Promise<void> {
+	for (let comment; (comment = toRefineFor(readComments(file)).find((one) => one.number === number)); ) {
 		// It can have been approved and started while the comment waited.
 		const isForRefiner = whoAnswers(comment.kind!, await statusOf(comment.number)) === "refiner";
 		const isAnswered = isForRefiner && (await refine(comment));

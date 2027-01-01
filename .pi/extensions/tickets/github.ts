@@ -35,10 +35,10 @@ export const logs = path.join(trees, "logs");
 export const signal = path.join(logs, "signal");
 export const progressLog = path.join(logs, "progress.jsonl");
 export const queueFile = path.join(logs, "queue.json");
-/** Holds the process that changes Ideas and Backlog, the keeper or the refiner with a comment. */
+/** Holds the process of the keeper, that changes Ideas and Backlog. */
 export const keepLock = path.join(logs, "keeping");
-/** Holds the process that is refining, a round or a comment. */
-export const refineLock = path.join(logs, "refining");
+/** Holds the process whose planner runs. */
+const planLock = path.join(logs, "planning");
 export const commentsFile = path.join(logs, "comments.json");
 /** Holds the process that sorts the comments of the user. */
 export const sortLock = path.join(logs, "sorting");
@@ -50,8 +50,6 @@ const boardLock = path.join(logs, "moving");
 const originLock = path.join(logs, "fetching");
 /** Holds the process that brings dev to main. */
 export const toMainLock = path.join(logs, "bringing");
-/** There while an agent of a round runs, see agent.ts. */
-export const refinerFile = path.join(logs, "refiner.json");
 /** Holds the process that looks for what stands still. */
 export const watchLock = path.join(logs, "watching");
 /** How far the open pull request to main is. */
@@ -177,6 +175,8 @@ export const git = (...args: string[]) => command("git", args);
 export const withOrigin = <T>(work: () => Promise<T>) => holding(originLock, work);
 /** What is known of the open pull request stays the same meanwhile. */
 export const withToMain = <T>(work: () => Promise<T>) => holding(toMainLock, work);
+/** Two planners would undo each other's order. */
+export const withPlanner = <T>(work: () => Promise<T>) => holding(planLock, work);
 export const fetchOrigin = () => withOrigin(() => git("fetch", "-q", "--prune", "origin"));
 
 async function query(text: string, values: Record<string, string | number> = {}): Promise<any> {
@@ -294,7 +294,7 @@ function checkingStateOf(number: number, status: string) {
 }
 
 /** What is in Next, or approved and not merged, in the order of the board. */
-export async function waitingTickets(): Promise<Ticket[]> {
+export async function waitingTickets(): Promise<CardTicket[]> {
 	const cards = await openCards(`status:Next,Approved,${BEING_BUILT.join(",")}`, ", orderBy: { field: POSITION, direction: ASC }");
 	const numbers: number[] = cards.map((item: any) => item.content?.number);
 	if (!numbers.length) return [];
