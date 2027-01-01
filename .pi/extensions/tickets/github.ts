@@ -4,7 +4,7 @@ import * as os from "node:os";
 import * as path from "node:path";
 import { promisify } from "node:util";
 import { approvalText, asSaid, BEING_BUILT, type Comment, columnId, type Filled, type Finding, folderName, hasText, type News, orderChanges, type Status, type Ticket, ticketFile } from "./rules.ts";
-import { type Board, columnNow, moveAgain, moveOrLater, type Refused } from "./columns.ts";
+import { type Board, columnNow, moveAgain, moveOrLater, type Refused, wrongMove } from "./columns.ts";
 import { ticketTemplate } from "./templates.ts";
 import { type Step, tellStep } from "./steps.ts";
 import type { Loop } from "./loop.ts";
@@ -416,7 +416,12 @@ const board: Board = {
 /** An older move must not end after a newer one, also not one of another process. */
 const aloneOnBoard = (work: () => Promise<void>) => holding(boardLock, work);
 
-export const move = (number: number, to: Status) => aloneOnBoard(() => moveOrLater(board, number, to));
+export async function move(number: number, to: Status): Promise<void> {
+	// Before `moveOrLater`, which would keep it for the window of the user to do later.
+	const wrong = wrongMove(to, process.env);
+	if (wrong) throw new Error(wrong);
+	await aloneOnBoard(() => moveOrLater(board, number, to));
+}
 
 /** Makes the columns right that GitHub refused before, and throws what is still wrong. */
 export async function moveRefused(): Promise<void> {

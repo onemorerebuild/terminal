@@ -276,7 +276,9 @@ export async function playBoard(folder: string, issues: Played[], columns: Recor
 	fs.writeFileSync(path.join(file("origin"), "hooks/post-receive"), `#!/bin/sh\nexec node ${JSON.stringify(import.meta.filename)} push ${JSON.stringify(folder)}\n`, { mode: 0o755 });
 	await command("bash", [path.join(repo, ".pi/extensions/tickets/install-commit-check.sh"), process.execPath], repo);
 	// Node starts for every call of `gh` and every check of a commit, without the cache that doubles the time.
-	const env = { ...process.env, HOME: home, PATH: `${bin}:${process.env.PATH}`, NODE_COMPILE_CACHE: file("compiled") };
+	// It is the window of the user, also when an agent runs the tests.
+	const { TICKET_ROLE: _role, PI_SESSION_ID: _session, ...own } = process.env;
+	const env = { ...own, HOME: home, PATH: `${bin}:${process.env.PATH}`, NODE_COMPILE_CACHE: file("compiled") };
 
 	const scripted = (script: string) => spawn("node", [path.join(repo, ".pi/extensions/tickets", script)], { env });
 	const ended = (script: string) =>

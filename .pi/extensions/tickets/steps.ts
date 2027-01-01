@@ -34,6 +34,8 @@ export const stoppedAt = (why: string, toDo: string, sessions: string): Step => 
 
 export const goesOn = (chosen: string, sessions: string): Step => ({ name: "Goes on", text: paragraphs(chosen.trim(), inSession(sessions)) });
 
+export const approvedInChat = (sentence: string, sessions: string): Step => ({ name: "Approved", text: paragraphs(`Your yes in the chat: "${sentence.trim()}"`, inSession(sessions)), anyLength: true });
+
 export const waits = (other: number, part: string, sessions: string): Step => fitted("Waits", `For #${other}: ${part}`, inSession(sessions));
 
 export const inDev = (sessions: string): Step => ({ name: "In dev", text: paragraphs("It goes to `main` with a pull request that you merge.", inSession(sessions)) });
