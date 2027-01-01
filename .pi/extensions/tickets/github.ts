@@ -3,12 +3,13 @@ import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 import { promisify } from "node:util";
-import { approvalText, BEING_BUILT, type Comment, columnId, type Delivery, type Filled, type Finding, folderName, hasText, type News, orderChanges, section, type Status, type Ticket, ticketFile } from "./rules.ts";
+import { approvalText, asSaid, BEING_BUILT, type Comment, columnId, type Delivery, type Filled, type Finding, folderName, hasText, type News, orderChanges, section, type Status, type Ticket, ticketFile } from "./rules.ts";
 import { type Board, columnNow, moveAgain, moveOrLater, type Refused } from "./columns.ts";
 import { ticketTemplate } from "./templates.ts";
 import { type Step, tellStep } from "./steps.ts";
 import type { Loop } from "./loop.ts";
 import type { Run, Waiting } from "./ci.ts";
+import type { Written } from "./comments.ts";
 import type { Bug } from "./unreliable.ts";
 
 /** The only place that says who the agents are on GitHub. */
@@ -27,20 +28,28 @@ export const trees = path.join(os.homedir(), ".worktrees", project.repo);
 export const logs = path.join(trees, "logs");
 export const signal = path.join(logs, "signal");
 export const progressLog = path.join(logs, "progress.jsonl");
-/** Holds the process that is refining. */
+export const queueFile = path.join(logs, "queue.json");
+/** Holds the process that changes Ideas and Backlog, the keeper or the refiner with a comment. */
+export const keepLock = path.join(logs, "keeping");
+/** Holds the process that is refining, a round or a comment. */
 export const refineLock = path.join(logs, "refining");
+export const commentsFile = path.join(logs, "comments.json");
+/** Holds the process that sorts the comments of the user. */
+export const sortLock = path.join(logs, "sorting");
 /** Holds the process that is building. */
 export const lock = path.join(logs, "building");
 /** Holds the process that is moving a ticket. */
 const boardLock = path.join(logs, "moving");
 
-export const tell = (kind: News["kind"], text: string, tickets: number[] = []) => fs.appendFileSync(signal, `${JSON.stringify({ kind, text, tickets })}\n`);
+export const tell = (kind: News["kind"], text: string, tickets: number[] = [], comment?: string) => fs.appendFileSync(signal, `${JSON.stringify({ kind, text, tickets, comment })}\n`);
 
 const run = promisify(execFile);
 
-export async function command(program: string, args: string[], cwd = root): Promise<string> {
+export async function command(program: string, args: string[], cwd = root, input?: string): Promise<string> {
 	const running = run(program, args, { cwd, maxBuffer: 64 * 1024 * 1024 });
-	running.child.stdin?.end();
+	// A program can stop before it read everything, how it ended says enough.
+	running.child.stdin?.on("error", () => {});
+	running.child.stdin?.end(input);
 	return (await running).stdout.trim();
 }
 /** For a program that takes long. It is stopped with everything it started when it takes too long. */
@@ -180,11 +189,12 @@ export const logOfRun = (run: number) => gh("run", "view", String(run), "-R", RE
 
 export const runAgain = (run: number) => gh("run", "rerun", String(run), "-R", REPO);
 
-export async function openTickets(): Promise<Ticket[]> {
+export async function openTickets(): Promise<(Ticket & { body: string })[]> {
 	const issues = await openIssues(`number title body author { login } ${LABEL_NAMES} issueType { name } ${BLOCKERS} ${FEATURE} ${STATUS}`);
 	return issues.map((issue: any) => ({
 		number: issue.number,
 		title: issue.title,
+		body: issue.body,
 		author: issue.author?.login ?? "unknown",
 		...labelsOf(issue),
 		hasText: hasText(ticketTemplate(issue.issueType?.name), issue.body),
@@ -338,8 +348,8 @@ export async function newBug(title: string, text: string, label: string, foundIn
 	return number;
 }
 
-export async function closeAsSame(number: number, sameAs: number): Promise<void> {
-	const comment = `The same as #${sameAs}, everything that was asked is there.`;
+export async function closeAsSame(number: number, sameAs: number, profile: string): Promise<void> {
+	const comment = asSaid(profile, `The same as #${sameAs}, everything that was asked is there.`);
 	await gh("issue", "close", String(number), "-R", REPO, "--reason", "not planned", "--comment", comment);
 }
 
@@ -425,11 +435,32 @@ export async function placeInColumn(numbers: number[]): Promise<void> {
 	}
 }
 
-/** Without the mark of the agents, so that the refiner reads it. */
-export async function sendBack(number: number, reason: string): Promise<void> {
-	await gh("api", `repos/${REPO}/issues/${number}/comments`, "-f", `body=Back from the planner: ${reason}`);
+/** Puts what an agent says in the conversation under a ticket. */
+export async function say(number: number, profile: string, text: string): Promise<void> {
+	await gh("api", `repos/${REPO}/issues/${number}/comments`, "-f", `body=${asSaid(profile, text)}`);
+}
+
+export async function sendBack(number: number, profile: string, reason: string): Promise<void> {
+	await say(number, profile, `Back to the refiner: ${reason}`);
 	await move(number, "Next");
 }
+
+/** One question for all tickets, also what was changed since then. It does not count for the limit of the board. */
+export async function writtenSince(since: string): Promise<Written[]> {
+	const fields = `{ id, number: (.issue_url | split("/") | last | tonumber), author: (.user.login // "unknown"), body, createdAt: .created_at, hasEyes: (.reactions.eyes > 0) }`;
+	const lines = await gh("api", `repos/${REPO}/issues/comments?since=${since}&per_page=100`, "--paginate", "--jq", `.[] | ${fields} | tojson`);
+	return lines.split("\n").filter(Boolean).map((line) => JSON.parse(line));
+}
+
+/** Gives false when the user removed the comment. */
+export const giveEyes = (comment: number): Promise<boolean> =>
+	gh("api", `repos/${REPO}/issues/comments/${comment}/reactions`, "-f", "content=eyes").then(
+		() => true,
+		(error) => {
+			if (/HTTP 404/.test(error.message)) return false;
+			throw error;
+		},
+	);
 
 export async function writeTicket(number: number, body: string, label: string, difficulty: string, waitsFor: number[], partOf: number | undefined): Promise<void> {
 	const changes = blockerArgs(await allBlockers(number), waitsFor);

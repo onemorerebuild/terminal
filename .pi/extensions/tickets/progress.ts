@@ -1,8 +1,9 @@
 // The progress log. Lines are only added, so the number of a line stays its name.
 import * as fs from "node:fs";
 import * as path from "node:path";
+import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { command } from "./github.ts";
-import { BEING_BUILT } from "./rules.ts";
+import { BEING_BUILT, type Finding } from "./rules.ts";
 
 export const LINE_KINDS = ["decided", "chosen", "found", "question"] as const;
 const APPROVED = ["Approved", ...BEING_BUILT, "Done"];
@@ -29,6 +30,14 @@ export type Line = {
 	sentence?: string;
 	approvedIn?: number;
 	closes?: number;
+	/** How the builder came to the mistake that a reviewer found, or "new". */
+	pitfall?: string;
+	/** Where the mistake was made. */
+	where?: string;
+	/** The skill that a mistake counts for, when no reviewer found it. */
+	skill?: string;
+	/** Of the line of a proposal: the lines of the mistakes that it is about. */
+	proposes?: number[];
 };
 export type NumberedLine = Line & { number: number; closedBy?: number };
 
@@ -73,6 +82,18 @@ export function addLine(file: string, { ticket, kind, words, quote, approved_in,
 export const addScriptLine = (file: string, ticket: number, words: string) =>
 	append(file, { at: new Date().toISOString(), profile: "script", ticket, kind: "found", words });
 
+type Mistake = Pick<Finding, "wrong" | "pitfall"> & Pick<Line, "where" | "skill">;
+
+/** Each with the pitfall that it was given. */
+export function addFindings(file: string, ticket: number, profile: string, message: Line["message"], found: Mistake[]): void {
+	const at = new Date().toISOString();
+	for (const { wrong, pitfall, where, skill } of found) append(file, { at, profile, ticket, kind: "found", words: wrong, message, pitfall, where, skill });
+}
+
+/** `ticket` is the proposal, `mistakes` are the lines that it is about. */
+export const addProposal = (file: string, ticket: number, profile: string, words: string, pitfall: string, mistakes: number[]) =>
+	append(file, { at: new Date().toISOString(), profile, ticket, kind: "chosen", words, pitfall, proposes: mistakes });
+
 function append(file: string, line: Line): void {
 	fs.mkdirSync(path.dirname(file), { recursive: true });
 	// One write at the end of the file, so processes that write at the same time do not mix.
@@ -84,13 +105,16 @@ export const openQuestions = (lines: NumberedLine[]) => lines.filter((line) => l
 /** The questions that are closed, and the lines that closed them. */
 export const closedQuestions = (lines: NumberedLine[]) => lines.filter((line) => line.closedBy !== undefined || line.closes !== undefined);
 
+export const decisions = (lines: NumberedLine[]) => lines.filter((line) => line.kind === "decided");
+
 export const linesOf = (lines: NumberedLine[], ticket: number) => lines.filter((line) => line.ticket === ticket);
 
 export function showLines(lines: NumberedLine[]): string {
-	const show = ({ number, at, profile, ticket, kind, words, message, sentence, approvedIn, closes, closedBy }: NumberedLine) =>
+	const show = ({ number, at, profile, ticket, kind, words, message, sentence, approvedIn, closes, closedBy, pitfall }: NumberedLine) =>
 		[
 			`${number}. ${at} ${profile} #${ticket} ${kind}: ${words}`,
 			sentence && `(the user said: "${sentence}")`,
+			pitfall && `(pitfall: ${pitfall})`,
 			approvedIn !== undefined && `(approved in #${approvedIn})`,
 			closes !== undefined && `(closes ${closes})`,
 			closedBy !== undefined && `(closed by ${closedBy})`,
@@ -99,6 +123,26 @@ export function showLines(lines: NumberedLine[]): string {
 			.filter(Boolean)
 			.join(" ");
 	return lines.map(show).join("\n") || "No lines.";
+}
+
+function startText(lines: NumberedLine[], kinds: Line["kind"][], ticket?: number): string | undefined {
+	const open = (ticket === undefined ? lines : linesOf(lines, ticket)).filter((line) => kinds.includes(line.kind) && line.closedBy === undefined);
+	if (!open.length) return;
+	const head = "Open for you in the progress log. The text of a ticket goes before a line here, ask for the rest with ticket_log_read.";
+	// Without who said what: an agent does not get the conversation with the user.
+	return [head, ...open.map(({ number, ticket, kind, words }) => `${number}. #${ticket} ${kind}: ${words}`)].join("\n");
+}
+
+/** The kind of message in a session that has lines of the log. */
+export const FROM_LOG = "log";
+
+/** With the first turn of a session. `kinds` are those of its profile. */
+export function giveAtStart(pi: ExtensionAPI, file: string, kinds: () => Line["kind"][], ticket?: number): void {
+	pi.on("before_agent_start", async (_event, ctx) => {
+		if (ctx.sessionManager.getEntries().some((entry) => entry.type === "message")) return;
+		const content = startText(readLog(file), kinds(), ticket);
+		if (content) return { message: { customType: FROM_LOG, content, display: false } };
+	});
 }
 
 /** What git knows about a ticket now: its branches, and where its last commit is. */

@@ -34,7 +34,7 @@ async function research(question: string, difficulty: string, folder: string): P
 	const name = path.join(logs, `research-${randomUUID()}`);
 	const handover = `${name}.md`;
 	const log = `${name}.log`;
-	const env = ["-u", "TICKET", "TICKET_ROLE=research", `TICKET_TOOLS=${profile.tools.join(",")}`, `RESEARCH_HANDOVER=${handover}`];
+	const env = ["TICKET_ROLE=research", `TICKET_PROFILE=${profile.name}`, `TICKET_TOOLS=${profile.tools.join(",")}`, `RESEARCH_HANDOVER=${handover}`];
 	const args = ["-p", "-na", "-nc", "-e", path.join(import.meta.dirname, "index.ts"), ...agentArgs(root, profile), withSkills(profile, `Your question: ${question}`)];
 	fs.mkdirSync(logs, { recursive: true });
 	// What it left behind tells whether there is an answer, not how it ended.

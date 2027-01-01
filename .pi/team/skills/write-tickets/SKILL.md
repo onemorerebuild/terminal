@@ -7,7 +7,7 @@ description: >
   pile of ideas into tickets, and before moving a ticket to Refined.
 load: auto
 short: Writing and refining tickets
-keywords: [ticket, tickets, refine, refined, refiner, uitwerken]
+keywords: [ticket, tickets, refiner, uitwerken]
 paths:
   - ".pi/extensions/tickets/templates/*.md"
 ---

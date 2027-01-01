@@ -1,0 +1,12 @@
+[
+  { "ticket": 126, "text": "126.md", "reads": [".pi/team/profiles/builder.md"], "expected": [] },
+  { "ticket": 127, "text": "127.md", "reads": [".pi/team/profiles/builder.md"], "expected": [] },
+  { "ticket": 128, "text": "128.md", "reads": [".pi/team/profiles/reviewer.md"], "expected": ["review"] },
+  { "ticket": 129, "text": "129.md", "reads": [".pi/team/profiles/refiner.md"], "expected": ["write-tickets"] },
+  { "ticket": 139, "text": "139.md", "reads": ["clippy.toml"], "expected": ["writing-rust"] },
+  { "ticket": 140, "text": "140.md", "reads": [".pi/extensions/tickets/commit-hook.ts", ".pi/extensions/tickets/rules.ts"], "expected": ["unit-tests"] },
+  { "ticket": 145, "text": "145.md", "reads": [".pi/extensions/tickets/ci.ts"], "expected": ["unit-tests"] },
+  { "ticket": 146, "text": "146.md", "reads": [".pi/team/profiles/builder.md"], "expected": ["think-out-the-work"] },
+  { "ticket": 170, "text": "170.md", "reads": ["crates/vt/src/tests.rs"], "expected": ["unit-tests", "writing-rust"] },
+  { "ticket": 191, "text": "191.md", "reads": [".pi/extensions/tickets/loop.ts"], "expected": ["unit-tests"] }
+]

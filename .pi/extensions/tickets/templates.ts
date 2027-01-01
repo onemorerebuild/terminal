@@ -1,5 +1,6 @@
 import * as fs from "node:fs";
 import * as path from "node:path";
+import type { KeeperLimits } from "./queue.ts";
 import { readTemplate, type Template } from "./rules.ts";
 
 const read = (name: string) => readTemplate(fs.readFileSync(path.join(import.meta.dirname, "templates", `${name}.md`), "utf8"));
@@ -30,6 +31,9 @@ export function oneHigher(root: string, difficulty: string): string {
 /** The model and how hard it thinks, for the review of a whole feature. */
 export const featureReviewModel = (root: string): string => settings(root).feature_review;
 
+/** Sorts what the user writes under a ticket. */
+export const sortModel = (root: string): string => settings(root).sort_model;
+
 export const agentsAtOnce = (root: string): number => settings(root).agents_at_once;
 
 export const redBeforeNewBuilder = (root: string): number => settings(root).red_before_new_builder;
@@ -38,6 +42,23 @@ export const stepProfile = (root: string, step: string): string | undefined => s
 
 /** How long nothing is added to Next before a round of refining starts. */
 export const refineAfterMinutes = (root: string): number => settings(root).refine_after_minutes;
+
+/** How often the new part of a session goes in the progress log. */
+export const logMinutes = (root: string): number => settings(root).log_minutes;
+
+export const logModel = (root: string): string => settings(root).log_model;
+
+/** When a mistake is proposed as a lesson, and a rule as not needed any more. */
+export const lessonLimits = (root: string): { after: number; days: number } => {
+	const { propose_after, rule_unused_days } = settings(root);
+	return { after: propose_after, days: rule_unused_days };
+};
+
+/** When a round of the keeper starts by itself. */
+export const keeperLimits = (root: string): KeeperLimits => {
+	const { nearly_empty, not_looked_at } = settings(root);
+	return { nearlyEmpty: nearly_empty, notLookedAt: not_looked_at };
+};
 
 /** When what waits for the user may come. */
 export const queueTimes = (root: string): { quietMinutes: number; interruptAfterMinutes: number } => {

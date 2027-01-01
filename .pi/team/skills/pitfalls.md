@@ -1,0 +1,63 @@
+# Names of the pitfalls
+
+Each name is written once. The skills that have it are behind it.
+
+| Name | Skills |
+| --- | --- |
+| a-choice-not-a-list | tidy-ideas |
+| always-true | unit-tests |
+| ask-what-was-not-said | write-tickets |
+| bool-arguments | writing-rust |
+| borders-twice-restart | unit-tests |
+| builders-story | review |
+| catch-all-arm | writing-rust |
+| cause-not-symptom | think-out-the-work |
+| clone-for-the-compiler | writing-rust |
+| collisions | plan-the-order |
+| decide-again | plan-the-order |
+| difficulty | write-tickets |
+| drop-the-plan | think-out-the-work |
+| everything-heavy | review |
+| expected-from-the-ticket | unit-tests |
+| expected-yes-or-no | write-tickets |
+| first-answer | research |
+| first-thing | review |
+| from-memory | research |
+| give-it-back | plan-the-order, think-out-the-work |
+| hidden-panic | writing-rust |
+| how-a-number-was-measured | research |
+| keep-the-users-words | tidy-ideas, write-tickets |
+| link-and-merge | write-tickets |
+| lock-held-too-long | writing-rust |
+| look-at-what-exists | think-out-the-work |
+| made-up-function | writing-rust |
+| makes-and-needs | plan-the-order |
+| map-first | write-tickets |
+| mock-only-what-cannot-be-real | unit-tests |
+| never-weaken | unit-tests |
+| new-in-second-round | review |
+| no-easy-none | write-tickets |
+| no-half-fix | think-out-the-work |
+| no-likely-filling | research |
+| nothing-happened | unit-tests |
+| notices-nothing | unit-tests |
+| number-cast | writing-rust |
+| old-is-not-unimportant | tidy-ideas |
+| one-function-does-everything | writing-rust |
+| one-result | write-tickets |
+| one-test-per-break | unit-tests |
+| only-changed-lines | review |
+| only-reading | review |
+| only-the-same | tidy-ideas |
+| only-what-is-asked | think-out-the-work |
+| result-not-steps | write-tickets |
+| second-way | think-out-the-work |
+| something-has-to-be-found | review |
+| switched-off-warning | writing-rust |
+| taste | review |
+| test-what-is-seen | unit-tests |
+| thrown-away-error | writing-rust |
+| trait-or-generic-for-one-use | writing-rust |
+| unwrap | writing-rust |
+| waits-not-needed | plan-the-order |
+| what-else-it-touches | think-out-the-work |

@@ -8,7 +8,7 @@ description: >
   or added. Not for writing what a ticket asks.
 load: auto
 short: Planning the order of tickets
-keywords: [planner, planning, waits_for, waits, collision, collide, milestone, volgorde]
+keywords: [planner, planning, collision, collide, milestone, volgorde]
 paths:
   - ".pi/extensions/tickets/schedule.ts"
 ---

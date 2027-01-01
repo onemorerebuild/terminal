@@ -1,22 +1,25 @@
-import { spawn } from "node:child_process";
+import { type ChildProcess, spawn } from "node:child_process";
 import * as fs from "node:fs";
+import type { Socket } from "node:net";
 import * as path from "node:path";
 import { StringEnum } from "@earendil-works/pi-ai";
-import { SessionManager, type ExtensionAPI, type ExtensionCommandContext, type SessionEntry } from "@earendil-works/pi-coding-agent";
+import { SessionManager, type ExtensionAPI, type ExtensionContext, type ExtensionCommandContext } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
-import { checkAccount, closeAsSame, git, isAlive, isTaken, lock, logs, move, moveFeature, moveRefused, newBug, newTicket, nextMilestone, openTickets, placeInColumn, progressLog, progressOf, project, putUnder, readTicket, refineLock, addComment, root, saveProgress, sessions, sendBack, setDifficulty, setWaits, signal, tell, tidy, trees, waitingTickets, writeTicket, writeBody } from "./github.ts";
-import { addLine, closedQuestions, gitStatus, LINE_KINDS, linesOf, type Message, openQuestions, readLog, showLines } from "./progress.ts";
-import { addAgain, changeQueue, finish, listQueue, offer, put, putRefused, readQueue, settle, startRound, takeFirst, withTickets, type Item } from "./queue.ts";
-import { approvedFeatures, commentsText, explain, fill, FOR_LATER, hasQuestion, LABELS, line, list, type News, outsiderNote, readNews, refused, STATUSES, toApprove, hasWorkForChain, toRefine, wrongBack, wrongClose, wrongDelivery, wrongFound, wrongNew, wrongOrder, wrongParts, wrongPlace, wrongToPlan, wrongUpdate, wrongWaits, WEIGHTS, findingsText, isSerious, wrongResult, withAnswer, wrongAnswer } from "./rules.ts";
+import { checkAccount, closeAsSame, commentsFile, git, giveEyes, isAlive, isTaken, keepLock, lock, logs, move, newBug, newTicket, nextMilestone, openTickets, placeInColumn, progressLog, progressOf, project, putUnder, queueFile, readTicket, refineLock, root, say, sendBack, setDifficulty, setWaits, signal, sortLock, tell, tidy, trees, waitingTickets, writeTicket, writeBody, writtenSince, moveFeature, moveRefused, addComment, saveProgress, sessions } from "./github.ts";
+import { addFindings, addLine, addProposal, closedQuestions, decisions, giveAtStart, gitStatus, LINE_KINDS, linesOf, openQuestions, readLog, showLines } from "./progress.ts";
+import { addAgain, changeQueue, finish, listQueue, offer, put, putRefused, questionAnswered, readQueue, rememberLookedAt, settle, startKeeping, startRound, takeFirst, withTickets, type Item } from "./queue.ts";
+import { approvedFeatures, commentsText, explain, fill, FOR_LATER, hasQuestion, isAnswered, LABELS, line, list, type News, outsiderNote, PLACES_TO_PROPOSE, proposalText, readNews, refused, STATUSES, toApprove, hasWorkForChain, toRefine, wrongBack, wrongClose, wrongDelivery, wrongFound, wrongKeptText, wrongNew, wrongOrder, wrongParts, wrongPlace, wrongReply, wrongToKeep, wrongText, wrongToPlan, wrongToRewrite, wrongUpdate, wrongWaits, WEIGHTS, findingsText, isSerious, wrongResult, withAnswer, wrongAnswer } from "./rules.ts";
 import { built, goesOn, wrongComment } from "./steps.ts";
+import { readComments, rewrite, takeComments, toRefineFor, toSort } from "./comments.ts";
+import { mistakesOf, mistakeText, readPitfalls, wrongLesson } from "./lessons.ts";
 import { wrongTools, readNamedProfile } from "./profiles.ts";
 import { startHost } from "./host.ts";
 import { stopCommands } from "./commands.ts";
 import { handoverTool, researchTool } from "./research.ts";
-import { difficultyNames, featureTemplate, pullRequestTemplate, queueTimes, refineAfterMinutes, ticketTemplate } from "./templates.ts";
+import { type Entry, messagesOf, messageWithCall } from "./session-log.ts";
+import { difficultyNames, featureTemplate, keeperLimits, lessonLimits, pullRequestTemplate, queueTimes, refineAfterMinutes, ticketTemplate } from "./templates.ts";
 
 const LOOK_AT_BOARD = 60_000;
-const queueFile = path.join(logs, "queue.json");
 const saidLog = path.join(logs, "queue.log");
 
 const answer = (text: string) => ({ content: [{ type: "text" as const, text }], details: {} });
@@ -30,21 +33,33 @@ function refuse(reason: string | undefined): void {
 }
 
 /** Starts a script that goes on without this window of pi. */
-function start(script: "chain" | "refine", args: number[] = []): void {
+function start(script: "chain" | "refine" | "talk" | "keep" | "keep-log", args: (string | number | boolean)[] = [], stdin: "ignore" | "pipe" = "ignore"): ChildProcess {
 	fs.mkdirSync(logs, { recursive: true });
 	const log = fs.openSync(path.join(logs, `${script}.log`), "a");
 	const file = path.join(import.meta.dirname, `${script}.ts`);
-	const child = spawn("node", [file, ...args.map(String)], { detached: true, stdio: ["ignore", log, log] });
+	const child = spawn("node", [file, ...args.map(String)], { detached: true, stdio: [stdin, log, log] });
+	fs.closeSync(log);
 	child.unref();
+	return child;
 }
 
-const messagesOf = (entries: SessionEntry[]): Message[] =>
-	entries.flatMap((entry) => {
-		if (entry.type !== "message" || !("content" in entry.message)) return [];
-		const { role, content } = entry.message;
-		const text = typeof content === "string" ? content : content.flatMap((part) => (part.type === "text" ? part.text : [])).join("\n");
-		return { id: entry.id, role, text };
+const entriesOf = (ctx: ExtensionContext) => ctx.sessionManager.getEntries() as Entry[];
+const ownProfile = () => process.env.TICKET_PROFILE ?? "host";
+
+/** The progress log is written next to the session, see keep-log.ts. */
+function followSession(pi: ExtensionAPI): void {
+	let follower: ChildProcess | undefined;
+	pi.on("session_start", async (_event, ctx) => {
+		const file = ctx.sessionManager.getSessionFile();
+		if (!file) return;
+		follower = start("keep-log", [file, ctx.hasUI, entriesOf(ctx).at(-1)?.id ?? ""], "pipe");
+		// pi does not wait for it.
+		(follower.stdin as Socket).unref();
 	});
+	pi.on("session_shutdown", async () => void follower?.stdin!.end());
+}
+
+const LOG_LINES = { open: openQuestions, closed: closedQuestions, decided: decisions };
 
 function logTools(pi: ExtensionAPI): void {
 	pi.registerTool({
@@ -56,9 +71,9 @@ function logTools(pi: ExtensionAPI): void {
 		async execute(_id, draft, _signal, _onUpdate, ctx) {
 			const approvedStatus = draft.approved_in === undefined ? undefined : (await readTicket(draft.approved_in)).status;
 			addLine(progressLog, draft, {
-				profile: process.env.TICKET_PROFILE ?? "host",
+				profile: ownProfile(),
 				session: ctx.sessionManager.getSessionId(),
-				messages: messagesOf(ctx.sessionManager.getEntries()),
+				messages: messagesOf(entriesOf(ctx)),
 				hasUser: ctx.hasUI,
 				approvedStatus,
 			});
@@ -69,11 +84,11 @@ function logTools(pi: ExtensionAPI): void {
 	pi.registerTool({
 		name: "ticket_log_read",
 		label: "Read the progress log",
-		description: "Ask the progress log. ask is open for the questions that are still open, closed for the questions that are closed and what closed them, or ticket for everything about the ticket with the number ticket: its status, its text and its lines.",
-		promptSnippet: "See what is open, closed, or everything about one ticket",
-		parameters: Type.Object({ ask: StringEnum(["open", "closed", "ticket"] as const), ticket: Type.Optional(Type.Integer()) }),
+		description: "Ask the progress log. ask is open for the questions that are still open, closed for the questions that are closed and what closed them, decided for what was decided in all tickets with the newest last, or ticket for everything about the ticket with the number ticket: its status, its text and its lines.",
+		promptSnippet: "See what is open, closed, decided, or everything about one ticket",
+		parameters: Type.Object({ ask: StringEnum(["open", "closed", "decided", "ticket"] as const), ticket: Type.Optional(Type.Integer()) }),
 		async execute(_id, { ask, ticket: number }) {
-			if (ask !== "ticket") return answer(showLines((ask === "open" ? openQuestions : closedQuestions)(readLog(progressLog))));
+			if (ask !== "ticket") return answer(showLines(LOG_LINES[ask](readLog(progressLog))));
 			if (number === undefined) throw new Error("Give the number of the ticket.");
 			const ticket = await readTicket(number);
 			const status = `Board: ${ticket.status}. Git: ${await gitStatus(root, number)}`;
@@ -83,6 +98,8 @@ function logTools(pi: ExtensionAPI): void {
 	});
 }
 
+const messageOfCall = (ctx: ExtensionContext, id: string) => ({ session: ctx.sessionManager.getSessionId(), id: messageWithCall(entriesOf(ctx), id)! });
+
 function resultTool(pi: ExtensionAPI, number: number): void {
 	const Found = Type.Array(Type.Object({ weight: StringEnum(WEIGHTS), wrong: Type.String(), where: Type.String(), seen: Type.String(), should: Type.String(), pitfall: Type.String() }));
 	pi.registerTool({
@@ -91,11 +108,12 @@ function resultTool(pi: ExtensionAPI, number: number): void {
 		description: `Give the result of your review. Call it once before you stop, also when you found nothing. found has everything you found, as many as there are, and is empty when there is nothing. weight: breaking is something that worked and is broken or lost, high is a line of the ticket that does not work in normal use, medium is a rare case or makes the next change harder, low can be nicer. wrong is what is wrong, one line of at most 72 characters, where is the file and line, seen is how you saw it, should is what has to happen, pitfall is the name of the pitfall or "new". Breaking and high go back to be solved, medium and low become tickets. Without breaking or high, parts is the text of the pull request: every part is required, write None when there is nothing to say, but not where it says never None. ${explain(pullRequestTemplate())}`,
 		promptSnippet: "Give what you found, and the text of the pull request",
 		parameters: Type.Object({ found: Found, parts: Type.Optional(Parts) }),
-		async execute(_id, { found, parts }) {
-			refuse(wrongResult(pullRequestTemplate(), found, parts));
+		async execute(id, { found, parts }, _signal, _onUpdate, ctx) {
+			refuse(wrongResult(pullRequestTemplate(), found, parts, [...readPitfalls(root).keys()]));
 			const result = found.some(isSerious) ? undefined : parts;
 			const said = result ? fill(pullRequestTemplate(), [...result, { part: "Tickets", text: `#${number}` }]) : findingsText(found);
 			saveProgress(number, { found, result, said });
+			addFindings(progressLog, number, ownProfile(), messageOfCall(ctx, id), found);
 			return answer(`The result of #${number} is saved.`);
 		},
 	});
@@ -108,9 +126,11 @@ function questionTool(pi: ExtensionAPI, number: number): void {
 		description: "Only when the ticket leaves a choice open that someone would notice: stop with one question for the user. One paragraph, at most 280 characters, for someone who does not read code. You get the ticket back with the answer.",
 		promptSnippet: "Stop with a question that the ticket leaves open",
 		parameters: Type.Object({ question: Type.String() }),
-		async execute(_id, { question }) {
+		async execute(id, { question }, _signal, _onUpdate, ctx) {
 			refuse(wrongUpdate(question));
 			saveProgress(number, { question: question.trim() });
+			// A ticket that is not clear is a mistake of the refiner.
+			addFindings(progressLog, number, ownProfile(), messageOfCall(ctx, id), [{ wrong: question.trim(), pitfall: "new", skill: "write-tickets" }]);
 			return { ...answer("The question goes to the user. Stop now."), terminate: true };
 		},
 	});
@@ -163,6 +183,7 @@ function checkTools(pi: ExtensionAPI, wanted: string[]): void {
 
 const isPlanner = () => process.env.TICKET_ROLE === "plan";
 const isRefiner = () => process.env.TICKET_ROLE === "refine";
+const isKeeper = () => process.env.TICKET_ROLE === "keep";
 /** They work by themselves, so nobody sees it when they change what is being built. */
 const worksByItself = () => isPlanner() || isRefiner();
 
@@ -182,16 +203,23 @@ function readingTools(pi: ExtensionAPI): void {
 	pi.registerTool({
 		name: "ticket_read",
 		label: "Read a ticket",
-		description: "The text of one ticket and the comments that were written under it, without the updates of the agents and without its history.",
+		description: "The text of one ticket and the conversation under it, in order and with who said what, without the updates of the agents and without its history.",
 		promptSnippet: "Read one ticket",
 		parameters: Type.Object({ number: Type.Integer() }),
 		async execute(_id, { number }) {
 			const ticket = await readTicket(number);
+			if (isKeeper()) changeQueue(queueFile, (queue) => rememberLookedAt(queue, number, ticket.body));
 			const waits = ticket.blockers.map((other) => `#${other}`).join(", ") || "nothing";
 			const place = `Waits for ${waits}.${ticket.feature ? ` Under #${ticket.feature}.` : ""}`;
 			return answer(`#${number} ${ticket.status} ${ticket.title}${outsiderNote(ticket.author, project.agent)}\n${place}\n\n${ticket.body}${commentsText(ticket.comments, project.agent)}`);
 		},
 	});
+}
+
+/** The main agent asks in the chat, the refiner has nobody to ask. */
+function passOnQuestion(number: number, body: string): void {
+	if (!hasQuestion(body)) changeQueue(queueFile, (queue) => questionAnswered(queue, number));
+	else if (isRefiner()) tell("refining", `#${number} has a question for you in its text. Ask it, and put the answer in the ticket with ticket_refine.`, [number]);
 }
 
 function refiningTools(pi: ExtensionAPI): void {
@@ -219,16 +247,44 @@ function refiningTools(pi: ExtensionAPI): void {
 		parameters: Type.Object({ number: Type.Integer(), label: StringEnum(LABELS), difficulty: difficultyType(), parts: Parts, waits_for: Type.Array(Type.Integer()), part_of: Type.Optional(Type.Integer()) }),
 		async execute(_id, { number, label, difficulty, parts, waits_for, part_of }) {
 			const { type, isFeature, status } = await readTicket(number);
-			if (worksByItself()) refuse(wrongToPlan(number, [{ number, status }]));
+			refuse(wrongToRewrite(number, status));
 			const template = isFeature ? featureTemplate() : ticketTemplate(type);
 			refuse(wrongParts(template, parts) ?? wrongOrder(number, waits_for, part_of, await openTickets()));
 			await checkAccount();
 			const body = fill(template, parts);
 			await writeTicket(number, body, label, difficulty, waits_for, part_of);
-			// The main agent asks in the chat, the refiner has nobody to ask.
-			if (isRefiner() && hasQuestion(body))
-				tell("refining", `#${number} has a question for you in its text. Ask it, and put the answer in the ticket with ticket_refine.`, [number]);
+			passOnQuestion(number, body);
 			return answer(`#${number} is in Refined.`);
+		},
+	});
+
+	pi.registerTool({
+		name: "ticket_text",
+		label: "Change the text of a ticket",
+		description: "Change only the text of a ticket, such as for a comment of the user. text replaces all of it, so keep what does not change, with the headings when it has them. The column stays, but what is in Approved goes back to Refined. A ticket in Building, Checking, Review or Stopped keeps its text.",
+		promptSnippet: "Change only the text of a ticket",
+		parameters: Type.Object({ number: Type.Integer(), text: Type.String() }),
+		async execute(_id, { number, text }) {
+			const { type, isFeature, status, body } = await readTicket(number);
+			refuse(wrongToRewrite(number, status) ?? wrongText(isFeature ? featureTemplate() : ticketTemplate(type), body, text.trim()));
+			await checkAccount();
+			const column = await rewrite(number, status, text.trim(), { move, write: writeBody });
+			passOnQuestion(number, text);
+			return answer(`The text of #${number} is changed, it is in ${column}.${column === status ? "" : " Say in your answer that the user has to approve it again."}`);
+		},
+	});
+
+	pi.registerTool({
+		name: "ticket_answer",
+		label: "Answer under a ticket",
+		description: "Put your answer to a comment of the user under the ticket, for someone who does not read code. At most 300 words. Your name comes above it by itself.",
+		promptSnippet: "Answer the user under a ticket",
+		parameters: Type.Object({ number: Type.Integer(), text: Type.String() }),
+		async execute(_id, { number, text }) {
+			refuse(wrongReply(text));
+			await checkAccount();
+			await say(number, ownProfile(), text);
+			return answer(`Your answer is under #${number}.`);
 		},
 	});
 }
@@ -266,9 +322,27 @@ function placingTools(pi: ExtensionAPI): void {
 	});
 }
 
+function orderTool(pi: ExtensionAPI): void {
+	pi.registerTool({
+		name: "ticket_place",
+		label: "Order a column of the board",
+		description: "Put tickets of one column of the board in this order, from the top of the column. What you leave out stays below them. The text and the column stay.",
+		promptSnippet: "Set the order of tickets in their column",
+		parameters: Type.Object({ numbers: Type.Array(Type.Integer()) }),
+		async execute(_id, { numbers }) {
+			const tickets = await openTickets();
+			refuse((isKeeper() ? wrongToKeep(numbers, tickets) : undefined) ?? wrongPlace(numbers, tickets));
+			await checkAccount();
+			await placeInColumn(numbers);
+			return answer(`In this order: ${numbers.map((number) => `#${number}`).join(", ")}.`);
+		},
+	});
+}
+
 function planningTools(pi: ExtensionAPI): void {
 	readingTools(pi);
 	placingTools(pi);
+	orderTool(pi);
 
 	pi.registerTool({
 		name: "ticket_waits",
@@ -285,20 +359,6 @@ function planningTools(pi: ExtensionAPI): void {
 	});
 
 	pi.registerTool({
-		name: "ticket_place",
-		label: "Order a column of the board",
-		description: "Put tickets of one column of the board in this order, from the top of the column. What you leave out stays below them. The text and the column stay.",
-		promptSnippet: "Set the order of tickets in their column",
-		parameters: Type.Object({ numbers: Type.Array(Type.Integer()) }),
-		async execute(_id, { numbers }) {
-			refuse(wrongPlace(numbers, await openTickets()));
-			await checkAccount();
-			await placeInColumn(numbers);
-			return answer(`In this order: ${numbers.map((number) => `#${number}`).join(", ")}.`);
-		},
-	});
-
-	pi.registerTool({
 		name: "ticket_back",
 		label: "Give a ticket back to the refiner",
 		description: "Move a ticket that is not clear or too big back to Next. reason says what is wrong and what you propose, at most 300 words. The refiner gets it in its next round.",
@@ -307,17 +367,17 @@ function planningTools(pi: ExtensionAPI): void {
 		async execute(_id, { number, reason }) {
 			refuse(wrongBack(number, reason, await openTickets()));
 			await checkAccount();
-			await sendBack(number, reason.trim());
+			await sendBack(number, ownProfile(), reason.trim());
 			changeQueue(queueFile, (queue) => addAgain(queue, number));
 			return answer(`#${number} is in Next.`);
 		},
 	});
 }
 
-function answerTool(pi: ExtensionAPI): void {
+function goOnTool(pi: ExtensionAPI): void {
 	pi.registerTool({
-		name: "ticket_answer",
-		label: "Answer a ticket that stopped",
+		name: "ticket_go_on",
+		label: "Go on with a ticket that stopped",
 		description: "Put the answer of the user under the text of a ticket that stopped, and let the work go on. The user does not have to approve it again. Only with what the user said. A feature that stopped goes on with ticket_deliver.",
 		promptSnippet: "Give the answer of the user to a ticket that stopped, and go on",
 		parameters: Type.Object({ number: Type.Integer(), answer: Type.String() }),
@@ -342,10 +402,91 @@ function closeTool(pi: ExtensionAPI): void {
 		promptSnippet: "Close a ticket that is the same as another one",
 		parameters: Type.Object({ number: Type.Integer(), same_as: Type.Integer() }),
 		async execute(_id, { number, same_as }) {
-			refuse(wrongClose(number, same_as, await openTickets()));
+			const tickets = await openTickets();
+			refuse((isKeeper() ? wrongToKeep([number], tickets) : undefined) ?? wrongClose(number, same_as, tickets));
 			await checkAccount();
-			await closeAsSame(number, same_as);
+			await closeAsSame(number, same_as, ownProfile());
 			return answer(`#${number} is closed.`);
+		},
+	});
+}
+
+function lessonTool(pi: ExtensionAPI): void {
+	pi.registerTool({
+		name: "ticket_lesson",
+		label: "Propose a lesson",
+		description: "Make a ticket in Ideas that proposes a linter or a rule for a mistake that came back, or to remove a rule. pitfall is its name, or new. lines is only for new: the numbers of the lines of the log that are the same mistake. title is at most 72 characters, text at most 300 words: what should change, and in which skill or linter. The mistakes are put under the text by themselves.",
+		promptSnippet: "Propose a linter or a rule for a mistake that came back, or to remove a rule",
+		parameters: Type.Object({ pitfall: Type.String(), lines: Type.Optional(Type.Array(Type.Integer())), title: Type.String(), text: Type.String() }),
+		async execute(_id, { title, text, ...lesson }) {
+			const log = readLog(progressLog);
+			const open = (await openTickets()).map((ticket) => ticket.number);
+			refuse(wrongNew(title, text) ?? wrongLesson(log, readPitfalls(root), open, lesson, lessonLimits(root).after));
+			await checkAccount();
+			const mistakes = mistakesOf(log, lesson);
+			const examples = mistakes.length ? `\n\nThe mistake:\n${mistakes.map((line) => `- ${mistakeText(line)}`).join("\n")}` : "";
+			const number = await newTicket(title.trim(), "Task", `${text.trim()}${examples}`, "Ideas");
+			addProposal(progressLog, number, ownProfile(), title.trim(), lesson.pitfall, mistakes.map((line) => line.number));
+			const { body } = await readTicket(number);
+			changeQueue(queueFile, (queue) => rememberLookedAt(queue, number, body));
+			return answer(`#${number} is in Ideas.`);
+		},
+	});
+}
+
+/** What the keeper may do. Nothing here moves a ticket to another column. */
+function keepingTools(pi: ExtensionAPI): void {
+	readingTools(pi);
+	orderTool(pi);
+	closeTool(pi);
+	lessonTool(pi);
+
+	pi.registerTool({
+		name: "ticket_text",
+		label: "Write the text of a ticket",
+		description: "Write a clearer text for a ticket in Ideas or Backlog, or the text of two tickets that become one. The text replaces the old one, so keep everything that was asked and measured, and the own words of the user. The title and the column stay.",
+		promptSnippet: "Make the text of a ticket in Ideas or Backlog clearer",
+		parameters: Type.Object({ number: Type.Integer(), text: Type.String() }),
+		async execute(_id, { number, text }) {
+			refuse(wrongToKeep([number], await openTickets()) ?? wrongKeptText(text));
+			await checkAccount();
+			await writeBody(number, text.trim());
+			// What GitHub made of it, so that its own change is not new to the keeper.
+			const { body } = await readTicket(number);
+			changeQueue(queueFile, (queue) => rememberLookedAt(queue, number, body));
+			return answer(`The text of #${number} is changed.`);
+		},
+	});
+
+	pi.registerTool({
+		name: "ticket_propose",
+		label: "Propose something to the user",
+		description: "Propose to the user that a ticket in Ideas or Backlog goes to Next, or away. It changes nothing: the user decides. reason is one reason, in one paragraph of at most 280 characters, for someone who does not read code.",
+		promptSnippet: "Propose to the user what goes to Next, or away",
+		parameters: Type.Object({ number: Type.Integer(), to: StringEnum(PLACES_TO_PROPOSE), reason: Type.String() }),
+		async execute(_id, { number, to, reason }) {
+			const tickets = await openTickets();
+			refuse(wrongToKeep([number], tickets) ?? wrongUpdate(reason));
+			const { title } = tickets.find((ticket) => ticket.number === number)!;
+			tell("proposal", proposalText(number, title, to, reason), [number]);
+			return answer(`The proposal for #${number} waits for the user.`);
+		},
+	});
+}
+
+function tidyTool(pi: ExtensionAPI): void {
+	pi.registerTool({
+		name: "ticket_tidy",
+		label: "Let the keeper tidy Ideas and Backlog",
+		description: "Only when the user asks for it: start a round of the keeper, who looks through all of Ideas and Backlog. Its proposals come by themselves, through the queue.",
+		promptSnippet: "Start a round of the keeper when the user asks for it",
+		parameters: Type.Object({}),
+		async execute() {
+			const tickets = await openTickets();
+			const when = { isRunning: isTaken(keepLock), isAsked: true };
+			if (!changeQueue(queueFile, (queue) => startKeeping(queue, tickets, keeperLimits(root), when))) throw new Error("The keeper can not start now: it has a round already, or the refiner works on a comment.");
+			start("keep");
+			return answer("The keeper looks through Ideas and Backlog. Its proposals come by themselves.");
 		},
 	});
 }
@@ -393,10 +534,16 @@ function queueTools(pi: ExtensionAPI): void {
 	pi.registerTool({
 		name: "ticket_finish",
 		label: "Finish what is open",
-		description: "End what came from the queue, so that the next one can come. said is what the user said about it, or why it waits, it is written in the log. back is true when it goes back in the queue.",
+		description: "End what came from the queue, so that the next one can come. said is what the user said about it, or why it waits, it is written in the log. back is true when it goes back in the queue. A comment of the user first needs its answer under the ticket.",
 		promptSnippet: "Finish what came from the queue, or put it back",
 		parameters: Type.Object({ said: Type.String(), back: Type.Boolean() }),
 		async execute(_id, { said, back }, _signal, _onUpdate, ctx) {
+			const { open } = readQueue(queueFile);
+			if (open?.comment && open.session === ctx.sessionManager.getSessionId() && !back) {
+				const [number] = open.tickets;
+				const { comments } = await readTicket(number);
+				if (!isAnswered(comments, open.comment, project.agent)) throw new Error(`The comment under #${number} has no answer there yet. Give it with ticket_answer.`);
+			}
 			const item = changeQueue(queueFile, (queue) => finish(queue, ctx.sessionManager.getSessionId(), back, Date.now()));
 			if (!item) throw new Error("Nothing is open in this session.");
 			const { id, kind, text, tickets } = item;
@@ -491,16 +638,16 @@ function messages(pi: ExtensionAPI): void {
 		const look = async () => {
 			const asked = Date.now();
 			const tickets = await waitingTickets();
+			const all = await openTickets();
 			if (!watcher) return;
-			const waits = readQueue(queueFile).items.some((item) => item.tickets.length);
-			const hasWork = waits || tickets.some((ticket) => ticket.built || ticket.atCi) || approvedFeatures(tickets).length;
-			const all = hasWork ? await openTickets() : [];
 			const round = changeQueue(queueFile, (queue) => {
 				settle(queue, all, (number) => !!progressOf(number).problem, asked);
 				putRefused(queue, refused(tickets, project.agent), Date.now());
 				return startRound(queue, toRefine(tickets), Date.now(), refineAfterMinutes(root), isTaken(refineLock));
 			});
 			if (round) start("refine", round);
+			const when = { isRunning: isTaken(keepLock), isAsked: false };
+			if (changeQueue(queueFile, (queue) => startKeeping(queue, all, keeperLimits(root), when))) start("keep");
 			for (const number of toApprove(all)) await move(number, "Approved");
 			// The feature leaves Approved, so what is refined later is not approved with it.
 			for (const number of approvedFeatures(all)) {
@@ -513,16 +660,33 @@ function messages(pi: ExtensionAPI): void {
 			await git("fetch", "-q", "--prune", "origin");
 			start("chain");
 		};
-		let lastProblem = "";
-		const lookAgain = () =>
-			look()
-				.finally(offerNext)
-				.then(moveRefused)
-				.then(() => (lastProblem = ""))
-				.catch((error) => {
-					if (watcher && error.message !== lastProblem) ctx.ui.notify(`Tickets: ${error.message}`, "error");
-					lastProblem = error.message;
-				});
+		const lookForComments = async () => {
+			const openNumbers = async () => {
+				await checkAccount();
+				return (await openTickets()).map(({ number }) => number);
+			};
+			await takeComments(commentsFile, project.agent, new Date().toISOString(), { writtenSince, openNumbers, see: giveEyes });
+			if (!watcher) return;
+			const comments = readComments(commentsFile);
+			if ((toSort(comments).length && !isTaken(sortLock)) || (toRefineFor(comments).length && !isTaken(refineLock) && !isTaken(keepLock))) start("talk");
+		};
+		/** The same problem is told once. */
+		const tellProblem = (work: () => Promise<void>) => {
+			let last = "";
+			return () =>
+				work()
+					.then(() => (last = ""))
+					.catch((error) => {
+						if (watcher && error.message !== last) ctx.ui.notify(`Tickets: ${error.message}`, "error");
+						last = error.message;
+					});
+		};
+		const lookAtBoard = tellProblem(() => look().finally(offerNext).then(moveRefused));
+		const lookAtComments = tellProblem(lookForComments);
+		const lookAgain = () => {
+			lookAtBoard();
+			lookAtComments();
+		};
 		watcher = fs.watch(logs, (_kind, name) => {
 			if (name === path.basename(signal)) passOn(takeNews());
 		});
@@ -556,9 +720,16 @@ function messages(pi: ExtensionAPI): void {
 	});
 }
 
+const openAtStart = (pi: ExtensionAPI, profile: string, ticket?: number) =>
+	giveAtStart(pi, progressLog, () => readNamedProfile(root, profile).startsWith, ticket);
+
 export default function (pi: ExtensionAPI) {
 	// Only the agents that the ticket tools start have a role, the session of the user has none.
-	if (process.env.TICKET_ROLE) stopCommands(pi);
+	if (process.env.TICKET_ROLE) {
+		stopCommands(pi);
+		followSession(pi);
+		openAtStart(pi, process.env.TICKET_PROFILE!, Number(process.env.TICKET) || undefined);
+	}
 	if (process.env.TICKET_ROLE === "research") {
 		checkTools(pi, process.env.TICKET_TOOLS?.split(",") ?? []);
 		return handoverTool(pi, process.env.RESEARCH_HANDOVER!);
@@ -573,6 +744,10 @@ export default function (pi: ExtensionAPI) {
 	if (process.env.TICKET_ROLE === "plan") {
 		checkTools(pi, process.env.TICKET_TOOLS?.split(",") ?? []);
 		return planningTools(pi);
+	}
+	if (process.env.TICKET_ROLE === "keep") {
+		checkTools(pi, process.env.TICKET_TOOLS?.split(",") ?? []);
+		return keepingTools(pi);
 	}
 	const number = Number(process.env.TICKET);
 	if (number) {
@@ -589,13 +764,16 @@ export default function (pi: ExtensionAPI) {
 	// The session of a builder opens in its worktree, and what is built there can be broken.
 	if (path.dirname(root) === trees) return;
 	startHost(pi, readNamedProfile(root, "host"), process.argv, () => {
+		followSession(pi);
+		openAtStart(pi, "host");
 		refiningTools(pi);
-		answerTool(pi);
+		goOnTool(pi);
 		logTools(pi);
 		researchTool(pi);
 		deliverTool(pi);
 		userCommand(pi);
 		queueTools(pi);
+		tidyTool(pi);
 		messages(pi);
 	});
 }

@@ -1,10 +1,11 @@
 // What needs the user waits here, one thing at a time, for all windows of pi.
+import { createHash } from "node:crypto";
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { take } from "./github.ts";
-import { KINDS, type News, type Ticket, type WaitingKind } from "./rules.ts";
+import { isForLater, KINDS, type News, type Ticket, type WaitingKind } from "./rules.ts";
 
-export type Item = { id: number; kind: WaitingKind; text: string; tickets: number[]; since: number; waitsSince: number };
+export type Item = { id: number; kind: WaitingKind; text: string; tickets: number[]; since: number; waitsSince: number; comment?: string };
 export type Window = { window: number; session: string };
 export type Queue = {
 	items: Item[];
@@ -20,19 +21,23 @@ export type Queue = {
 	given: number[];
 	/** The reasons why tickets are not built that are told already. */
 	refused: string[];
+	/** The text that the keeper saw of each ticket, as a mark. */
+	lookedAt: Record<number, string>;
+	/** What was not looked at when the last round of the keeper started, with the same marks. */
+	givenToKeeper: Record<number, string>;
 };
 
-const empty = (): Queue => ({ items: [], lastId: 0, inNext: [], addedAt: 0, given: [], refused: [] });
+const empty = (): Queue => ({ items: [], lastId: 0, inNext: [], addedAt: 0, given: [], refused: [], lookedAt: {}, givenToKeeper: {} });
 
 export const inOrder = (items: Item[]) =>
 	[...items].sort((a, b) => KINDS.indexOf(a.kind) - KINDS.indexOf(b.kind) || a.since - b.since || a.id - b.id);
 
-export function put(queue: Queue, { kind, text, tickets = [] }: News, now: number): void {
+export function put(queue: Queue, { kind, text, tickets = [], comment }: News, now: number): void {
 	// What is open can happen again after it was talked about, so that one does not count.
 	if (kind === "merged") return;
 	const same = queue.items.find((item) => item.kind === kind && item.text === text);
 	if (same) return void (same.tickets = [...new Set([...same.tickets, ...tickets])]);
-	queue.items.push({ id: ++queue.lastId, kind, text, tickets, since: now, waitsSince: now });
+	queue.items.push({ id: ++queue.lastId, kind, text, tickets, since: now, waitsSince: now, ...(comment && { comment }) });
 }
 
 /** Gives all of Next when a round of refining has to start now. What no round had yet starts one, once. */
@@ -50,6 +55,38 @@ export function startRound(queue: Queue, inNext: number[], now: number, afterMin
 export function addAgain(queue: Queue, number: number): void {
 	queue.inNext = queue.inNext.filter((other) => other !== number);
 	queue.given = queue.given.filter((other) => other !== number);
+}
+
+const markOf = (body: string) => createHash("sha256").update(body).digest("hex").slice(0, 16);
+
+export function rememberLookedAt(queue: Queue, number: number, body: string): void {
+	queue.lookedAt[number] = markOf(body);
+}
+
+type Kept = Pick<Ticket, "number" | "status"> & { body: string };
+
+/** A text that changed is new again. */
+const notLookedAt = (queue: Queue, tickets: Kept[]) => tickets.filter((ticket) => isForLater(ticket) && queue.lookedAt[ticket.number] !== markOf(ticket.body));
+
+const AHEAD = ["Next", "Refined", "Approved"];
+
+export type KeeperLimits = { nearlyEmpty: number; notLookedAt: number };
+
+/** Tells if a round of the keeper has to start now. What a round had already does not start one again by itself. */
+export function startKeeping(queue: Queue, tickets: Kept[], limits: KeeperLimits, { isRunning, isAsked }: { isRunning: boolean; isAsked: boolean }): boolean {
+	const unseen = notLookedAt(queue, tickets);
+	const hasNew = unseen.some(({ number, body }) => queue.givenToKeeper[number] !== markOf(body));
+	const ahead = tickets.filter(({ status }) => AHEAD.includes(status));
+	const isDue = hasNew && (ahead.length < limits.nearlyEmpty || unseen.length > limits.notLookedAt);
+	if (isRunning || !(isAsked || isDue)) return false;
+	queue.givenToKeeper = Object.fromEntries(unseen.map(({ number, body }) => [number, markOf(body)]));
+	return true;
+}
+
+/** What a round passed over. What someone else added or changed meanwhile is for the next one. */
+export function passedOver(queue: Queue, before: Kept[], after: Kept[]): number[] {
+	const isSame = (ticket: Kept) => before.some((old) => old.number === ticket.number && old.body === ticket.body);
+	return notLookedAt(queue, after).filter(isSame).map(({ number }) => number);
 }
 
 export function putRefused(queue: Queue, refused: { number: number; text: string }[], now: number): void {
@@ -122,8 +159,9 @@ export function takeFirst(queue: Queue, id: number, here: Window): Item | undefi
 	return openItem(queue, queue.items.find((item) => item.id === id)!, here);
 }
 
-function isSolved({ kind, tickets }: Item, all: Ticket[], hasProblem: (number: number) => boolean): boolean {
-	if (!tickets.length) return false;
+function isSolved({ kind, tickets, comment }: Item, all: Ticket[], hasProblem: (number: number) => boolean): boolean {
+	// A comment needs its answer, whatever happens with its ticket.
+	if (!tickets.length || comment) return false;
 	const still = (number: number) => {
 		const status = all.find((ticket) => ticket.number === number)?.status;
 		if (!status) return false;
@@ -131,6 +169,7 @@ function isSolved({ kind, tickets }: Item, all: Ticket[], hasProblem: (number: n
 		if (kind === "stopped" || kind === "question") return hasProblem(number);
 		if (kind === "refining" || kind === "approve") return status === "Refined";
 		if (kind === "test") return status === "Review";
+		if (kind === "proposal") return isForLater({ status });
 		return true;
 	};
 	return !tickets.some(still);
@@ -139,6 +178,11 @@ function isSolved({ kind, tickets }: Item, all: Ticket[], hasProblem: (number: n
 /** `all` are the open tickets as they were at `asked`, what came later is not judged by them. What is open stays until the agent finishes it. */
 export function settle(queue: Queue, all: Ticket[], hasProblem: (number: number) => boolean, asked: number): void {
 	queue.items = queue.items.filter((item) => item.since >= asked || !isSolved(item, all, hasProblem));
+}
+
+/** The text of a ticket has no question any more. */
+export function questionAnswered(queue: Queue, number: number): void {
+	queue.items = queue.items.filter(({ kind, tickets, comment }) => kind !== "refining" || comment || !tickets.includes(number));
 }
 
 /** What happened to more tickets does not name them, they can still be added while it waits. */

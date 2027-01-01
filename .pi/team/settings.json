@@ -1,10 +1,18 @@
 {
 	"feature_review": "anthropic/claude-opus-5-6:high",
+	"sort_model": "anthropic/claude-haiku-5-5:low",
 	"agents_at_once": 3,
+	"skill_triggers": "~/private/pi-stack/extensions/skill-triggers",
 	"red_before_new_builder": 3,
 	"refine_after_minutes": 15,
 	"quiet_minutes": 3,
 	"interrupt_after_minutes": 15,
+	"log_minutes": 5,
+	"log_model": "anthropic/claude-haiku-5-5:low",
+	"nearly_empty": 3,
+	"not_looked_at": 20,
+	"propose_after": 2,
+	"rule_unused_days": 90,
 	"difficulties": {
 		"Simple": { "build": "anthropic/claude-haiku-5-5:medium", "review": "none" },
 		"Light": { "build": "anthropic/claude-sonnet-5-6:low", "review": "anthropic/claude-sonnet-5-6:medium" },

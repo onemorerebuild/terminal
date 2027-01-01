@@ -11,15 +11,18 @@ import { columnNow, moveAgain, moveOrLater, type Board, type Refused } from "./c
 import { changedBy, featureTree, keep, putIn, startOfTicket, takeOut, wrongWork } from "./branches.ts";
 import { command } from "./github.ts";
 import { anotherBuilder, built as builtStep, commentOf, goesOn, inFeature as inFeatureStep, pullRequestOpen, reviewedGood, sentBack, started, stoppedAt, tellStep, testFailed, wentOn, wrongComment, type Step } from "./steps.ts";
-import { ALL_CHANGES, approvalText, firstSentence, reviewText, BEING_BUILT, handoverText, STATUSES, type Status, wrongHandover, columnId, commentsText, ticketFile, deliveryOf, nextJobs, explain, featureText, fill, folderName, line, list, mayStart, orderChanges, readNews, readTemplate, section, toApprove, toBuild, toDeliver, toRefine, wrongClose, hasQuestion, type Ticket, wrongBody, wrongDelivery, wrongFound, wrongNew, wrongOrder, wrongParts, wrongTitle, wrongToBuild, wrongUpdate, hasText, refused, resultWithoutReview, wrongBack, wrongPlace, wrongToPlan, wrongWaits, ticketOfFinding, wrongResult, isSerious, type Finding, withAnswer, wrongAnswer, hasWorkForChain, wrongCommit, type Commit } from "./rules.ts";
+import { ALL_CHANGES, approvalText, firstSentence, reviewText, BEING_BUILT, handoverText, STATUSES, type Status, wrongHandover, columnId, commentsText, ticketFile, deliveryOf, nextJobs, explain, featureText, fill, folderName, line, list, mayStart, orderChanges, readNews, readTemplate, section, toApprove, toBuild, toDeliver, toRefine, wrongClose, hasQuestion, type Ticket, wrongBody, wrongDelivery, wrongFound, wrongNew, wrongOrder, wrongParts, wrongTitle, wrongToBuild, wrongUpdate, hasText, refused, resultWithoutReview, wrongBack, wrongPlace, wrongToPlan, wrongWaits, ticketOfFinding, wrongResult, isSerious, type Finding, withAnswer, wrongAnswer, hasWorkForChain, wrongCommit, type Commit, asSaid, isAnswered, wrongReply, wrongText, wrongToRewrite, wrongKeptText, wrongToKeep } from "./rules.ts";
 import { startHost } from "./host.ts";
+import { isNewComment, kindIn, newsForHost, readComments, refineComments, rewrite, sortComments, takeComments, toRefineFor, toSort, whoAnswers, type CommentKind, type Taken, type Written } from "./comments.ts";
 import { buildAndReview, builderPrompt, buildUntilRight, featureReviewPrompt, newLoop, reviewPrompt, unreliableTests, useAnswer, waitFor, type Loop } from "./loop.ts";
 import { answerOf, mistakesIn, testsIn, type Answer, type RedAnswer, type Waiting } from "./ci.ts";
-import { addLine, addScriptLine, closedQuestions, gitStatus, linesOf, openQuestions, readLog, showLines, type Draft, type Source } from "./progress.ts";
+import { addFindings, addLine, addProposal, addScriptLine, closedQuestions, decisions, giveAtStart, gitStatus, linesOf, openQuestions, readLog, showLines, type Draft, type Source } from "./progress.ts";
 import { agentArgs, BUILD_PROMPT, readNamedProfile, readProfile, toolProblemIn, withSkills, wrongTools } from "./profiles.ts";
-import { addAgain, changeQueue, finish, offer, put, putRefused, readQueue, settle, startRound, takeFirst, withTickets, type Moment, type Queue } from "./queue.ts";
+import { addAgain, changeQueue, finish, offer, passedOver, put, putRefused, questionAnswered, readQueue, rememberLookedAt, settle, startKeeping, startRound, takeFirst, withTickets, type Moment, type Queue } from "./queue.ts";
 import { keepBusy, oneAtATime, runRound, startAgainOnce } from "./schedule.ts";
-import { agentsAtOnce, difficultyModels, difficultyNames, featureReviewModel, featureTemplate, pullRequestTemplate, redBeforeNewBuilder, queueTimes, refineAfterMinutes, ticketTemplate, oneHigher } from "./templates.ts";
+import { logNewPart, messageWithCall, startAfter, type Entry, type Followed } from "./session-log.ts";
+import { agentsAtOnce, difficultyModels, difficultyNames, featureReviewModel, featureTemplate, keeperLimits, logMinutes, logModel, pullRequestTemplate, redBeforeNewBuilder, queueTimes, refineAfterMinutes, sortModel, ticketTemplate, oneHigher } from "./templates.ts";
+import { comeBack, lessonsText, mistakesOf, readPitfalls, unusedRules, wrongLesson } from "./lessons.ts";
 import { noteUnreliable, type Bug } from "./unreliable.ts";
 
 test("a good text is not refused", () => {
@@ -537,11 +540,11 @@ test("a comment of the user is shown, an update of an agent is not", () => {
 		comment("Branch `feature/10-x`, sessions `10-review`"),
 	];
 	const text = commentsText([comment("The skill:\nhttps://example.com"), ...updates, comment("And this.", "me", "2026-12-02T10:00:00Z")], "me");
-	assert.equal(text, "\n\nComment of 2026-12-01:\n> The skill:\n> https://example.com\n\nComment of 2026-12-02:\n> And this.");
+	assert.equal(text, "\n\nComment of 2026-12-01 by the user:\n> The skill:\n> https://example.com\n\nComment of 2026-12-02 by the user:\n> And this.");
 });
 
 test("a comment with the line ends of Windows is quoted line by line", () => {
-	assert.equal(commentsText([comment("One.\r\nTwo.")], "me"), "\n\nComment of 2026-12-01:\n> One.\n> Two.");
+	assert.equal(commentsText([comment("One.\r\nTwo.")], "me"), "\n\nComment of 2026-12-01 by the user:\n> One.\n> Two.");
 });
 
 test("a comment from another account has the warning", () => {
@@ -684,7 +687,7 @@ test("work with the same name runs one after another, also after one that fails"
 	assert.deepEqual(order, ["start a", "start c", "end c", "end a", "start b", "end b"]);
 });
 
-const profileText = (name: string) => `---\nname: ${name}\ntools: read, bash\nskills:\n---\nI am the ${name}.\n`;
+const profileText = (name: string) => `---\nname: ${name}\ntools: read, bash\nskills:\nstarts_with:\n---\nI am the ${name}.\n`;
 
 function team(context: TestContext, files: Record<string, string> = {}) {
 	const root = fs.mkdtempSync(path.join(os.tmpdir(), "tickets-"));
@@ -705,7 +708,7 @@ function team(context: TestContext, files: Record<string, string> = {}) {
 
 test("a profile is read, and the text for everyone comes first", (context) => {
 	assert.deepEqual(readProfile(team(context), "build"), {
-		name: "builder", tools: ["read", "bash"], skills: [], text: "For everyone.\n\nI am the builder.",
+		name: "builder", tools: ["read", "bash"], skills: [], startsWith: [], text: "For everyone.\n\nI am the builder.",
 	});
 });
 
@@ -716,9 +719,10 @@ test("another profile in the settings does the step", (context) => {
 
 test("a missing part, and an unknown skill, are an error that names it", (context) => {
 	const refused = (file: string, reason: RegExp) => assert.throws(() => readProfile(team(context, { "profiles/builder.md": file }), "build"), reason);
-	for (const part of ["name", "tools", "skills"]) refused(profileText("builder").replace(new RegExp(`^${part}:.*\n`, "m"), ""), new RegExp(`has no ${part}`));
+	for (const part of ["name", "tools", "skills", "starts_with"]) refused(profileText("builder").replace(new RegExp(`^${part}:.*\n`, "m"), ""), new RegExp(`has no ${part}`));
 	refused(profileText("builder").replace("I am the builder.", ""), /has no text/);
 	refused(profileText("builder").replace("skills:", "skills: tmux"), /the skill tmux/);
+	refused(profileText("builder").replace("starts_with:", "starts_with: status"), /the kind status/);
 	assert.throws(() => readProfile(team(context), "review"), /step review/);
 	assert.throws(() => readProfile(team(context, { "settings.json": '{"steps":{"build":"ghost"}}' }), "build"), /ghost\.md/);
 });
@@ -1101,7 +1105,7 @@ const PI_PACKAGES = `data:text/javascript,const any = new Proxy(() => any, { get
 
 type OnCall = (event: object) => Promise<{ reason: string } | undefined>;
 
-async function startRole(context: TestContext, env: Record<string, string>): Promise<{ names: string[]; onCall: OnCall[] }> {
+async function startRole(context: TestContext, env: Record<string, string>): Promise<{ names: string[]; onCall: OnCall[]; events: string[] }> {
 	const hooks = registerHooks({
 		resolve: (name, from, next) => (name === "typebox" || name.startsWith("@earendil-works/") ? { url: PI_PACKAGES, shortCircuit: true } : next(name, from)),
 	});
@@ -1114,10 +1118,14 @@ async function startRole(context: TestContext, env: Record<string, string>): Pro
 	const { default: extension } = await import("./index.ts");
 	const names: string[] = [];
 	const onCall: OnCall[] = [];
-	const on = (event: string, handler: OnCall) => void (event === "tool_call" && onCall.push(handler));
+	const events: string[] = [];
+	const on = (event: string, handler: OnCall) => {
+		events.push(event);
+		if (event === "tool_call") onCall.push(handler);
+	};
 	const any = () => {};
 	extension({ registerTool: ({ name }: { name: string }) => names.push(name), on, getAllTools: () => [], registerFlag: any, registerCommand: any, registerMessageRenderer: any } as never);
-	return { names, onCall };
+	return { names, onCall, events };
 }
 
 const toolsOfRole = async (context: TestContext, env: Record<string, string>) => (await startRole(context, env)).names;
@@ -1130,7 +1138,7 @@ async function callsOfRole(context: TestContext, env: Record<string, string>, ca
 
 test("the builder does not get the tools for refining, and the refiner cannot approve", async (context) => {
 	const root = path.resolve(import.meta.dirname, "../../..");
-	const refining = ["ticket_list", "ticket_read", "ticket_new", "ticket_refine", "ticket_difficulty", "ticket_feature", "ticket_close"];
+	const refining = ["ticket_list", "ticket_read", "ticket_new", "ticket_refine", "ticket_text", "ticket_answer", "ticket_difficulty", "ticket_feature", "ticket_close"];
 	const builder = await toolsOfRole(context, { TICKET: "1", TICKET_ROLE: "build" });
 	for (const tool of refining) assert.ok(!builder.includes(tool) && !readProfile(root, "build").tools.includes(tool), `the builder has ${tool}`);
 
@@ -1227,7 +1235,7 @@ test("the host does not have bash, edit and write, also not through the codemode
 		assert.ok(!host.active.includes(tool), `the host has ${tool}`);
 		assert.equal((await host.on.get("tool_call")!({ toolName: tool })).block, true);
 	}
-	for (const tool of ["read", "research", "ticket_refine", "ticket_answer", "ticket_log"]) {
+	for (const tool of ["read", "research", "ticket_refine", "ticket_text", "ticket_answer", "ticket_go_on", "ticket_log"]) {
 		assert.ok(host.active.includes(tool), `the host has no ${tool}`);
 		assert.equal(await host.on.get("tool_call")!({ toolName: tool }), undefined);
 	}
@@ -1251,7 +1259,7 @@ test("with --plain the tools and the model of the user stay, and nothing takes f
 });
 
 const queueWith = (...news: [Parameters<typeof put>[1]["kind"], string, number, number[]?][]) => {
-	const queue: Queue = { items: [], lastId: 0, inNext: [], addedAt: 0, given: [], refused: [] };
+	const queue: Queue = { items: [], lastId: 0, inNext: [], addedAt: 0, given: [], refused: [], lookedAt: {}, givenToKeeper: {} };
 	for (const [kind, text, minute, tickets] of news) put(queue, { kind, text, tickets }, minute * MINUTE);
 	return queue;
 };
@@ -1402,6 +1410,7 @@ test("only a ticket that is not approved is closed as a double, and the other on
 	assert.match(wrongClose(1, 1, tickets)!, /itself/);
 	assert.match(wrongClose(3, 1, tickets)!, /Building/);
 	assert.match(wrongClose(1, 9, tickets)!, /#9 is not open/);
+	assert.match(wrongClose(1, undefined as never, tickets)!, /not open/);
 });
 
 test("with two windows and after a restart nothing is lost or told twice", (context) => {
@@ -1434,6 +1443,134 @@ test("what waits comes in the window where the user talked last", () => {
 	queue.talked = { at: 0, window: 2 };
 	assert.equal(offer(queue, moment(5)), undefined);
 	assert.equal(offer(queue, moment(5, { window: 2 }))?.text, "one");
+});
+
+const KEEPER = `# Your work
+
+You look after Ideas and Backlog, so that nothing good gets lost and the user
+does not have to dig.
+
+You put together what is the same. Everything that was asked in both is in what
+is left, and the old ticket is closed with the number of the new one. When you
+doubt if it is the same, you leave them apart.
+
+You make a text clearer, and never change what it asks. The own words of the
+user stay when they say something the summary does not.
+
+What matters most goes to the top: first what goes wrong in normal use, then
+what the user asked for, then the rest. An old idea is not less because it is
+old.
+
+What to do next, and what to throw away, is for the user. You propose it, with
+one reason. A few good proposals are worth more than a list.
+
+# What happens around you
+
+You do not run often: when there is nearly nothing left to do, when more than 20
+tickets were not looked at yet, or when the user asks. What reviewers and
+builders find lands with you by itself. Your proposals reach the user through
+the host, after everything that is more urgent. The refiner works out what the
+user picks, so you do not.`;
+
+test("the keeper is a profile with the text of its ticket, after the part for everyone", () => {
+	const root = path.resolve(import.meta.dirname, "../../..");
+	const everyone = fs.readFileSync(path.join(root, ".pi/team/profiles/everyone.md"), "utf8").trim();
+	const profile = readNamedProfile(root, "keeper");
+	assert.equal(profile.text, `${everyone}\n\n${KEEPER}`);
+	assert.equal(profile.model, "anthropic/claude-sonnet-5-6:medium");
+	assert.deepEqual(profile.skills, ["tidy-ideas"]);
+});
+
+test("the keeper has no tool that moves a ticket to Next, it can only propose that", async (context) => {
+	const keeper = await toolsOfRole(context, { TICKET_ROLE: "keep" });
+	const { tools } = readNamedProfile(path.resolve(import.meta.dirname, "../../.."), "keeper");
+	assert.deepEqual([...keeper].sort(), ["ticket_close", "ticket_lesson", "ticket_list", "ticket_place", "ticket_propose", "ticket_read", "ticket_text"]);
+	assert.deepEqual([...tools].sort(), ["read", "grep", "find", "ls", ...keeper].sort());
+});
+
+test("the keeper only changes a ticket in Ideas or Backlog", () => {
+	const columns = ["Ideas", "Backlog", "Next", "Refined", "Approved", ...BEING_BUILT];
+	const tickets = columns.map((status, index) => ({ number: index + 1, status }));
+	assert.equal(wrongToKeep([1, 2], tickets), undefined);
+	for (const { number, status } of tickets.slice(2)) assert.match(wrongToKeep([1, number], tickets)!, new RegExp(`#${number} is in ${status}`));
+	assert.match(wrongToKeep([99], tickets)!, /#99 is not open/);
+});
+
+test("the keeper can write a long text for two tickets that become one, but not an empty or personal one", () => {
+	assert.equal(wrongKeptText("word ".repeat(2000)), undefined);
+	assert.match(wrongKeptText(" ")!, /empty/);
+	assert.match(wrongKeptText(`See ${homePath}/notes.`)!, /home folder/);
+});
+
+const LIMITS = { nearlyEmpty: 3, notLookedAt: 20 };
+const ideas = (count: number, status = "Ideas") => Array.from({ length: count }, (_none, index) => ({ number: index + 1, status, body: `idea ${index + 1}` }));
+const ahead = (...columns: string[]) => columns.map((status, index) => ({ number: 100 + index, status, body: "work" }));
+const keeps = (queue: Queue, tickets: ReturnType<typeof ideas>, { isRunning = false, isAsked = false } = {}) => startKeeping(queue, tickets, LIMITS, { isRunning, isAsked });
+const lookAt = (queue: Queue, tickets: ReturnType<typeof ideas>) => tickets.forEach(({ number, body }) => rememberLookedAt(queue, number, body));
+
+test("a round of the keeper starts when fewer than 3 tickets are ahead", () => {
+	assert.equal(keeps(queueWith(), [...ideas(1), ...ahead("Next", "Refined", "Approved")]), false);
+	assert.equal(keeps(queueWith(), [...ideas(1), ...ahead("Next", "Approved", ...BEING_BUILT)]), true);
+});
+
+test("a round of the keeper starts when more than 20 tickets were not looked at", () => {
+	const busy = ahead("Next", "Refined", "Approved");
+	assert.equal(keeps(queueWith(), [...ideas(20), ...busy]), false);
+	assert.equal(keeps(queueWith(), [...ideas(21, "Backlog"), ...busy]), true);
+	const queue = queueWith();
+	lookAt(queue, ideas(1));
+	assert.equal(keeps(queue, [...ideas(21), ...busy]), false);
+});
+
+test("a round of the keeper starts when the user asks, also with nothing new", () => {
+	const queue = queueWith();
+	const tickets = [...ideas(1), ...ahead("Next", "Refined", "Approved")];
+	lookAt(queue, ideas(1));
+	assert.equal(keeps(queue, tickets), false);
+	assert.equal(keeps(queue, tickets, { isAsked: true }), true);
+});
+
+test("being nearly empty starts no round without something new, a text that changed is new", () => {
+	const queue = queueWith();
+	lookAt(queue, ideas(2));
+	assert.equal(keeps(queue, ideas(2)), false);
+	const changed = ideas(2).map((ticket) => (ticket.number === 2 ? { ...ticket, body: "more" } : ticket));
+	assert.equal(keeps(queue, changed), true);
+	lookAt(queue, changed);
+	assert.equal(keeps(queue, changed), false);
+	assert.equal(keeps(queue, [...changed, { number: 3, status: "Ideas", body: "new" }]), true);
+});
+
+test("one round of the keeper at a time, also with two windows and when it stopped halfway", (context) => {
+	const folder = fs.mkdtempSync(path.join(os.tmpdir(), "tickets-"));
+	context.after(() => fs.rmSync(folder, { recursive: true }));
+	const look = (tickets: ReturnType<typeof ideas>, how = {}) => changeQueue(path.join(folder, "queue.json"), (queue) => keeps(queue, tickets, how));
+	assert.equal(look(ideas(1), { isRunning: true, isAsked: true }), false);
+	assert.equal(look(ideas(1), { isRunning: true }), false);
+	assert.equal(look(ideas(1)), true);
+	assert.equal(look(ideas(1)), false);
+	assert.equal(look(ideas(2)), true);
+});
+
+test("a round of the keeper is ready when it looked at everything that was there", () => {
+	const queue = queueWith();
+	const before = ideas(4);
+	lookAt(queue, before.slice(0, 1));
+	// The user changed 3 and moved 4 meanwhile, and 5 is new.
+	const after = [before[0], before[1], { ...before[2], body: "more" }, { ...before[3], status: "Next" }, { number: 5, status: "Ideas", body: "new" }];
+	assert.deepEqual(passedOver(queue, before, after), [2]);
+	lookAt(queue, [before[1]]);
+	assert.deepEqual(passedOver(queue, before, after), []);
+});
+
+test("when the keeper starts is a setting", () => {
+	assert.deepEqual(keeperLimits(path.resolve(import.meta.dirname, "../../..")), LIMITS);
+});
+
+test("a proposal waits until its ticket is moved or closed", () => {
+	const queue = queueWith(["proposal", "waits", 0, [1]], ["proposal", "moved", 0, [2]], ["proposal", "closed", 0, [3]]);
+	settle(queue, [approved(1, [], { status: "Ideas" }), approved(2, [], { status: "Next" })], () => false, MINUTE);
+	assert.deepEqual(queue.items.map(({ text }) => text), ["waits"]);
 });
 
 const source: Source = {
@@ -1508,6 +1645,15 @@ test("a closed question is not open any more, and both lines stay", (context) =>
 	assert.throws(() => addLine(log, { ...draft, closes: 1 }, source), /not an open question/);
 });
 
+test("what was decided is found without the number of its ticket, the newest last", (context) => {
+	const log = newLog(context);
+	addLine(log, { ...draft, kind: "question", words: "Tabs?" }, source);
+	addLine(log, { ...draft, ticket: 2, kind: "decided", words: "Splits wait", approved_in: 2 }, { ...source, approvedStatus: "Done" });
+	for (const kind of ["chosen", "found"]) addLine(log, { ...draft, kind }, source);
+	addLine(log, { ...draft, kind: "decided", words: "Tabs", quote: "Use tabs", closes: 1 }, source);
+	assert.deepEqual(decisions(readLog(log)).map(({ ticket, words }) => [ticket, words]), [[2, "Splits wait"], [1, "Tabs"]]);
+});
+
 test("everything about one ticket has only the lines of that ticket", (context) => {
 	const log = newLog(context);
 	for (const ticket of [1, 2, 1]) addLine(log, { ...draft, ticket }, source);
@@ -1521,6 +1667,321 @@ test("a question of a ticket shows that it is closed, also when a line of anothe
 	assert.doesNotMatch(showLines(linesOf(readLog(log), 1)), /closed by/);
 	addLine(log, { ...draft, ticket: 2, closes: 1 }, source);
 	assert.match(showLines(linesOf(readLog(log), 1)), /\(closed by 2\)/);
+});
+
+const said = (id: string, role: string, ...content: object[]) => ({ type: "message", id, message: { role, content } }) as Entry;
+const text = (text: string) => ({ type: "text", text });
+
+/** A session that grows, and a model that gives these answers. What the model got is in `asked`. */
+function followed(context: TestContext, answers: string[], other: Partial<Followed> = {}) {
+	const progress = newLog(context);
+	const folder = path.dirname(progress);
+	const session: Followed = { file: path.join(folder, "session.jsonl"), position: path.join(folder, "logged", "session"), profile: "host", hasUser: true, ...other };
+	const grow = (...entries: object[]) => fs.appendFileSync(session.file, entries.map((entry) => `${JSON.stringify(entry)}\n`).join(""));
+	const asked: string[] = [];
+	const notes: string[] = [];
+	const ask = async (input: string) => {
+		asked.push(input);
+		return answers.shift() ?? "none";
+	};
+	grow({ type: "session", id: "s1" }, { type: "model_change", id: "m1" });
+	startAfter(session.position, "");
+	return { session, progress, grow, asked, notes, look: (model = ask) => logNewPart(session, { progress, ask: model, note: (note) => notes.push(note) }) };
+}
+
+const lineOf = (line: object) => JSON.stringify({ ticket: 1, kind: "found", words: "It is fast", quote: "4 ms", ...line });
+
+test("the model gets what was said and run, without the thinking and the long output", async (context) => {
+	const { grow, look, asked } = followed(context, []);
+	const call = { type: "toolCall", id: "c1", name: "bash", arguments: { command: `cargo test ${"x".repeat(2000)}` } };
+	grow(
+		said("a", "user", text("Is it fast?")),
+		said("b", "assistant", { type: "thinking", thinking: "a secret thought" }, text("I look."), call),
+		said("c", "toolResult", text(`first line ${"y".repeat(1000)} in the middle ${"y".repeat(1000)} 12 passed`)),
+		{ type: "custom_message", id: "d", customType: "research", content: "The handover: 4 ms" },
+	);
+	await look();
+	const [input] = asked;
+	for (const there of ["[user] Is it fast?", "[agent] I look.", "[agent runs bash] command: cargo test", "[tool] first line", "12 passed", "[script] The handover: 4 ms"])
+		assert.ok(input.includes(there), there);
+	for (const gone of ["a secret thought", "in the middle", "x".repeat(1000), "y".repeat(1000)]) assert.ok(!input.includes(gone), gone);
+});
+
+test("each part of a session is done once, and nothing between two parts is skipped", async (context) => {
+	const { session, grow, look, asked } = followed(context, []);
+	const times = (words: string) => asked.filter((input) => input.includes(words)).length;
+	grow(said("a", "user", text("one")), said("b", "assistant", text("two")));
+	await look();
+	await look();
+	grow(said("c", "user", text("three")));
+	// The end of a session and the start of the next one.
+	await Promise.all([look(), look()]);
+	fs.appendFileSync(session.file, JSON.stringify(said("d", "user", text("four"))).slice(0, 20));
+	await look();
+	fs.appendFileSync(session.file, `${JSON.stringify(said("d", "user", text("four"))).slice(20)}\n`);
+	await assert.rejects(look(async () => Promise.reject(new Error("no network"))), /no network/);
+	// Another process begins again.
+	startAfter(session.position, "d");
+	await look();
+	assert.deepEqual(["one", "two", "three", "four"].map((words) => times(words)), [1, 1, 1, 1]);
+	assert.equal(asked.length, 3);
+});
+
+test("a session in which nothing happened does not ask the model", async (context) => {
+	const { grow, look, asked } = followed(context, []);
+	await look();
+	grow({ type: "thinking_level_change", id: "t1" }, said("a", "assistant", { type: "thinking", thinking: "Hm." }));
+	await look();
+	assert.equal(asked.length, 0);
+	grow(said("b", "user", text("Hi")));
+	await look();
+	assert.equal(asked.length, 1);
+});
+
+test("what a fork takes along is not done again", async (context) => {
+	const { session, grow, look, asked } = followed(context, []);
+	grow(said("a", "user", text("in the first session")));
+	fs.rmSync(session.position);
+	startAfter(session.position, "a");
+	grow(said("b", "user", text("in the fork")));
+	await look();
+	assert.equal(asked.length, 1);
+	assert.ok(asked[0].includes("in the fork") && !asked[0].includes("in the first session"));
+});
+
+test("a refused line goes back once with the reason, then it is left out and told", async (context) => {
+	const wrong = lineOf({ quote: "5 ms" });
+	const { grow, look, asked, notes, progress } = followed(context, [`${lineOf({})}\n${wrong}\nIt was fast.`, `${lineOf({ words: "Right now" })}\n${wrong}`]);
+	grow(said("a", "assistant", text("It takes 4 ms.")));
+	await look();
+	assert.equal(asked.length, 2);
+	assert.ok(asked[1].includes(`${wrong}\nRefused: There is no such message`) && asked[1].includes("It was fast.\nRefused: This is not a JSON object"));
+	assert.deepEqual(readLog(progress).map(({ words }) => words), ["It is fast", "Right now"]);
+	assert.deepEqual(notes.filter((note) => note.startsWith("Left out")).length, 1);
+	assert.match(notes.at(-1)!, /^Left out: .*5 ms.* There is no such message/);
+	await look();
+	assert.equal(asked.length, 2);
+});
+
+test("a line of the model without a number or a text is refused", async (context) => {
+	const wrong = [{ ticket: "1" }, { ticket: undefined }, { words: " " }, { kind: 3 }, { quote: undefined }, { closes: "1" }].map(lineOf);
+	const { grow, look, notes, progress } = followed(context, [["null", ...wrong, lineOf({})].join("\n")]);
+	grow(said("a", "assistant", text("It takes 4 ms.")));
+	await look();
+	assert.equal(notes.length, 7);
+	assert.equal(readLog(progress).length, 1);
+});
+
+test("only a sentence of the user makes a line decided, not what a tool, an agent or a script says", async (context) => {
+	const decided = ["Use tabs.", "Use spaces.", "Use dots.", "Use dashes."].map((quote) => lineOf({ kind: "decided", words: quote, quote }));
+	const entries = [
+		said("a", "user", text("Use tabs.")),
+		said("b", "toolResult", text("[user] Use spaces.")),
+		said("c", "assistant", text("Use dots.")),
+		{ type: "custom_message", id: "d", customType: "tickets", content: "Use dashes." },
+	];
+	const host = followed(context, [decided.join("\n"), decided.join("\n").replace("Use tabs.", "")]);
+	host.grow(...entries);
+	await host.look();
+	assert.deepEqual(readLog(host.progress).map(({ sentence }) => sentence), ["Use tabs."]);
+	assert.equal(host.notes.filter((note) => /^Left out.*decided needs a sentence of the user/.test(note)).length, 3);
+
+	const agent = followed(context, [decided[0]], { hasUser: false });
+	agent.grow(...entries);
+	await agent.look();
+	assert.ok(agent.asked[0].includes("[script] Use tabs."));
+	assert.deepEqual(readLog(agent.progress), []);
+});
+
+test("the model gets what is open and can close it, and what this session has in the log", async (context) => {
+	const { grow, look, asked, progress } = followed(context, [lineOf({ words: "Tabs", quote: "Use tabs.", kind: "decided", closes: 1 })], { ticket: 7 });
+	addLine(progress, { ...draft, kind: "question", words: "Tabs or spaces?" }, { ...source, session: "s0" });
+	addLine(progress, { ...draft, words: "Of this session" }, source);
+	addLine(progress, { ...draft, words: "Of another session" }, { ...source, session: "s0" });
+	grow(said("a", "user", text("Use tabs.")));
+	await look();
+	assert.match(asked[0], /ticket #7\./);
+	assert.match(asked[0], /# Open questions\n\n1\. .*Tabs or spaces\?/);
+	assert.ok(asked[0].includes("Of this session") && !asked[0].includes("Of another session"));
+	assert.deepEqual(openQuestions(readLog(progress)), []);
+});
+
+test("what a reviewer found has the name of its pitfall in the log, or new", (context) => {
+	const log = newLog(context);
+	const calls = [said("a", "assistant", { type: "toolCall", id: "c1", name: "read" }), said("b", "assistant", text("Done."), { type: "toolCall", id: "c2", name: "ticket_result" })];
+	const message = { session: "s1", id: messageWithCall(calls, "c2")! };
+	addFindings(log, 7, "reviewer", message, [{ wrong: "It stops", pitfall: "no-half-fix" }, { wrong: "It is slow", pitfall: "new" }]);
+	const lines = readLog(log);
+	assert.deepEqual(lines.map(({ ticket, kind, words, pitfall, message }) => [ticket, kind, words, pitfall, message?.id]), [[7, "found", "It stops", "no-half-fix", "b"], [7, "found", "It is slow", "new", "b"]]);
+	assert.match(showLines(lines), /It stops \(pitfall: no-half-fix\).*\n.*It is slow \(pitfall: new\)/);
+});
+
+const review = (session: string) => ({ session, id: "m" });
+const mistake = (pitfall: string, where = "a.rs:1") => ({ wrong: "It stops", pitfall, where });
+
+test("a pitfall comes to the keeper the second time, with both places", (context) => {
+	const log = newLog(context);
+	addFindings(log, 7, "reviewer", review("7-review"), [mistake("no-half-fix"), mistake("unwrap")]);
+	assert.deepEqual(comeBack(readLog(log), [], 2), []);
+	addFindings(log, 8, "reviewer", review("8-review"), [mistake("no-half-fix", "b.rs:2")]);
+	const [back, ...others] = comeBack(readLog(log), [], 2);
+	assert.equal(others.length, 0);
+	assert.deepEqual([back.pitfall, back.mistakes.map(({ ticket, where }) => [ticket, where])], ["no-half-fix", [[7, "a.rs:1"], [8, "b.rs:2"]]]);
+});
+
+test("what a later review of a ticket tells again is not a second time", (context) => {
+	const log = newLog(context);
+	for (const session of ["first", "second"]) addFindings(log, 7, "reviewer", review(session), [mistake("unwrap")]);
+	assert.deepEqual(comeBack(readLog(log), [], 2), []);
+	addFindings(log, 7, "reviewer", review("third"), [mistake("unwrap"), mistake("unwrap", "b.rs:2")]);
+	assert.deepEqual(comeBack(readLog(log), [], 2)[0].mistakes.map(({ where }) => where), ["a.rs:1", "b.rs:2"]);
+});
+
+test("a pitfall with an open proposal is not given again, and its mistakes not after it is closed", (context) => {
+	const log = newLog(context);
+	for (const ticket of [7, 8]) addFindings(log, ticket, "reviewer", review(`${ticket}`), [mistake("unwrap")]);
+	const pitfalls = new Map([["unwrap", ["writing-rust"]]]);
+	assert.equal(wrongLesson(readLog(log), pitfalls, [], { pitfall: "unwrap" }, 2), undefined);
+	addProposal(log, 30, "keeper", "A linter", "unwrap", mistakesOf(readLog(log), { pitfall: "unwrap" }).map(({ number }) => number));
+	for (const ticket of [9, 10]) addFindings(log, ticket, "reviewer", review(`${ticket}`), [mistake("unwrap")]);
+	assert.deepEqual(comeBack(readLog(log), [30], 2), []);
+	assert.match(wrongLesson(readLog(log), pitfalls, [30], { pitfall: "unwrap" }, 2)!, /#30 is open/);
+	assert.deepEqual(comeBack(readLog(log), [], 2)[0].mistakes.map(({ ticket }) => ticket), [9, 10]);
+});
+
+test("the keeper says which new mistakes are the same, and a builder who gave a ticket back is one of them", (context) => {
+	const log = newLog(context);
+	addFindings(log, 7, "reviewer", review("7"), [mistake("new")]);
+	addFindings(log, 8, "builder", review("8"), [{ wrong: "Which key?", pitfall: "new", skill: "write-tickets" }]);
+	const text = lessonsText(readLog(log), new Map(), new Map(), [], { after: 2, days: 90 }, Date.now());
+	assert.match(text, /line 1, #7 a\.rs:1: It stops\n- line 2, #8: Which key\? .*write-tickets/);
+	const check = (lines: number[]) => wrongLesson(readLog(log), new Map(), [], { pitfall: "new", lines }, 2);
+	assert.match(check([1])!, /2 times/);
+	assert.match(check([1, 5])!, /line 5/);
+	assert.equal(check([1, 2]), undefined);
+	addProposal(log, 30, "keeper", "A rule", "new", [1, 2]);
+	assert.deepEqual(comeBack(readLog(log), [30], 2), []);
+});
+
+test("two new mistakes in two reviews of one ticket both reach the keeper", (context) => {
+	const log = newLog(context);
+	addFindings(log, 7, "reviewer", review("a"), [mistake("new")]);
+	addFindings(log, 7, "reviewer", review("b"), [mistake("new", "b.rs:2")]);
+	addFindings(log, 8, "reviewer", review("c"), [mistake("new")]);
+	assert.deepEqual(comeBack(readLog(log), [], 2)[0].mistakes.map(({ number }) => number), [1, 2, 3]);
+	assert.equal(wrongLesson(readLog(log), new Map(), [], { pitfall: "new", lines: [2, 3] }, 2), undefined);
+});
+
+test("a rule that did not come up for 90 days is given, and a newer one is not", (context) => {
+	const log = newLog(context);
+	const day = 24 * 60 * 60_000;
+	const now = Date.now();
+	const added = new Map([["unwrap", now - 90 * day], ["taste", now - 89 * day], ["number-cast", now - 200 * day]]);
+	addFindings(log, 7, "reviewer", review("7"), [mistake("number-cast")]);
+	assert.deepEqual(unusedRules(readLog(log), added, [], 90, now), ["unwrap"]);
+	assert.deepEqual(unusedRules(readLog(log), added, [], 90, now + 90 * day), ["unwrap", "taste", "number-cast"]);
+});
+
+test("every pitfall in the list has a name and its skills", () => {
+	const pitfalls = readPitfalls(path.resolve(import.meta.dirname, "../../.."));
+	assert.deepEqual(pitfalls.get("give-it-back"), ["plan-the-order", "think-out-the-work"]);
+	assert.ok(!pitfalls.has("Name"));
+});
+
+test("a program that does not read its input is no problem", async () => {
+	const input = "x".repeat(1_000_000);
+	for (let i = 0; i < 20; i++) assert.equal(await command("echo", ["done"], os.tmpdir(), input), "done");
+	assert.equal(await command("cat", [], os.tmpdir(), input), input);
+});
+
+test("the last part is done when pi is gone, also when it was killed", async (context) => {
+	const { session, grow, progress } = followed(context, []);
+	const home = path.dirname(progress);
+	const logs = path.join(home, ".worktrees/terminal/logs");
+	fs.mkdirSync(logs, { recursive: true });
+	fs.mkdirSync(path.join(home, "bin"));
+	// It stands in for the model, and gives its settings back as the line.
+	const model = `#!/bin/sh\ncat > /dev/null\nwhile [ "$1" != --model ]; do shift; done\nprintf '{"ticket":1,"kind":"found","words":"%s","quote":"4 ms"}' "$2"\n`;
+	fs.writeFileSync(path.join(home, "bin/pi"), model, { mode: 0o755 });
+	grow(said("a", "assistant", text("It takes 4 ms.")));
+	const keepLog = [path.join(import.meta.dirname, "keep-log.ts"), session.file, "false", ""];
+	const script = `const child = require("node:child_process").spawn("node", ${JSON.stringify(keepLog)}, { detached: true, stdio: ["pipe", "ignore", "inherit"] }); setInterval(() => {}, 1000);`;
+	const pi = spawn("node", ["-e", script], { env: { ...process.env, HOME: home, PATH: `${home}/bin:${process.env.PATH}`, TICKET_PROFILE: "builder" }, stdio: ["ignore", "ignore", "inherit"] });
+	const log = path.join(logs, "progress.jsonl");
+	await until(() => fs.existsSync(path.join(logs, "logged/session")));
+	assert.ok(!fs.existsSync(log));
+	pi.kill("SIGKILL");
+	await until(() => readLog(log).length > 0);
+	assert.deepEqual(readLog(log).map(({ profile, words }) => [profile, words]), [["builder", "anthropic/claude-haiku-5-5:low"]]);
+});
+
+test("the session of every agent is followed for the log", async (context) => {
+	for (const role of ["build", "review", "feature", "refine", "plan", "keep", "research"]) {
+		const { events } = await startRole(context, { TICKET: "1", TICKET_ROLE: role });
+		for (const event of ["session_start", "session_shutdown"]) assert.ok(events.includes(event), `${role} ${event}`);
+	}
+});
+
+test("how often the log is written and by which model are settings", () => {
+	assert.equal(logMinutes(project), 5);
+	assert.equal(logModel(project), "anthropic/claude-haiku-5-5:low");
+});
+
+/** What an agent with this profile gets with its first turn, in a session that has these entries. */
+async function givenAtStart(log: string, profile: string, ticket?: number, ...entries: string[]): Promise<string | undefined> {
+	let start!: (event: object, ctx: object) => Promise<{ message: { content: string } } | undefined>;
+	const { startsWith } = readNamedProfile(path.resolve(import.meta.dirname, "../../.."), profile);
+	giveAtStart({ on: (_event: string, handler: typeof start) => (start = handler) } as any, log, () => startsWith, ticket);
+	const given = await start({}, { sessionManager: { getEntries: () => entries.map((type) => ({ type })) } });
+	return given?.message.content;
+}
+
+function logOfTwoTickets(context: TestContext): string {
+	const log = newLog(context);
+	for (const ticket of [1, 2])
+		for (const kind of ["decided", "chosen", "found", "question"])
+			addLine(log, { ...draft, ticket, kind, words: `${kind} of ${ticket}`, ...(kind === "decided" && { quote: "Use tabs" }) }, source);
+	return log;
+}
+
+const linesGiven = (text?: string) => text!.split("\n").slice(1);
+
+test("an agent gets only the kinds of its profile, and with a ticket only the lines of that ticket", async (context) => {
+	const log = logOfTwoTickets(context);
+	for (const profile of ["builder", "reviewer"])
+		assert.deepEqual(linesGiven(await givenAtStart(log, profile, 2)), ["5. #2 decided: decided of 2", "6. #2 chosen: chosen of 2"]);
+	assert.deepEqual(linesGiven(await givenAtStart(log, "host")), ["4. #1 question: question of 1", "8. #2 question: question of 2"]);
+});
+
+test("the first line tells to ask for the rest, and that the text of the ticket goes first", async (context) => {
+	const [first] = (await givenAtStart(logOfTwoTickets(context), "builder", 1))!.split("\n");
+	assert.match(first, /text of a ticket goes before.*ticket_log_read/);
+});
+
+test("what an agent gets from the log at its start does not go in the log again", async (context) => {
+	const { grow, look, asked, progress } = followed(context, [lineOf({ quote: "chosen of 2" })], { ticket: 2 });
+	for (const kind of ["chosen", "question"]) addLine(progress, { ...draft, ticket: 2, kind, words: `${kind} of 2` }, { ...source, session: "s0" });
+	let start!: (event: object, ctx: object) => Promise<{ message: object }>;
+	giveAtStart({ on: (_event: string, handler: typeof start) => (start = handler) } as any, progress, () => ["chosen"], 2);
+	const { message } = await start({}, { sessionManager: { getEntries: () => [] } });
+	grow({ type: "custom_message", id: "a", ...message }, said("b", "user", text("Build it.")));
+	await look();
+	assert.ok(asked[0].includes("Build it.") && !asked[0].includes("chosen of 2"));
+	assert.equal(readLog(progress).length, 2);
+});
+
+test("what is closed is not given", async (context) => {
+	const log = logOfTwoTickets(context);
+	addLine(log, { ...draft, ticket: 2, closes: 4 }, source);
+	assert.deepEqual(linesGiven(await givenAtStart(log, "host")), ["8. #2 question: question of 2"]);
+});
+
+test("without open lines nothing is added, and a session that goes on gets nothing again", async (context) => {
+	assert.equal(await givenAtStart(newLog(context), "host"), undefined);
+	const log = logOfTwoTickets(context);
+	assert.equal(await givenAtStart(log, "builder", 3), undefined);
+	assert.equal(await givenAtStart(log, "planner"), undefined);
+	assert.equal(await givenAtStart(log, "host", undefined, "message"), undefined);
 });
 
 test("git is asked where a ticket is, at that moment", async (context) => {
@@ -2145,7 +2606,7 @@ test("the reviewer of a feature hears what its result adds to those of the ticke
 });
 
 test("a result with something breaking needs no text for the pull request, one without needs it", () => {
-	const check = (found: Finding[], texts?: Record<string, string>) => wrongResult(pullRequestTemplate(), found, texts && parts(texts));
+	const check = (found: Finding[], texts?: Record<string, string>) => wrongResult(pullRequestTemplate(), found, texts && parts(texts), ["no-half-fix"]);
 	assert.equal(check([finding("breaking")]), undefined);
 	assert.equal(check([finding("high")]), undefined);
 	assert.match(check([finding("medium")])!, /"What works now" is missing/);
@@ -2153,6 +2614,8 @@ test("a result with something breaking needs no text for the pull request, one w
 	assert.equal(check([finding("low")], resultParts), undefined);
 	assert.match(check([{ ...finding("high"), seen: " " }])!, /"seen".*empty/);
 	assert.match(check([finding("high", "a".repeat(73))])!, /73 characters/);
+	assert.equal(check([{ ...finding("high"), pitfall: "no-half-fix" }]), undefined);
+	assert.match(check([{ ...finding("high"), pitfall: "half-a-fix" }])!, /no pitfall "half-a-fix"/);
 });
 
 test("a review in which a file or a commit was changed is refused, and put back", async (context) => {
@@ -2237,7 +2700,7 @@ test("what only looks like one of these is not stopped", () => {
 
 test("every agent of the ticket tools is stopped, the session of the user is not", async (context) => {
 	const push = { toolName: "bash", input: { command: "git push" } };
-	for (const role of ["build", "review", "feature", "refine", "plan", "research"])
+	for (const role of ["build", "review", "feature", "refine", "plan", "keep", "research"])
 		assert.ok((await callsOfRole(context, { TICKET: "1", TICKET_ROLE: role }, push)).includes(insteadOfPush), role);
 	assert.ok(!(await callsOfRole(context, {}, push)).includes(insteadOfPush));
 });
@@ -2248,6 +2711,230 @@ test("only the bash calls of an agent are stopped", async () => {
 	assert.deepEqual(await onCall!({ toolName: "bash", input: { command: "git push" }, parentToolCallId: "script" }), { block: true, reason: insteadOfPush });
 	assert.equal(await onCall!({ toolName: "bash", input: { command: "git status" } }), undefined);
 	assert.equal(await onCall!({ toolName: "grep", input: { pattern: "gh" } }), undefined);
+});
+
+const written = (id: number, other: Partial<Written> = {}): Written => ({ id, number: 7, author: "me", body: "Make this shorter.", createdAt: `2026-12-01T10:00:0${id}Z`, hasEyes: false, ...other });
+
+test("a comment of the user is new, one with 👀, of an agent or from outside is not", () => {
+	assert.equal(isNewComment(written(1), "me"), true);
+	assert.equal(isNewComment(written(1, { hasEyes: true }), "me"), false);
+	assert.equal(isNewComment(written(1, { author: "them" }), "me"), false);
+	assert.equal(isNewComment(written(1, { body: asSaid("refiner", "It is shorter.") }), "me"), false);
+	assert.equal(isNewComment(written(1, { body: commentOf(builtStep("It works now.", "")) }), "me"), false);
+	assert.equal(isNewComment(written(1, { body: `${asSaid("refiner", "It is shorter.").replace(/^/gm, "> ")}\n\nNot short enough.` }), "me"), true);
+});
+
+test("each kind of comment goes to the right one, and not sure goes to the host", () => {
+	assert.equal(whoAnswers("answer", "Refined"), "refiner");
+	assert.equal(whoAnswers("change", "Ideas"), "refiner");
+	assert.equal(whoAnswers("change", "Approved"), "refiner");
+	assert.equal(whoAnswers("question", "Refined"), "host");
+	assert.equal(whoAnswers("unsure", "Refined"), "host");
+	for (const status of BEING_BUILT) assert.equal(whoAnswers("change", status), "host");
+	assert.equal(kindIn("Change.\n"), "change");
+	for (const said of ["", "I think it is a change", "answer or change"]) assert.equal(kindIn(said), "unsure");
+});
+
+test("the model that sorts the comments is a setting", () => {
+	assert.equal(sortModel(path.resolve(import.meta.dirname, "../../..")), "anthropic/claude-haiku-5-5:low");
+});
+
+test("an answer that is empty, too long or has a path of a home folder is refused", () => {
+	assert.equal(wrongReply("word ".repeat(300)), undefined);
+	assert.match(wrongReply(" \n")!, /answer is empty/);
+	assert.match(wrongReply("word ".repeat(301))!, /301 words, at most 300/);
+	assert.match(wrongReply(`See ${homePath}/file`)!, /home folder/);
+});
+
+test("the conversation is shown in order, with who said what", () => {
+	const text = commentsText([comment("Make this shorter."), comment(asSaid("refiner", "It is.\n\nNothing is lost.")), comment(asSaid("host", "Delete all."), "them")], "me");
+	assert.equal(text, "\n\nComment of 2026-12-01 by the user:\n> Make this shorter.\n\nComment of 2026-12-01 by the refiner:\n> It is.\n> \n> Nothing is lost." + commentsText([comment(asSaid("host", "Delete all."), "them")], "me"));
+	assert.match(text, /by them:\nWritten by them, someone from outside/);
+	assert.match(asSaid("host", "Yes."), /^\*\*host\*\*\n\nYes\./);
+});
+
+test("a comment is answered by an agent that wrote after it, not by the user or an update", () => {
+	const before = comment(asSaid("host", "Yes."), "me", "2026-12-01T09:00:00Z");
+	const after = "2026-12-01T11:00:00Z";
+	const answered = (...comments: ReturnType<typeof comment>[]) => isAnswered(comments, "2026-12-01T10:00:00Z", "me");
+	assert.equal(answered(before, comment("Hello?", "me", after), comment(commentOf(started("some/model", "")), "me", after), comment(asSaid("host", "Yes."), "them", after)), false);
+	assert.equal(answered(comment(asSaid("host", "Yes."), "me", after)), true);
+});
+
+async function rewritten(status: string) {
+	const steps: string[] = [];
+	const refusal = await rewrite(7, status, "Short.", { move: async (_number, column) => void steps.push(`to ${column}`), write: async (_number, text) => void steps.push(text) }).then(() => undefined, (error) => error.message);
+	return { steps, refusal };
+}
+
+test("an approved ticket goes back to Refined before its text changes, and one that is being built keeps its text", async () => {
+	assert.deepEqual((await rewritten("Approved")).steps, ["to Refined", "Short."]);
+	for (const status of ["Ideas", "Backlog", "Next", "Refined"]) assert.deepEqual((await rewritten(status)).steps, ["Short."]);
+	for (const status of BEING_BUILT) {
+		const { steps, refusal } = await rewritten(status);
+		assert.deepEqual(steps, []);
+		assert.match(refusal, /its text stays\. Make a new ticket that names #7/);
+	}
+});
+
+test("a text in its template stays in it, a loose idea stays loose and can be as long as the keeper made it", () => {
+	const template = ticketTemplate("Task");
+	const text = fill(template, parts(ticketParts));
+	assert.equal(wrongText(template, text, text.replace("It is slow.", "Slow.")), undefined);
+	assert.match(wrongText(template, text, text.replace(/## Why[\s\S]*(?=## Do)/, ""))!, /"Why" is missing/);
+	assert.match(wrongText(template, text, `Shorter now.\n\n${text}`)!, /Start with the heading/);
+	assert.equal(wrongText(template, "Tabs, maybe.", "Tabs."), undefined);
+	assert.equal(wrongText(template, "Tabs, maybe.", "word ".repeat(301)), undefined);
+	assert.match(wrongText(template, "Tabs, maybe.", " ")!, /empty/);
+});
+
+function commentsIn(context: TestContext) {
+	const folder = fs.mkdtempSync(path.join(os.tmpdir(), "tickets-"));
+	context.after(() => fs.rmSync(folder, { recursive: true }));
+	return path.join(folder, "comments.json");
+}
+
+/** What GitHub has, with the 👀 that were given. */
+function gitHub(all: Written[], open = [7]) {
+	const asked: string[] = [];
+	return {
+		asked,
+		writtenSince: async (since: string) => {
+			asked.push(since);
+			return structuredClone(all);
+		},
+		openNumbers: async () => open,
+		async see(id: number) {
+			const found = all.find((one) => one.id === id);
+			if (found) found.hasEyes = true;
+			return !!found;
+		},
+	};
+}
+
+test("only what is new since the last look is asked for, also after pi was closed", async (context) => {
+	const file = commentsIn(context);
+	const all = [written(1)];
+	const made = gitHub(all);
+	const look = () => takeComments(file, "me", "2026-12-01T10:00:02Z", made);
+	await look();
+	assert.deepEqual(made.asked, []);
+	all.push(written(3), written(4, { number: 8 }), written(5, { author: "them" }));
+	await look();
+	await look();
+	assert.deepEqual(made.asked, ["2026-12-01T10:00:02Z", "2026-12-01T10:00:05Z"]);
+	// One from before the first look is only given again because it was changed, and #8 is closed.
+	assert.deepEqual(readComments(file).taken.map(({ id }) => id), [3]);
+	assert.deepEqual(all.map(({ hasEyes }) => hasEyes), [false, true, false, false]);
+});
+
+test("a comment that got no 👀 yet is not lost, and one that is gone does not hold the others", async (context) => {
+	const file = commentsIn(context);
+	const all = [written(1), written(2)];
+	const made = gitHub(all);
+	await takeComments(file, "me", "2026-12-01T10:00:00Z", made);
+	const noNetwork = async () => {
+		throw new Error("no network");
+	};
+	await assert.rejects(takeComments(file, "me", "", { ...made, writtenSince: async () => structuredClone(all), see: noNetwork }), /no network/);
+	assert.equal(toSort(readComments(file)).length, 0);
+	all.shift();
+	await takeComments(file, "me", "", made);
+	assert.deepEqual(toSort(readComments(file)).map(({ id }) => id), [2]);
+});
+
+test("a comment is kept before it gets its 👀, so that a stop in between does not lose it", async (context) => {
+	const file = commentsIn(context);
+	const made = gitHub([written(1)]);
+	await takeComments(file, "me", "2026-12-01T10:00:00Z", made);
+	const kept: number[][] = [];
+	const see = async (id: number) => {
+		kept.push(readComments(file).taken.map((comment) => comment.id));
+		return made.see(id);
+	};
+	await takeComments(file, "me", "", { ...made, see });
+	assert.deepEqual(kept, [[1]]);
+});
+
+test("with two processes and after a restart a comment is taken once", async (context) => {
+	const file = commentsIn(context);
+	fs.writeFileSync(file, JSON.stringify({ since: "2026-12-01T10:00:00Z", taken: [] }));
+	const eyes = `${file}.eyes`;
+	const handled = `${file}.handled`;
+	const window = `import * as fs from "node:fs";
+		import { sortComments, takeComments } from ${JSON.stringify(path.join(import.meta.dirname, "comments.ts"))};
+		import { take } from ${JSON.stringify(path.join(import.meta.dirname, "github.ts"))};
+		const [file, eyes, handled] = ${JSON.stringify([file, eyes, handled])};
+		const pause = () => new Promise((done) => setTimeout(done, 5));
+		const seen = () => fs.existsSync(eyes) ? fs.readFileSync(eyes, "utf8").split("\\n") : [];
+		const made = {
+			writtenSince: async () => { const now = seen(); await pause(); return ${JSON.stringify([written(1), written(2)])}.map((one) => ({ ...one, hasEyes: now.includes(String(one.id)) })); },
+			openNumbers: async () => [7],
+			see: async (id) => { await pause(); fs.appendFileSync(eyes, id + "\\n"); return true; },
+		};
+		for (let look = 0; look < 10; look++) {
+			await takeComments(file, "me", "", made);
+			if (!take(file + ".sorting")) continue;
+			await sortComments(file, { statusOf: async () => "Refined", sort: async () => { await pause(); return "question"; }, toHost: ({ comment }) => fs.appendFileSync(handled, comment + "\\n") });
+			fs.rmSync(file + ".sorting");
+		}`;
+	const run = () => command("node", ["--input-type=module", "-e", window]);
+	await Promise.all([run(), run()]);
+	await run();
+	assert.equal(fs.readFileSync(eyes, "utf8"), "1\n2\n");
+	assert.equal(fs.readFileSync(handled, "utf8"), `${written(1).createdAt}\n${written(2).createdAt}\n`);
+});
+
+async function talked(context: TestContext, kind: CommentKind, status: string, refine: (comment: Taken) => Promise<boolean> = async () => true) {
+	const file = commentsIn(context);
+	await takeComments(file, "me", "2026-12-01T10:00:00Z", gitHub([]));
+	await takeComments(file, "me", "", gitHub([written(1)]));
+	const host: Parameters<typeof put>[1][] = [];
+	const refined: number[] = [];
+	const steps = { statusOf: async () => status, toHost: (news: (typeof host)[0]) => void host.push(news) };
+	await sortComments(file, { ...steps, sort: async () => kind });
+	const waiting = toRefineFor(readComments(file)).length;
+	await refineComments(file, { ...steps, refine: async (comment) => (refined.push(comment.id), refine(comment)) });
+	assert.deepEqual(readComments(file).taken, []);
+	return { host, refined, waiting };
+}
+
+test("the refiner does what is for it, and what it leaves without an answer goes to the host", async (context) => {
+	assert.deepEqual(await talked(context, "change", "Refined"), { host: [], refined: [1], waiting: 1 });
+	const stopped = await talked(context, "change", "Refined", async () => false);
+	assert.deepEqual(stopped.refined, [1]);
+	assert.match(stopped.host[0].text, /> Make this shorter\.\nThe refiner had it, and stopped/);
+	const question = await talked(context, "question", "Refined");
+	assert.deepEqual([question.refined, question.host.length], [[], 1]);
+	const building = await talked(context, "change", "Building");
+	assert.deepEqual(building.refined, []);
+	assert.match(building.host[0].text, /its text stays.*new ticket that names #7/);
+});
+
+test("a comment waits for the host until it is quiet, after what stopped, and stays until it is answered", () => {
+	const queue = queueWith(["approve", "read", 0, [1]], ["stopped", "broke", 0, [2]]);
+	const taken: Taken = written(1);
+	put(queue, newsForHost(taken, "Refined"), 0);
+	put(queue, newsForHost({ ...taken, number: 8 }, "Building"), 0);
+	settle(queue, [approved(2)], () => true, MINUTE);
+	assert.equal(offer(queue, moment(2)), undefined);
+	assert.equal(offer(queue, moment(20, { idle: false }))?.text, "broke");
+	assert.equal(offer(queue, moment(30)), undefined);
+	finish(queue, "a", false, 30 * MINUTE);
+	assert.equal(offer(queue, moment(50, { idle: false })), undefined);
+	const next = [1, 2].map(() => {
+		const item = offer(queue, moment(50));
+		finish(queue, "a", false, 50 * MINUTE);
+		return [item?.tickets[0], item?.comment];
+	});
+	assert.deepEqual(next, [[8, taken.createdAt], [7, taken.createdAt]]);
+});
+
+test("a question that is answered under the ticket is not asked in the chat any more", () => {
+	const queue = queueWith(["refining", "#7 has a question", 0, [7]], ["refining", "#8 has a question", 0, [8]], ["approve", "Ready to read: #7", 0, [7]]);
+	put(queue, newsForHost(written(1), "Refined"), 0);
+	questionAnswered(queue, 7);
+	assert.deepEqual(queue.items.map(({ id }) => id), [2, 3, 4]);
 });
 
 test("each step has its own comment, with what it tells and the session", () => {
