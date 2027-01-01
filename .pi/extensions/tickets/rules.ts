@@ -30,7 +30,7 @@ export type News = {
 	tickets?: number[];
 	/** When the user wrote the comment that needs an answer under its ticket. */
 	comment?: string;
-	/** Of a pull request that can be merged. */
+	/** Of a pull request that can be merged, and of a brief that was made from the board. */
 	link?: string;
 	/** What the keeper wants to do with its ticket. */
 	proposes?: Proposal;

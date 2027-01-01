@@ -128,7 +128,7 @@ export function takeForBriefs(queue: Queue, all: Ticket[], hasProblem: (number: 
 	const nothingElseWaits = !queue.open && queue.items.every(({ proposes }) => proposes) && !all.some((ticket) => waitsForUser(ticket, moment.pullRequest));
 	const taken = queue.items.filter((item) => isForBrief(item) && item.since <= moment.asked && (!item.proposes || (nothingElseWaits && !moment.keeperRuns)));
 	queue.items = queue.items.filter((item) => !taken.includes(item));
-	const stillWaiting = ({ kind, tickets }: Item) => tickets.filter((number) => stillWaits(kind, all.find((ticket) => ticket.number === number), hasProblem));
+	const stillWaiting = (item: Item) => item.tickets.filter((number) => stillWaits(item, all.find((ticket) => ticket.number === number), hasProblem));
 	return inOrder(taken).map((item) => ({ ...item, tickets: stillWaiting(item) })).filter(({ tickets }) => tickets.length);
 }
 
@@ -169,22 +169,24 @@ export function takeFirst(queue: Queue, id: number, here: Window): Item | undefi
 	return openItem(queue, queue.items.find((item) => item.id === id)!, here);
 }
 
-function stillWaits(kind: WaitingKind, ticket: Ticket | undefined, hasProblem: (number: number) => boolean): boolean {
+function stillWaits({ kind, link }: Pick<Item, "kind" | "link">, ticket: Ticket | undefined, hasProblem: (number: number) => boolean): boolean {
 	if (!ticket) return false;
 	const { number, status } = ticket;
-	if (kind === "stopped") return hasProblem(number);
+	// With a link it was made from the board, see brief.ts, also when no script noted a problem.
+	if (kind === "stopped") return link ? waitsForUser(ticket) : hasProblem(number);
 	// A builder stops to ask, a refiner asks in the text of a refined ticket.
-	if (kind === "question") return status === "Stopped" && hasProblem(number);
+	if (kind === "question") return status === "Stopped" && (!!link || hasProblem(number));
 	if (kind === "refining" || kind === "approve") return status === "Refined";
 	if (kind === "test") return status === "Review";
 	if (kind === "proposal") return isForLater({ status });
 	return true;
 }
 
-function isSolved({ kind, tickets, comment }: Item, all: Ticket[], hasProblem: (number: number) => boolean): boolean {
+function isSolved(item: Item, all: Ticket[], hasProblem: (number: number) => boolean): boolean {
+	const { tickets, comment } = item;
 	// A comment needs its answer, whatever happens with its ticket.
 	if (!tickets.length || comment) return false;
-	return !tickets.some((number) => stillWaits(kind, all.find((ticket) => ticket.number === number), hasProblem));
+	return !tickets.some((number) => stillWaits(item, all.find((ticket) => ticket.number === number), hasProblem));
 }
 
 /** `all` are the open tickets as they were at `asked`, what came later is not judged by them. What is open stays until the agent finishes it. */

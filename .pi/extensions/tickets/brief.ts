@@ -2,12 +2,13 @@
 import type { Asked } from "./approve.ts";
 import { boardLink, linkOf } from "./github.ts";
 import { type Item, withTickets } from "./queue.ts";
-import { countWords, cutTo, questionIn } from "./rules.ts";
+import type { OpenPullRequest } from "./pull-request.ts";
+import { countWords, cutTo, hasQuestion, type News, questionIn, type Ticket } from "./rules.ts";
 
 export type Brief = { text: string; items: Item[]; /** What did not have to fit in the brief. */ forHost?: string; asked?: Asked };
 /** The link does not count for the limit. */
 type Content = { /** What it is about, the longest first. */ ways: string[]; toDo: string; link: string };
-export type Facts = { tickets: { number: number; title: string; body: string }[]; questionOf: (number: number) => string | undefined; words: number };
+export type Facts = { tickets: { number: number; title: string; body: string; status: string }[]; questionOf: (number: number) => string | undefined; words: number };
 
 const ANSWER = "Antwoord gewoon hier in de chat.";
 
@@ -34,10 +35,30 @@ function contentOf(items: Item[], { tickets, questionOf }: Facts): Content | und
 		const without = listed(proposed.map(({ what }) => what)).map((names) => ` ${names}`);
 		return { ways: [withReasons, ...without].map((proposals) => `De keeper stelt voor:${proposals}`), toDo: "Verplaats of sluit op het bord wat je wilt.", link: linkOfAll };
 	}
+	if (kind === "stopped") {
+		const what = ticketOf(first).status === "Review" ? "De pull request kan niet gemerged worden" : "Werk is gestopt";
+		return { ways: listed(numbers.map(nameOf)).map((names) => `${what}: ${names}`), toDo: "Zeg in de chat hoe het verder gaat.", link: link! };
+	}
 	const question = kind === "question" ? questionOf(first) : questionIn(ticketOf(first).body);
 	const asks = (name: string) => (kind === "question" ? `De bouwer van ${name} vraagt:` : `Vraag bij ${name}:`);
 	// The question matters more than the title.
 	if (question) return { ways: [nameOf(first), `#${first}`].map((name) => `${asks(name)} ${question}`), toDo: ANSWER, link: linkOf(first) };
+}
+
+type Overdue = Pick<Ticket, "number" | "status"> & { body: string };
+type OverdueFacts = { questionOf: Facts["questionOf"]; pullRequest?: Pick<OpenPullRequest, "state">; pullRequestLink: string };
+
+/** What makes a brief for tickets that waited too long without one. */
+export function overdueNews(overdue: Overdue[], { questionOf, pullRequest, pullRequestLink }: OverdueFacts): News[] {
+	const news = (kind: News["kind"], tickets: number[], link: string): News => ({ kind, tickets, link, text: `Waits for you: ${tickets.map((number) => `#${number}`).join(", ")}.` });
+	const kindOf = ({ number, status, body }: Overdue) => {
+		if (status === "Refined") return hasQuestion(body) ? "refining" : "approve";
+		return questionOf(number) ? "question" : "stopped";
+	};
+	// One pull request has all that is in Review.
+	const inReview = overdue.filter(({ status }) => status === "Review").map(({ number }) => number);
+	const others = overdue.filter(({ status }) => status !== "Review").map((ticket) => news(kindOf(ticket), [ticket.number], linkOf(ticket.number)));
+	return inReview.length ? [...others, news(pullRequest?.state === "failed" ? "stopped" : "test", inReview, pullRequestLink)] : others;
 }
 
 function fitted({ ways, toDo, link }: Content, words: number): string {

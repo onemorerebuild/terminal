@@ -28,7 +28,7 @@ import { comeBack, lessonsText, mistakesOf, readPitfalls, unusedRules, wrongLess
 import { noteUnreliable, type Bug } from "./unreliable.ts";
 import { answerOfChecks, type Check, runsOf } from "./pull-request.ts";
 import { boardLine, changedLines, type CardTicket, type LineFacts } from "./board-line.ts";
-import { briefsOf } from "./brief.ts";
+import { briefsOf, overdueNews } from "./brief.ts";
 import { approveByYes, type Approving } from "./approve.ts";
 import { standstills, standstillText, toTell, type Facts, type Running, type Seen } from "./standstill.ts";
 
@@ -2923,8 +2923,8 @@ describe("the columns of the board while the chain runs", { concurrency: true },
 		assert.match(await board.run(), /#1 is not moved: The board has no column Stopped\./);
 		assert.equal(board.columnOf(1), "Building");
 		// It waits for the user, so it is not started again.
-		await seeTwice(board);
-		assert.deepEqual(board.told().slice(1).map((text) => text.split(",")[0]), ["#1 stands still: answer"]);
+		await seeTwice(board, 10);
+		assert.deepEqual(board.told().slice(1), ["Waits for you: #1."]);
 		assert.deepEqual([board.sessionsOf("build"), triedLines(board)], [["1-build"], []]);
 		board.drag(1, "Approved");
 		await board.run();
@@ -3024,11 +3024,11 @@ test("a line that only names what follows is not the sentence", () => {
 
 type PlayedBoard = Awaited<ReturnType<typeof playBoard>>;
 
-async function seeTwice(board: PlayedBoard): Promise<void> {
+async function seeTwice(board: PlayedBoard, minutes = 1): Promise<void> {
 	await board.look();
 	// Instead of waiting for the second look.
 	const seen: Record<string, { first: number }> = JSON.parse(board.logged("standstills.json"));
-	for (const one of Object.values(seen)) one.first -= MINUTE;
+	for (const one of Object.values(seen)) one.first -= minutes * MINUTE;
 	board.log("standstills.json", JSON.stringify(seen));
 	await board.look();
 }
@@ -3180,8 +3180,9 @@ describe("the whole way from approved to main", { concurrency: true }, () => {
 		await board.toMain();
 		await board.toMain();
 		// No window takes the message here, so the monitor sees that the user did not hear it.
-		await seeTwice(board);
-		assert.deepEqual(board.told().map((text) => text.split("\n")[0]), ["Ready to review: To main: Work 1", "#1 stands still: merge, 1 minutes, and the user was not told."]);
+		await seeTwice(board, 10);
+		assert.deepEqual(board.told().map((text) => text.split("\n")[0]), ["Ready to review: To main: Work 1", "Waits for you: #1."]);
+		assert.equal(JSON.parse(board.logged("signal").split("\n")[1]).link, "https://example.com/pull/to-main");
 		assert.equal(board.writtenLines().at(-1), "1: You: merge its pull request");
 		assert.equal(board.reruns(), 0);
 	});
@@ -3347,7 +3348,7 @@ type Progressed = ReturnType<Facts["progressOf"]>;
 function factsOf(tickets: Ticket[], other: Partial<Facts> = {}, progress: Record<number, Progressed> = {}): Facts {
 	return {
 		tickets, waiting: tickets, us: "us", progressOf: (number) => progress[number] ?? {}, writtenAt: () => 0, isAlive: (pid) => pid === 1, chainRuns: true,
-		queue: queueWith(), said: [], longestMinutes: { build: 45, review: 30, CI: 30, refine: 45 }, now: 100 * MINUTE, ...other,
+		queue: queueWith(), said: [], longestMinutes: { build: 45, review: 30, CI: 30, refine: 45 }, briefAfterMinutes: 10, now: 100 * MINUTE, ...other,
 	};
 }
 
@@ -3355,8 +3356,8 @@ const runs = (step: Running["step"], minute: number, pid = 1): Running => ({ ste
 
 /** Looks twice, a minute after each other, as the window does. */
 function lookTwice(facts: Facts, seen: Seen = {}) {
-	const first = toTell(seen, standstills(facts), facts.now);
-	const second = toTell(first.seen, standstills({ ...facts, now: facts.now + MINUTE }), facts.now + MINUTE);
+	const first = toTell(seen, standstills(facts), facts.now, 10);
+	const second = toTell(first.seen, standstills({ ...facts, now: facts.now + MINUTE }), facts.now + MINUTE, 10);
 	return { tell: [...first.tell, ...second.tell], seen: second.seen };
 }
 
@@ -3366,7 +3367,7 @@ test("an approved ticket that waits for nothing, with nothing running, is told",
 	assert.deepEqual(told(factsOf([standing(1, "Approved")])), ["1 build nothing runs"]);
 	assert.deepEqual(told(factsOf([standing(1, "Approved", { blockers: [2] })])), []);
 	// Between two looks the chain can still start it.
-	assert.deepEqual(toTell({}, standstills(factsOf([standing(1, "Approved")])), 0).tell, []);
+	assert.deepEqual(toTell({}, standstills(factsOf([standing(1, "Approved")])), 0, 10).tell, []);
 	// There is no room for its agent, however long that takes.
 	assert.deepEqual(told(factsOf([standing(1, "Approved")], {}, { 1: { running: { ...runs("build", 1), waits: true } } })), []);
 });
@@ -3380,7 +3381,7 @@ test("what was left halfway is told, with the step that it was in", () => {
 
 test("a wait for CI over its longest time is told, also when the process is alive", () => {
 	const facts = factsOf([standing(9, "Checking")], {}, { 9: { running: runs("CI", 69), ci: {} } });
-	const { tell } = toTell({}, standstills(facts), facts.now);
+	const { tell } = toTell({}, standstills(facts), facts.now, 10);
 	assert.deepEqual(tell.map(({ tickets, step, why }) => [tickets, step, why]), [[[9], "CI", "over time"]]);
 	const text = standstillText(tell[0], facts, { name: "chain.log", lines: "waiting" });
 	assert.equal(text, "#9 stands still: CI, 31 minutes, longer than its 30.\nThe last lines of chain.log:\nwaiting");
@@ -3419,16 +3420,78 @@ test("of what nobody refines only the tickets that were not tried yet are tried 
 	assert.equal(standstillText(tell[1], facts, { name: "refine.log", lines: "x" }).split("\n")[0], "#4 stands still: refine, 0 minutes, and nothing runs for it. It was tried again.");
 });
 
-test("what waits for the user is told when the user was not", () => {
-	const tickets = [standing(1, "Refined"), standing(2, "Review"), standing(3, "Stopped")];
-	assert.deepEqual(told(factsOf(tickets)), ["1 approve not told", "2 merge not told", "3 answer not told"]);
-	const queue = queueWith(["approve", "read", 0, [1]]);
-	const said = [{ at: new Date(50 * MINUTE).toISOString(), kind: "test", tickets: [2] }, { at: new Date(50 * MINUTE).toISOString(), kind: "stopped", tickets: [3] }];
-	assert.deepEqual(told(factsOf(tickets, { queue, said })), []);
-	// The planner of its round still runs, then the user hears it.
-	assert.deepEqual(told(factsOf([standing(1, "Refined"), standing(4, "Refined")], { queue: { ...queueWith(), refiners: [refining([1], { step: "plan" })] } })), ["4 approve not told"]);
-	// It stopped again after what the user heard.
-	assert.deepEqual(told(factsOf(tickets, { queue, said, writtenAt: (number) => (number === 3 ? 60 * MINUTE : 0) })), ["3 answer not told"]);
+const unbriefed = (facts: Facts) => standstills(facts).filter(({ why }) => why === "no brief").map(({ tickets }) => tickets[0]);
+const threeWaiting = [standing(1, "Refined"), standing(2, "Review"), standing(3, "Stopped")];
+
+test("what waits for you without a brief gets one after the minutes of the setting, once, also after a restart", () => {
+	const dueAfter = (minutes: number, setting: number) => {
+		const facts = factsOf(threeWaiting, { briefAfterMinutes: setting });
+		const { seen } = toTell({}, standstills(facts), 0, setting);
+		const later = toTell(JSON.parse(JSON.stringify(seen)), standstills(facts), minutes * MINUTE, setting);
+		const again = toTell(JSON.parse(JSON.stringify(later.seen)), standstills(facts), 100 * MINUTE, setting);
+		return [later.tell.length, again.tell.length];
+	};
+	assert.deepEqual([dueAfter(9, 10), dueAfter(10, 10), dueAfter(10, 20), dueAfter(20, 20)], [[0, 3], [3, 0], [0, 3], [3, 0]]);
+});
+
+test("no brief comes for what was heard, and one comes again when it changed after that", () => {
+	const said = [
+		{ at: new Date(50 * MINUTE).toISOString(), kind: "approve", tickets: [1] },
+		{ at: new Date(50 * MINUTE).toISOString(), kind: "test", tickets: [2] },
+		{ at: new Date(50 * MINUTE).toISOString(), kind: "stopped", tickets: [3] },
+	];
+	assert.deepEqual(unbriefed(factsOf(threeWaiting, { said })), []);
+	// It stopped again.
+	assert.deepEqual(unbriefed(factsOf(threeWaiting, { said, writtenAt: (number) => (number === 3 ? 60 * MINUTE : 0) })), [3]);
+});
+
+test("what the host has but did not say still gets a brief, what waits to be shown as one does not", () => {
+	const queue = queueWith(["approve", "read", 0, [1]], ["test", "failed", 0, [2]], ["stopped", "broke", 0, [3]]);
+	assert.deepEqual(unbriefed(factsOf(threeWaiting, { queue })), [2, 3]);
+	offer(queue, moment(100));
+	assert.deepEqual(unbriefed(factsOf(threeWaiting, { queue })), [2, 3]);
+});
+
+test("no brief comes while the refiner is still in its round", () => {
+	const queue = { ...queueWith(), refiners: [refining([1], { step: "plan" })] };
+	assert.deepEqual(unbriefed(factsOf([standing(1, "Refined"), standing(4, "Refined")], { queue })), [4]);
+});
+
+test("the brief of what waited too long says what to do, with the link, also when no script noted a problem", () => {
+	const all = [
+		refined(1),
+		refined(2, { status: "Stopped" }),
+		refined(3, { body: "## Do\n\n**Question for you:** Which key?" }),
+		refined(4, { status: "Stopped" }),
+		refined(5, { status: "Review" }),
+		refined(6, { status: "Review" }),
+	];
+	const questionOf = (number: number) => (number === 4 ? "Which one?" : undefined);
+	const briefs = (state: "ready" | "failed") => {
+		const news = overdueNews(all, { questionOf, pullRequest: { state }, pullRequestLink: "https://example.com/pull/5" });
+		const queue = waitingFor(...news);
+		// Nothing of it is solved while it stays in its column.
+		settle(queue, all, () => false, MINUTE);
+		return briefsOf(takeForBriefs(queue, all, () => false, briefMoment()), { tickets: all, questionOf, words: 60 }).map(({ text }) => text);
+	};
+	assert.deepEqual(briefs("failed").filter((text) => /Work [256]"/.test(text)), [
+		`Werk is gestopt: "Work 2".\nZeg in de chat hoe het verder gaat.\n${issue(2)}`,
+		`De pull request kan niet gemerged worden: "Work 5", "Work 6".\nZeg in de chat hoe het verder gaat.\nhttps://example.com/pull/5`,
+	]);
+	assert.deepEqual(briefs("ready").map((text) => text.split("\n")[0]).sort(), [
+		`De bouwer van "Work 4" vraagt: Which one?`,
+		`Pull request klaar om te mergen: "Work 5", "Work 6".`,
+		`Ticket klaar om te lezen in Refined: "Work 1".`,
+		`Vraag bij "Work 3": Which key?`,
+		`Werk is gestopt: "Work 2".`,
+	]);
+});
+
+test("a ticket that the host puts in Refined in the chat gets no brief", async (context) => {
+	const board = await playBoard(newFolder(context), [played(1), played(2)], { 1: "Ideas", 2: "Refined" }, STATUSES);
+	await board.tool("", "ticket_refine", refineWaiting([]));
+	await seeTwice(board, 10);
+	assert.deepEqual(board.told(), ["Waits for you: #2."]);
 });
 
 test("a pull request with running checks is told after the longest time of CI, and one that collides is not", () => {
@@ -3458,14 +3521,14 @@ test("a standstill reaches the host while another message is open, which stays o
 	assert.deepEqual(queue.items.map(({ text }) => text), ["two"]);
 });
 
-test("the reason of a wait does not make the monitor say that the user was not told", async (context) => {
+test("the reason of a wait does not make the monitor give a brief again", async (context) => {
 	const board = await playBoard(newFolder(context), [played(1), played(2), played(3)], { 1: "Refined", 2: "Refined", 3: "Refined" }, STATUSES);
 	board.log("queue.log", JSON.stringify({ at: new Date(Date.now() - 10 * MINUTE).toISOString(), kind: "approve", tickets: [1, 2] }));
 	const reason = JSON.stringify(waits(1, "both change `rules.ts`", "`plan-1`"));
 	await board.ask(`addReason(2, ${reason}, "waits for #1")`);
-	await seeTwice(board);
+	await seeTwice(board, 10);
 	// #3 was never told, so the monitor does look.
-	assert.deepEqual(board.told().map((text) => text.split("\n")[0].split(":")[0]), ["#3 stands still"]);
+	assert.deepEqual(board.told(), ["Waits for you: #3."]);
 });
 
 const refineWaiting = (waits_for: object[]) => ({

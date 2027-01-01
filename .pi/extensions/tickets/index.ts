@@ -294,6 +294,7 @@ function refiningTools(pi: ExtensionAPI): void {
 			await writeTicket(number, body, label, difficulty, others, part_of);
 			await writeReasons();
 			passOnQuestion(number, body);
+			heardInChat(number);
 			return answer(`#${number} is in Refined.`);
 		},
 	});
@@ -311,6 +312,7 @@ function refiningTools(pi: ExtensionAPI): void {
 			workOn(number);
 			const column = await rewrite(number, status, text.trim(), { move, write: writeBody });
 			passOnQuestion(number, text);
+			if (column === "Refined") heardInChat(number);
 			return answer(`The text of #${number} is changed, it is in ${column}.${column === status ? "" : " Say in your answer that the user has to approve it again."}`);
 		},
 	});
@@ -595,8 +597,13 @@ const toTell = (item: Item) =>
 		? withTickets(item)
 		: `From the queue, ${item.id}: ${withTickets(item)}\nThis is the only thing now. When it is finished, or has to wait, say so with ticket_finish.`;
 
-const logSaid = ({ id, kind, text, tickets }: Item, said: string, back: boolean) =>
+const logSaid = ({ id, kind, text, tickets }: Pick<Item, "kind" | "text" | "tickets"> & { id?: number }, said: string, back: boolean) =>
 	fs.appendFileSync(saidLog, `${JSON.stringify({ at: new Date().toISOString(), id, kind, tickets, text, said, back })}\n`);
+
+/** What the host puts in Refined it wrote with the user, so that no brief is missing. */
+function heardInChat(number: number): void {
+	if (!isRefiner()) logSaid({ kind: "approve", text: `#${number} is in Refined.`, tickets: [number] }, "Written with the user in the chat.", false);
+}
 
 function queueTools(pi: ExtensionAPI): void {
 	pi.registerTool({
