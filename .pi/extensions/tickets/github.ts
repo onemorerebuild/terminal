@@ -494,8 +494,10 @@ export async function writeTicket(number: number, body: string, label: string, d
 /** `inDev` is the commit that put the ticket in `dev`, until that is on `main`. */
 export type Progress = { told?: string[]; branch?: string; build?: string; review?: string; inDev?: string; problem?: string; last?: string; said?: string; result?: Filled[]; found?: Finding[]; question?: string; loop?: Loop; ci?: Waiting; deliver?: boolean; holds?: number[]; delivery?: Delivery; refused?: Refused; running?: Running };
 
+const progressFile = (number: number) => path.join(logs, `${number}.json`);
+
 export const progressOf = (number: number): Progress => {
-	const file = path.join(logs, `${number}.json`);
+	const file = progressFile(number);
 	return fs.existsSync(file) ? JSON.parse(fs.readFileSync(file, "utf8")) : {};
 };
 
@@ -508,14 +510,24 @@ export const sessions = ({ build, review }: Progress) => [build, review].filter(
 
 export function saveProgress(number: number, news: Progress): void {
 	fs.mkdirSync(logs, { recursive: true });
-	fs.writeFileSync(path.join(logs, `${number}.json`), JSON.stringify({ ...progressOf(number), ...news }));
+	fs.writeFileSync(progressFile(number), JSON.stringify({ ...progressOf(number), ...news }));
 }
 
-export async function addComment(number: number, step: Step, once?: string): Promise<void> {
+export async function addComment(number: number, step: Step, once?: string, save = saveProgress): Promise<void> {
 	const post = (body: string) => gh("api", `repos/${REPO}/issues/${number}/comments`, "-f", `body=${body}`);
 	const told = await tellStep(step, progressOf(number).told ?? [], post, once);
-	saveProgress(number, { told });
+	save(number, { told });
 }
+
+/** The monitor takes the time of the file as the last change of the ticket, after which the user has to be told again. */
+function saveWithoutChange(number: number, news: Progress): void {
+	const before = fs.statSync(progressFile(number), { throwIfNoEntry: false })?.mtime ?? new Date(0);
+	saveProgress(number, news);
+	fs.utimesSync(progressFile(number), before, before);
+}
+
+/** Why a ticket waits for another, written under it once. */
+export const addReason = (number: number, step: Step, once: string) => addComment(number, step, once, saveWithoutChange);
 
 /** A pull request that went back to its builder is still open, then only its text is new. */
 export async function openPullRequest(title: string, branch: string, body: string): Promise<string> {

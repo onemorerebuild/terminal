@@ -3555,6 +3555,21 @@ test("the longest time of each step is a setting", () => {
 	assert.deepEqual(longestMinutes(path.resolve(import.meta.dirname, "../../..")), { build: 45, review: 30, CI: 30, refine: 45 });
 });
 
+test("the reason of a wait does not make the monitor say that the user was not told", async (context) => {
+	const board = await playBoard(newFolder(context), [played(1), played(2), played(3)], { 1: "Refined", 2: "Refined", 3: "Refined" }, STATUSES);
+	board.log("queue.log", JSON.stringify({ at: new Date(Date.now() - 10 * MINUTE).toISOString(), kind: "approve", tickets: [1, 2] }));
+	const reason = JSON.stringify(waits(1, "both change `rules.ts`", "`plan-1`"));
+	await board.ask(`addReason(2, ${reason}, "waits for #1")`);
+	await board.look();
+	// Instead of waiting for the second look.
+	const seen: Record<string, { first: number }> = JSON.parse(board.logged("standstills.json"));
+	for (const one of Object.values(seen)) one.first -= MINUTE;
+	board.log("standstills.json", JSON.stringify(seen));
+	await board.look();
+	// #3 was never told, so the monitor does look.
+	assert.deepEqual(board.told().map((text) => text.split("\n")[0].split(":")[0]), ["#3 stands still"]);
+});
+
 test("the standstill of a ticket that waits for a test that never ends is told once, also in a new process", async (context) => {
 	// Before the folder is made, so that the chain stops before the folder is removed.
 	let stopChain = async (): Promise<unknown> => undefined;
