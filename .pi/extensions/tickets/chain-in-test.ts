@@ -138,6 +138,14 @@ function playGitHub(folder: string, args: string[]): string {
 		const repository = number ? { issue: issueOf(issues.find((issue) => issue.number === number)!) } : { issues: pageOf(query, open.map(issueOf)) };
 		return JSON.stringify({ data: { repository } });
 	}
+	if (command === "issue edit") {
+		const issue = issues.find(({ number }) => number === Number(args[2]))!;
+		const given = (flag: string) => args.flatMap((arg, at) => (arg === flag ? [Number(args[at + 1])] : []));
+		issue.waitsFor = [...(issue.waitsFor ?? []), ...given("--add-blocked-by")].filter((other) => !given("--remove-blocked-by").includes(other));
+		write("issues", JSON.stringify(issues));
+		return "";
+	}
+	if (command === "issue view") return JSON.stringify({ labels: [] });
 	if (command === "issue close") {
 		if (next(`close-${args[2]}`) === "refused") throw new Error("GitHub refuses it");
 		fs.appendFileSync(file("closed"), `${args[2]}\n`);
@@ -359,6 +367,9 @@ export async function playBoard(folder: string, issues: Played[], columns: Recor
 		return scripted("chain.ts");
 	};
 
+	/** A file of the extension, to import it. */
+	const from = (name: string) => JSON.stringify(path.join(repo, ".pi/extensions/tickets", name));
+
 	return {
 		/** A script leaves what it knows here: `building`, `chain.log` or the progress of a ticket, `1.json`. */
 		logged: (name: string) => (fs.existsSync(path.join(logs, name)) ? fs.readFileSync(path.join(logs, name), "utf8") : ""),
@@ -405,7 +416,6 @@ export async function playBoard(folder: string, issues: Played[], columns: Recor
 		tooMuch,
 		/** One look at Next of a window of pi. */
 		async lookAtNext(): Promise<void> {
-			const from = (name: string) => JSON.stringify(path.join(repo, ".pi/extensions/tickets", name));
 			const work = `import { isAlive, openTickets, queueFile, startScript } from ${from("github.ts")};
 				import { changeQueue } from ${from("queue.ts")};
 				import { startRound } from ${from("refiners.ts")};
@@ -449,6 +459,26 @@ export async function playBoard(folder: string, issues: Played[], columns: Recor
 			const work = `import * as github from ${github}; console.log(JSON.stringify((await github.${call}) ?? null));`;
 			return JSON.parse((await promisify(execFile)("node", ["--input-type=module", "-e", work], { env })).stdout);
 		},
+		/** An agent with this role calls a tool of the extension. */
+		async tool(role: string, name: string, params: object): Promise<void> {
+			const packages = `data:text/javascript,const any = new Proxy(() => any, { get: () => any }); export { any as StringEnum, any as Type, any as SessionManager };`;
+			const work = `
+				import { registerHooks } from "node:module";
+				registerHooks({ resolve: (name, from, next) => (name === "typebox" || name.startsWith("@earendil-works/") ? { url: ${JSON.stringify(packages)}, shortCircuit: true } : next(name, from)) });
+				const { isAlive, queueFile } = await import(${from("github.ts")});
+				const { changeQueue } = await import(${from("queue.ts")});
+				const { addRefiner } = await import(${from("refiners.ts")});
+				// A refiner belongs to a process that started it, here it is the same one.
+				process.env.REFINER = String(process.pid);
+				changeQueue(queueFile, (queue) => addRefiner(queue, [], isAlive, () => process.pid));
+				const tools = new Map();
+				const any = () => {};
+				const { default: start } = await import(${from("index.ts")});
+				start({ registerTool: (tool) => tools.set(tool.name, tool), on: any, getAllTools: () => [], registerFlag: any, registerCommand: any, registerMessageRenderer: any });
+				await tools.get(${JSON.stringify(name)}).execute("call", ${JSON.stringify(params)}, undefined, undefined, { sessionManager: { getSessionId: () => "${role}-1" } });`;
+			await promisify(execFile)("node", ["--input-type=module", "-e", work], { env: { ...env, TICKET: "", TICKET_ROLE: role } });
+		},
+		waitsOf: (number: number): number[] => (JSON.parse(read("issues")) as Played[]).find((issue) => issue.number === number)!.waitsFor ?? [],
 		drag: (number: number, column: string) => write(`column-${number}`, column),
 		git,
 		/** The user merges the pull request. GitHub makes the merge, so it does not have our signature. */
