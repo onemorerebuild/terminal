@@ -3,7 +3,7 @@ import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 import { promisify } from "node:util";
-import { BEING_BUILT, type Comment, columnId, type Delivery, type Filled, type Finding, folderName, hasText, type News, orderChanges, section, type Status, type Ticket, ticketFile } from "./rules.ts";
+import { approvalText, BEING_BUILT, type Comment, columnId, type Delivery, type Filled, type Finding, folderName, hasText, type News, orderChanges, section, type Status, type Ticket, ticketFile } from "./rules.ts";
 import { type Board, columnNow, moveAgain, moveOrLater, type Refused } from "./columns.ts";
 import { ticketTemplate } from "./templates.ts";
 import { type Step, tellStep } from "./steps.ts";
@@ -228,6 +228,14 @@ export async function readTicket(number: number): Promise<FullTicket> {
 	};
 }
 
+const linkOf = (number: number) => `https://github.com/${REPO}/issues/${number}`;
+
+/** The message that asks the user to approve these tickets. */
+export async function askApproval(heading: string, numbers: number[]): Promise<string> {
+	const tickets = await Promise.all(numbers.map(async (number) => ({ ...(await readTicket(number)), link: linkOf(number) })));
+	return approvalText(heading, tickets);
+}
+
 export const branchOf = (ticket: FullTicket) => `ticket/${folderName(ticket.number, ticket.title)}`;
 export const treeOf = (ticket: FullTicket) => path.join(trees, folderName(ticket.number, ticket.title));
 
@@ -240,7 +248,7 @@ export async function makeWorktree(ticket: FullTicket, base: string): Promise<st
 }
 
 async function putInColumn(number: number, status: Status): Promise<void> {
-	const url = `https://github.com/${REPO}/issues/${number}`;
+	const url = linkOf(number);
 	const board = [String(project.board), "--owner", project.owner, "--format", "json"];
 	const item = await gh("project", "item-add", ...board, "--url", url, "--jq", ".id");
 	// `gh` can only list all fields, which costs 101 of the 5000 points for an hour.
@@ -437,7 +445,13 @@ export async function addComment(number: number, step: Step, once?: string): Pro
 	saveProgress(number, { told });
 }
 
+/** A pull request that went back to its builder is still open, then only its text is new. */
 export async function openPullRequest(title: string, branch: string, body: string): Promise<string> {
+	const open = await pullRequestOf(branch);
+	if (open?.state === "OPEN") {
+		await gh("pr", "edit", open.url, "--body", body);
+		return open.url;
+	}
 	// GitHub does not let someone review their own pull request.
 	const ask = project.agent === project.reviewer ? "--assignee" : "--reviewer";
 	return gh(
@@ -446,13 +460,26 @@ export async function openPullRequest(title: string, branch: string, body: strin
 	);
 }
 
-type PullRequest = { number: number; state: string; headRefOid: string };
+type PullRequest = { number: number; url: string; state: string; headRefOid: string };
 
 export async function pullRequestOf(branch: string): Promise<PullRequest | undefined> {
 	const found = JSON.parse(
-		await gh("pr", "list", "-R", REPO, "--head", branch, "--state", "all", "--json", "number,state,headRefOid"),
+		await gh("pr", "list", "-R", REPO, "--head", branch, "--state", "all", "--json", "number,url,state,headRefOid"),
 	);
 	return found[0];
+}
+
+const LOOKS_FOR_MERGEABLE = 30;
+const LOOK_FOR_MERGEABLE = 2_000;
+
+/** GitHub works this out after it is asked, until then it does not know. */
+export async function collidesWithMain(link: string): Promise<boolean> {
+	for (let look = 0; look < LOOKS_FOR_MERGEABLE; look++) {
+		const { mergeable } = JSON.parse(await gh("pr", "view", link, "--json", "mergeable"));
+		if (mergeable !== "UNKNOWN") return mergeable === "CONFLICTING";
+		await new Promise((done) => setTimeout(done, LOOK_FOR_MERGEABLE));
+	}
+	throw new Error(`GitHub does not say if ${link} can be merged.`);
 }
 
 const isOnMain = (commit: string) =>

@@ -6,13 +6,14 @@ export type Round = {
 	plan: () => Promise<void>;
 	tickets: () => Promise<Pick<Ticket, "number" | "status">[]>;
 	tell: (kind: News["kind"], text: string, tickets?: number[]) => void;
+	askApproval: (heading: string, numbers: number[]) => Promise<string>;
 	refineLog: string;
 };
 
 const named = (numbers: number[]) => numbers.map((number) => `#${number}`).join(", ");
 
 /** The refiner, then the planner, and only then the user hears that there is something to read. */
-export async function runRound(numbers: number[], { refine, plan, tickets, tell, refineLog }: Round): Promise<void> {
+export async function runRound(numbers: number[], { refine, plan, tickets, tell, askApproval, refineLog }: Round): Promise<void> {
 	const inColumn = async (column: string) => (await tickets()).filter(({ status }) => status === column).map(({ number }) => number);
 	const before = await inColumn("Refined");
 	const toRead = async () => (await inColumn("Refined")).filter((number) => !before.includes(number));
@@ -35,7 +36,7 @@ export async function runRound(numbers: number[], { refine, plan, tickets, tell,
 		tell("stopped", `The planner stopped: ${(error as Error).message}. The order is not checked.`);
 	}
 	const ready = await toRead();
-	if (ready.length) tell("approve", `Ready to read in Refined: ${named(ready)}`, ready);
+	if (ready.length) tell("approve", await askApproval("Ready to read in Refined", ready), ready);
 }
 
 /** Starts what is due and looks again when something ends, until nothing runs, waits or is due. A job never throws. */

@@ -1,7 +1,7 @@
 // One round: a refiner gets all of Next at once, then the planner orders. Runs on its own, the quiet in Next starts it.
 import * as fs from "node:fs";
 import * as path from "node:path";
-import { checkAccount, logs, longCommand, openTickets, refineLock, root, take, tell } from "./github.ts";
+import { askApproval, checkAccount, logs, longCommand, openTickets, refineLock, root, take, tell } from "./github.ts";
 import { agentArgs, readProfile, toolProblemIn, withSkills } from "./profiles.ts";
 import { runRound } from "./schedule.ts";
 
@@ -35,6 +35,7 @@ try {
 		plan: () => agent("plan", `plan-${started}`, "Plan the order of all tickets that are not done."),
 		tickets: openTickets,
 		tell,
+		askApproval,
 		refineLog: `refine-${started}.log`,
 	});
 } catch (error) {
