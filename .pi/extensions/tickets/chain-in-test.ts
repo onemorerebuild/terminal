@@ -62,8 +62,14 @@ function playGitHub(folder: string, args: string[]): string {
 		return JSON.stringify([{ databaseId: 1, status: "completed", conclusion: read(run), attempt: 1 }]);
 	}
 	if (command === "run view") return "test\tcargo\t2026-01-01T00:00:00Z error: could not compile `core`";
-	if (command === "pr list") return "[]";
-	if (command === "pr create") return "https://example.com/pull/1";
+	if (command === "pr list") return read(`pr-${after("--head").match(/\d+/)![0]}`) || "[]";
+	if (command === "pr create") {
+		const number = after("--head").match(/\d+/)![0];
+		const url = `https://example.com/pull/${number}`;
+		write(`pr-${number}`, JSON.stringify([{ url, state: "OPEN" }]));
+		return url;
+	}
+	if (command === "pr view") return JSON.stringify({ mergeable: next(`mergeable-${args[2].split("/").pop()}`) || "MERGEABLE" });
 	return "";
 }
 
@@ -86,7 +92,7 @@ async function playAgent(folder: string): Promise<void> {
 	saveProgress(number, { found: does === "high" ? [serious] : [], result, said: "Read." });
 }
 
-/** `script` says what CI and the agents do, a line for each time: `ci-1`, `build-1`, `review-1`, `feature-10`. */
+/** `script` says what CI, GitHub and the agents do, a line for each time: `ci-1`, `build-1`, `review-1`, `feature-10`, `mergeable-1`. */
 export async function playBoard(folder: string, issues: Played[], columns: Record<number, string>, names: readonly string[], script: Record<string, string[]> = {}) {
 	const { file, read, write } = inFolder(folder);
 	const { command } = await import("./github.ts");
@@ -119,6 +125,8 @@ export async function playBoard(folder: string, issues: Played[], columns: Recor
 	return {
 		drag: (number: number, column: string) => write(`column-${number}`, column),
 		columnOf: (number: number) => read(`column-${number}`),
+		/** What the chain told the user, oldest first. */
+		told: () => (fs.existsSync(path.join(logs, "signal")) ? fs.readFileSync(path.join(logs, "signal"), "utf8").split("\n").filter(Boolean).map((line) => JSON.parse(line).text as string) : []),
 		/** Where the scripts moved a ticket, in order. */
 		movesOf: (number: number) => read("moves").split("\n").filter((move) => move.startsWith(`${number} `)).map((move) => move.split(" ")[1]),
 		/** What `ticket_deliver` leaves for a feature that stopped. */
