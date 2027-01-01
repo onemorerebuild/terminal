@@ -327,6 +327,13 @@ const QUESTION = "**Question for you:**";
 
 export const hasQuestion = (body: string) => body.includes(QUESTION);
 
+export const questionText = (number: number) => `#${number} has a question for you in its text. Ask it, and put the answer in the ticket with ticket_refine.`;
+
+/** What the checker found in the text of a ticket. */
+export type Checked = { number: number; points: string[] };
+
+export const pointsText = (points: string[]) => points.map((point) => `- ${point.trim()}`).join("\n");
+
 const CAN_CLOSE: string[] = ["Ideas", "Backlog", "Next", "Refined"];
 
 /** Of two tickets that are the same, one is closed. */

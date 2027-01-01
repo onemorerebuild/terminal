@@ -10,11 +10,13 @@ import { longestMinutes } from "./templates.ts";
 
 const AGENT_MINUTES = 60;
 
-export async function roundAgent(profile: Profile, role: "refine" | "plan" | "keep", session: string, task: string, minutes = AGENT_MINUTES): Promise<void> {
+type RefiningRole = "refine" | "check" | "plan";
+
+export async function roundAgent(profile: Profile, role: RefiningRole | "keep", session: string, task: string, minutes = AGENT_MINUTES, logName = session): Promise<void> {
 	const { model } = profile;
 	if (!model) throw new Error(`The profile ${profile.name} has no model.`);
 	const args = ["-p", "-na", "-nc", "--session-id", session, "-e", path.join(import.meta.dirname, "index.ts"), ...agentArgs(root, { ...profile, model }), withSkills(profile, task)];
-	const log = path.join(logs, `${session}.log`);
+	const log = path.join(logs, `${logName}.log`);
 	const env = ["-u", "TICKET", `TICKET_ROLE=${role}`, `TICKET_PROFILE=${profile.name}`, `TICKET_TOOLS=${profile.tools.join(",")}`];
 	try {
 		await longCommand("env", [...env, "pi", ...args], root, log, minutes);
@@ -24,19 +26,19 @@ export async function roundAgent(profile: Profile, role: "refine" | "plan" | "ke
 	}
 }
 
-/** The refiner or the planner. The first time that it is over its longest time it goes on in its own session. */
-export async function refiningAgent(profile: Profile, role: "refine" | "plan", session: string, task: string, tickets: number[]): Promise<void> {
+/** The refiner, the checker or the planner. The first time that it is over its longest time it goes on in its own session. */
+export async function refiningAgent(profile: Profile, role: RefiningRole, session: string, task: string, tickets: number[], logName = session): Promise<void> {
 	const longest = longestMinutes(root).refine;
 	let triedAgain = false;
 	const start = () => {
+		// The monitor counts the time of each agent from here.
+		fs.utimesSync(refineLock, new Date(), new Date());
 		fs.writeFileSync(refinerFile, JSON.stringify({ triedAgain }));
-		return roundAgent(profile, role, session, task, triedAgain ? AGENT_MINUTES : longest);
+		return roundAgent(profile, role, session, task, triedAgain ? AGENT_MINUTES : longest, logName);
 	};
 	await startAgainOnce(start, async (error) => {
 		if (!(error instanceof TookTooLong)) throw error;
 		triedAgain = true;
-		// The monitor counts the time from here.
-		fs.utimesSync(refineLock, new Date(), new Date());
 		for (const number of tickets) await wentOnByItself(number, overTimeText(`The ${profile.name}`, longest));
 	}).finally(() => fs.rmSync(refinerFile, { force: true }));
 }
