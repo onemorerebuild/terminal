@@ -5,7 +5,7 @@ import * as path from "node:path";
 import { take } from "./github.ts";
 import { isForLater, KINDS, type News, type Ticket, type WaitingKind } from "./rules.ts";
 
-export type Item = { id: number; kind: WaitingKind; text: string; tickets: number[]; since: number; waitsSince: number };
+export type Item = { id: number; kind: WaitingKind; text: string; tickets: number[]; since: number; waitsSince: number; comment?: string };
 export type Window = { window: number; session: string };
 export type Queue = {
 	items: Item[];
@@ -32,12 +32,12 @@ const empty = (): Queue => ({ items: [], lastId: 0, inNext: [], addedAt: 0, give
 export const inOrder = (items: Item[]) =>
 	[...items].sort((a, b) => KINDS.indexOf(a.kind) - KINDS.indexOf(b.kind) || a.since - b.since || a.id - b.id);
 
-export function put(queue: Queue, { kind, text, tickets = [] }: News, now: number): void {
+export function put(queue: Queue, { kind, text, tickets = [], comment }: News, now: number): void {
 	// What is open can happen again after it was talked about, so that one does not count.
 	if (kind === "merged") return;
 	const same = queue.items.find((item) => item.kind === kind && item.text === text);
 	if (same) return void (same.tickets = [...new Set([...same.tickets, ...tickets])]);
-	queue.items.push({ id: ++queue.lastId, kind, text, tickets, since: now, waitsSince: now });
+	queue.items.push({ id: ++queue.lastId, kind, text, tickets, since: now, waitsSince: now, ...(comment && { comment }) });
 }
 
 /** Gives all of Next when a round of refining has to start now. What no round had yet starts one, once. */
@@ -159,8 +159,9 @@ export function takeFirst(queue: Queue, id: number, here: Window): Item | undefi
 	return openItem(queue, queue.items.find((item) => item.id === id)!, here);
 }
 
-function isSolved({ kind, tickets }: Item, all: Ticket[], hasProblem: (number: number) => boolean): boolean {
-	if (!tickets.length) return false;
+function isSolved({ kind, tickets, comment }: Item, all: Ticket[], hasProblem: (number: number) => boolean): boolean {
+	// A comment needs its answer, whatever happens with its ticket.
+	if (!tickets.length || comment) return false;
 	const still = (number: number) => {
 		const status = all.find((ticket) => ticket.number === number)?.status;
 		if (!status) return false;
@@ -177,6 +178,11 @@ function isSolved({ kind, tickets }: Item, all: Ticket[], hasProblem: (number: n
 /** `all` are the open tickets as they were at `asked`, what came later is not judged by them. What is open stays until the agent finishes it. */
 export function settle(queue: Queue, all: Ticket[], hasProblem: (number: number) => boolean, asked: number): void {
 	queue.items = queue.items.filter((item) => item.since >= asked || !isSolved(item, all, hasProblem));
+}
+
+/** The text of a ticket has no question any more. */
+export function questionAnswered(queue: Queue, number: number): void {
+	queue.items = queue.items.filter(({ kind, tickets, comment }) => kind !== "refining" || comment || !tickets.includes(number));
 }
 
 /** What happened to more tickets does not name them, they can still be added while it waits. */

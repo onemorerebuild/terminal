@@ -1,12 +1,13 @@
 // One round of the keeper: it looks through all of Ideas and Backlog. Runs on its own.
 import * as fs from "node:fs";
+import { setTimeout as wait } from "node:timers/promises";
 import { roundAgent } from "./agent.ts";
 import { checkAccount, keepLock, openTickets, queueFile, root, take, tell } from "./github.ts";
 import { readNamedProfile } from "./profiles.ts";
 import { passedOver, readQueue } from "./queue.ts";
 
-// What a dead round left is removed by the first try, the second one takes it.
-if (!take(keepLock) && !take(keepLock)) process.exit();
+// The queue gives a round once, so it waits while the refiner works on a comment.
+while (!take(keepLock)) await wait(1000);
 const session = `keep-${Date.now()}`;
 try {
 	await checkAccount();

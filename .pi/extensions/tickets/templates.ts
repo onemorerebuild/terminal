@@ -31,6 +31,9 @@ export function oneHigher(root: string, difficulty: string): string {
 /** The model and how hard it thinks, for the review of a whole feature. */
 export const featureReviewModel = (root: string): string => settings(root).feature_review;
 
+/** Sorts what the user writes under a ticket. */
+export const sortModel = (root: string): string => settings(root).sort_model;
+
 export const agentsAtOnce = (root: string): number => settings(root).agents_at_once;
 
 export const redBeforeNewBuilder = (root: string): number => settings(root).red_before_new_builder;
