@@ -31,6 +31,8 @@ import { boardLine, changedLines, type CardTicket, type LineFacts } from "./boar
 import { briefsOf, overdueNews } from "./brief.ts";
 import { approveByYes, type Approving } from "./approve.ts";
 import { standstills, standstillText, toTell, type Facts, type Running, type Seen } from "./standstill.ts";
+import { currentList, keepList, liveList } from "./live-list.ts";
+import { linkOf, type MainPullRequest } from "./github.ts";
 
 test("a good text is not refused", () => {
 	assert.equal(wrongUpdate("Tabs open and close."), undefined);
@@ -3921,11 +3923,24 @@ test("a look writes the lines on the board, and the next one not again", { concu
 	await board.look();
 	await board.look();
 	assert.deepEqual(board.writtenLines(), ["1: You: approve it", "2: Waits for #1: You: approve it"]);
+	assert.match(JSON.parse(board.logged("live.json")).text, /#1 .*: You: approve it/);
 	board.drag(1, "Backlog");
 	await board.look();
 	assert.deepEqual(board.writtenLines().slice(2), ["1: ", "2: Waits for #1: You: move it to Next"]);
 	await board.ask("closeAsDone(2)");
 	assert.deepEqual(board.writtenLines().slice(4), ["2:"]);
+});
+
+test("the host gets the live list right after the newest message, and the same one while it works on it", { concurrency: false }, async (context) => {
+	const board = await playBoard(newFolder(context), [played(1)], { 1: "Refined" }, STATUSES);
+	const asked = [{ role: "user", content: "what waits?", timestamp: 1 }];
+	const working = [...asked, { role: "assistant", content: "I look.", timestamp: 2 }];
+	const next = [...working, { role: "user", content: "and now?", timestamp: 3 }];
+	const [first, second, third] = await board.requests("since then", asked, working, next);
+	assert.deepEqual([first.map(({ role }) => role), second.map(({ role }) => role)], [["user", "custom"], ["user", "custom", "assistant"]]);
+	assert.match(first[1].content, /^Live status, .*\n[^]*#1 .*: You: approve it/);
+	assert.equal(second[1].content, first[1].content);
+	assert.deepEqual([third.length, third.at(-1)!.content.split("\n").at(-1)], [4, "since then"]);
 });
 
 /** A script of its own that moves ticket 7 with our tools, with a `gh` that only writes down that it was asked. */
@@ -4007,4 +4022,52 @@ test("the brief about what to read carries the tickets that a yes can approve, n
 	const queue = waitingFor(toRead(1), toRead(2), { kind: "question", text: "asks", tickets: [3] });
 	const briefs = briefsOf(takeForBriefs(queue, all, isStopped, briefMoment()), { tickets: all, questionOf: () => "Which?", words: 60 });
 	assert.deepEqual(briefs.map(({ asked }) => asked), [undefined, { toApprove: [1, 2] }]);
+});
+
+const pullRequest = (state: MainPullRequest["state"], other: Partial<MainPullRequest> = {}): MainPullRequest =>
+	({ state, title: "To main: tabs", url: "https://example.com/pull/1", mergedAt: state === "MERGED" ? new Date(30 * MINUTE).toISOString() : null, headRefName: "to-main", ...other });
+
+test("the live list has what runs, what stands still, what waits for the user with its link, and the pull requests", () => {
+	const tickets = [onBoard(1, "Building"), onBoard(2, "Refined"), onBoard(3, "Building"), onBoard(4, "Review"), onBoard(5, "Approved", { blockers: [1] }), onBoard(6, "Ideas")];
+	const facts = lineFacts(tickets, {}, { 1: { running: runs("build", 60) } });
+	const seen = { "3 nothing build": { first: facts.now - MINUTE } };
+	assert.equal(liveList(facts, seen, [pullRequest("OPEN")]), [
+		"Runs:",
+		`- #1 t: Builder works on it since ${at(60)}`,
+		"Stands still:",
+		"- #3 t: Nothing works on it",
+		"Waits for the user:",
+		`- #2 t: You: approve it ${linkOf(2)}`,
+		"- #4 t: You: merge its pull request https://example.com/pull/1",
+		"Pull requests to main:",
+		"- open: To main: tabs https://example.com/pull/1",
+	].join("\n"));
+	// Only between two steps, it does not stand still yet.
+	assert.match(liveList(facts, {}, []), /Stands still: nothing\n/);
+});
+
+test("what was merged does not wait for the user, also before a script moved its tickets", () => {
+	const text = liveList(lineFacts([onBoard(4, "Review")]), {}, [pullRequest("MERGED")]);
+	assert.match(text, /Waits for the user: nothing\n/);
+	assert.match(text, new RegExp(`- merged at ${at(30)}: To main: tabs`));
+});
+
+test("with 120 open tickets the live list stays under 400 words, and has each one that waits", () => {
+	const tickets = Array.from({ length: 120 }, (_, index) => onBoard(index + 1, "Refined", { title: "a title of some words that is long" }));
+	const text = liveList(lineFacts(tickets), {}, [pullRequest("OPEN"), pullRequest("MERGED"), pullRequest("MERGED"), pullRequest("MERGED")]);
+	assert.ok(countWords(text) <= 350, `${countWords(text)} words`);
+	for (const { number } of tickets) assert.match(text, new RegExp(`#${number}\\b`));
+});
+
+test("a fresh live list is not looked up, an old one is, and one that can not be says how old it is", async (context) => {
+	const file = path.join(newFolder(context), "live.json");
+	const lookUp = async () => keepList(file, { at: Date.now(), text: "new" });
+	keepList(file, { at: Date.now(), text: "fresh" });
+	assert.match(await currentList(file, lookUp), /\nfresh$/);
+	keepList(file, { at: Date.now() - MINUTE, text: "old" });
+	assert.match(await currentList(file, lookUp), /\nnew$/);
+	keepList(file, { at: Date.now() - 3 * MINUTE, text: "old" });
+	const down = async () => Promise.reject(new Error("GitHub does not answer"));
+	assert.match(await currentList(file, down), /3 minutes old.*\n.*GitHub does not answer\nold$/);
+	assert.match(await currentList(file, () => new Promise(() => {}), 10), /no answer.*\nold$/);
 });

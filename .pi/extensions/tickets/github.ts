@@ -663,6 +663,12 @@ export async function pullRequestOf(branch: string): Promise<PullRequest | undef
 	return found[0];
 }
 
+export type MainPullRequest = { state: "OPEN" | "MERGED" | "CLOSED"; title: string; url: string; mergedAt: string | null; headRefName: string };
+
+/** The newest first. */
+export const mainPullRequests = async (): Promise<MainPullRequest[]> =>
+	JSON.parse(await gh("pr", "list", "-R", REPO, "--base", "main", "--state", "all", "--limit", "50", "--json", "state,title,url,mergedAt,headRefName"));
+
 export const isIn = (commit: string, branch: string) =>
 	git("merge-base", "--is-ancestor", commit, branch).then(
 		() => true,

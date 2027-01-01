@@ -148,6 +148,10 @@ export type Seen = Record<string, { first: number; told?: boolean }>;
 // A little less than the minute between two looks. Two windows can look right after each other.
 const SECOND_LOOK = 45_000;
 
+/** What is more than the moment between two steps. */
+export const lasting = (seen: Seen, found: Standstill[], now: number): Standstill[] =>
+	found.filter(({ key, why }) => why === "over time" || (why === "nothing runs" && !!seen[key] && now - seen[key].first >= SECOND_LOOK));
+
 /** Each standstill is given once. Between two steps nothing runs for a moment, so only a step over time is given at the first look. */
 export function toTell(seen: Seen, found: Standstill[], now: number, briefAfterMinutes: number): { tell: Standstill[]; seen: Seen } {
 	const waitOf: Record<Standstill["why"], number> = { "over time": 0, "nothing runs": SECOND_LOOK, "no brief": briefAfterMinutes * MINUTE };

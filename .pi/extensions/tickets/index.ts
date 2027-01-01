@@ -18,6 +18,7 @@ import { readComments, rewrite, takeComments, toRefineFor, toSort } from "./comm
 import { mistakesOf, mistakeText, readPitfalls, wrongLesson } from "./lessons.ts";
 import { wrongTools, readNamedProfile } from "./profiles.ts";
 import { startHost } from "./host.ts";
+import { giveLiveList } from "./live-list.ts";
 import { stopCommands } from "./commands.ts";
 import { handoverTool, researchTool } from "./research.ts";
 import { reloadWhenNewer } from "./reload.ts";
@@ -899,6 +900,7 @@ export default function (pi: ExtensionAPI) {
 		userCommand(pi);
 		queueTools(pi);
 		tidyTool(pi);
+		giveLiveList(pi);
 		messages(pi, reloadWhenNewer(pi, root, isResearching));
 	});
 }
