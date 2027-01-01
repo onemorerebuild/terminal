@@ -1,4 +1,5 @@
 // What stands still: a step over its longest time, work that nothing runs for, and what the user was not told.
+import type { OpenPullRequest } from "./pull-request.ts";
 import type { Queue } from "./queue.ts";
 import { nextJobs, type Ticket, type WaitingKind } from "./rules.ts";
 
@@ -14,6 +15,7 @@ export type Standstill = {
 	why: "over time" | "nothing runs" | "not told";
 	/** Without it, it stands still since it was first seen. */
 	since?: number;
+	triedAgain?: boolean;
 };
 
 /** A message to the user, as the queue wrote it down when it was finished. */
@@ -25,14 +27,18 @@ export type Facts = {
 	waiting: Ticket[];
 	us: string;
 	atOnce: number;
-	progressOf: (number: number) => { running?: Running; ci?: unknown };
+	progressOf: (number: number) => { running?: Running; ci?: unknown; agent?: number; triedAgain?: TimedStep[] };
 	/** When something was last written about the ticket, 0 when never. */
 	writtenAt: (number: number) => number;
 	isAlive: (pid: number) => boolean;
 	chainRuns: boolean;
 	/** Since when the refiner runs. */
 	refiningSince?: number;
+	/** The agent of the round that runs now. */
+	refiner?: { triedAgain: boolean };
 	queue: Queue;
+	/** Without it, what is in Review is told as before. */
+	pullRequest?: Pick<OpenPullRequest, "state" | "since" | "triedAgain">;
 	said: Said[];
 	longestMinutes: Record<TimedStep, number>;
 	refineAfterMinutes: number;
@@ -49,28 +55,43 @@ export const runningOf = ({ progressOf, isAlive, chainRuns }: Pick<Facts, "progr
 
 const isOver = ({ longestMinutes, now }: Facts, step: TimedStep, since: number) => now - since > longestMinutes[step] * MINUTE;
 
+const wasTriedAgain = ({ progressOf }: Facts, number: number, step: TimedStep) => !!progressOf(number).triedAgain?.includes(step);
+
+/** The script that started an agent stops it the first time that it is over its time, and lets it go on. */
+function isStoppedByItsScript(facts: Facts, number: number, step: TimedStep): boolean {
+	return step !== "CI" && facts.progressOf(number).agent !== undefined && !wasTriedAgain(facts, number, step);
+}
+
 const inColumn = ({ tickets }: Facts, column: string) => tickets.filter(({ status }) => status === column);
 
 function overTime(facts: Facts): Standstill[] {
 	const found: Standstill[] = facts.tickets.flatMap(({ number }) => {
 		const running = runningOf(facts, number);
-		if (!running || !isOver(facts, running.step, running.since)) return [];
-		return [{ key: `${number} ${running.step} ${running.since}`, tickets: [number], step: running.step, why: "over time" as const, since: running.since }];
+		if (!running || !isOver(facts, running.step, running.since) || isStoppedByItsScript(facts, number, running.step)) return [];
+		const { step, since } = running;
+		return [{ key: `${number} ${step} ${since}`, tickets: [number], step, why: "over time" as const, since, triedAgain: wasTriedAgain(facts, number, step) }];
 	});
-	const since = facts.refiningSince;
-	if (since !== undefined && isOver(facts, "refine", since))
-		found.push({ key: `refine ${since}`, tickets: inColumn(facts, "Next").map(({ number }) => number), step: "refine", why: "over time", since });
+	const { pullRequest } = facts;
+	const inReview = inColumn(facts, "Review").map(({ number }) => number);
+	if (inReview.length && pullRequest?.state === "checks" && isOver(facts, "CI", pullRequest.since))
+		found.push({ key: `pull request CI ${pullRequest.since}`, tickets: inReview, step: "CI", why: "over time", since: pullRequest.since, triedAgain: pullRequest.triedAgain });
+	const { refiningSince: since, refiner } = facts;
+	if (since !== undefined && isOver(facts, "refine", since) && refiner?.triedAgain !== false)
+		found.push({ key: `refine ${since}`, tickets: inColumn(facts, "Next").map(({ number }) => number), step: "refine", why: "over time", since, triedAgain: refiner?.triedAgain });
 	return found;
 }
+
+/** What was tried again is a new standstill when still nothing runs. */
+const nothingRuns = (step: TimedStep, triedAgain: boolean, number?: number) => [number, "nothing", step, triedAgain && "again"].filter(Boolean).join(" ");
 
 function notStarted(facts: Facts): Standstill[] {
 	const { tickets, waiting, us, atOnce, progressOf } = facts;
 	const running = tickets.map(({ number }) => ({ number, step: runningOf(facts, number)?.step }));
 	// A wait for CI takes no place of an agent.
 	const busy = running.filter(({ step }) => step && step !== "CI").map(({ number }) => number);
-	const due = nextJobs(waiting, tickets, us, busy, atOnce).map(({ number }) => ({ number, step: "build" as const }));
+	const due = nextJobs(waiting, tickets, us, busy, atOnce).map(({ number }) => ({ number, step: progressOf(number).running?.step ?? "build" }));
 	const halfway = tickets
-		.filter(({ status, built, isFeature }) => (status === "Checking" && !built) || (status === "Building" && !isFeature))
+		.filter(({ status, built, bringsMain, isFeature }) => (status === "Checking" && (!built || bringsMain)) || (status === "Building" && !isFeature))
 		.map(({ number, status }) => {
 			const { running, ci } = progressOf(number);
 			const guessed: TimedStep = status === "Building" ? "build" : ci ? "CI" : "review";
@@ -79,14 +100,20 @@ function notStarted(facts: Facts): Standstill[] {
 	const all = new Map([...due, ...halfway].map((one) => [one.number, one.step]));
 	return [...all]
 		.filter(([number]) => !runningOf(facts, number))
-		.map(([number, step]) => ({ key: `${number} nothing ${step}`, tickets: [number], step, why: "nothing runs", since: progressOf(number).running?.since }));
+		.map(([number, step]) => {
+			const triedAgain = wasTriedAgain(facts, number, step);
+			return { key: nothingRuns(step, triedAgain, number), tickets: [number], step, why: "nothing runs", since: progressOf(number).running?.since, triedAgain };
+		});
 }
 
 function notRefined(facts: Facts): Standstill[] {
 	const next = inColumn(facts, "Next").map(({ number }) => number);
 	const isDue = facts.now - facts.queue.addedAt >= facts.refineAfterMinutes * MINUTE;
 	if (!next.length || !isDue || facts.refiningSince !== undefined) return [];
-	return [{ key: "nothing refine", tickets: next, step: "refine", why: "nothing runs" }];
+	return [false, true].flatMap((triedAgain) => {
+		const tickets = next.filter((number) => wasTriedAgain(facts, number, "refine") === triedAgain);
+		return tickets.length ? [{ key: nothingRuns("refine", triedAgain), tickets, step: "refine" as const, why: "nothing runs" as const, triedAgain }] : [];
+	});
 }
 
 const FOR_THE_USER: Record<string, { step: Waits; kinds: WaitingKind[] }> = {
@@ -94,6 +121,12 @@ const FOR_THE_USER: Record<string, { step: Waits; kinds: WaitingKind[] }> = {
 	Review: { step: "merge", kinds: ["test"] },
 	Stopped: { step: "answer", kinds: ["stopped", "question"] },
 };
+
+/** What is on the board for the user to do, if they heard it or not. */
+export function waitsForUser({ status }: Pick<Ticket, "status">, pullRequest?: Pick<OpenPullRequest, "state">): boolean {
+	const canNotMergeYet = status === "Review" && (pullRequest?.state === "checks" || pullRequest?.state === "collides");
+	return status in FOR_THE_USER && !canNotMergeYet;
+}
 
 function isTold({ queue, said, writtenAt }: Facts, number: number, kinds: string[]): boolean {
 	const about = ({ kind, tickets }: Pick<Said, "kind" | "tickets">) => kinds.includes(kind) && tickets.includes(number);
@@ -103,11 +136,11 @@ function isTold({ queue, said, writtenAt }: Facts, number: number, kinds: string
 }
 
 function notTold(facts: Facts): Standstill[] {
-	return facts.tickets.flatMap(({ number, status }) => {
+	return facts.tickets.filter((ticket) => waitsForUser(ticket, facts.pullRequest)).flatMap(({ number, status }) => {
 		const waits = FOR_THE_USER[status];
 		// The refiner tells what is Refined only at the end of its round.
 		const isStillComing = status === "Refined" && facts.refiningSince !== undefined;
-		if (!waits || isStillComing || runningOf(facts, number) || isTold(facts, number, waits.kinds)) return [];
+		if (isStillComing || runningOf(facts, number) || isTold(facts, number, waits.kinds)) return [];
 		return [{ key: `${number} ${status}`, tickets: [number], step: waits.step, why: "not told" as const }];
 	});
 }
@@ -120,7 +153,7 @@ export type Seen = Record<string, { first: number; told?: boolean }>;
 // A little less than the minute between two looks. Two windows can look right after each other.
 const SECOND_LOOK = 45_000;
 
-/** Each standstill is told once. Between two steps nothing runs for a moment, so only a step over time is told at the first look. */
+/** Each standstill is given once. Between two steps nothing runs for a moment, so only a step over time is given at the first look. */
 export function toTell(seen: Seen, found: Standstill[], now: number): { tell: Standstill[]; seen: Seen } {
 	const next: Seen = {};
 	const tell: Standstill[] = [];
@@ -133,13 +166,16 @@ export function toTell(seen: Seen, found: Standstill[], now: number): { tell: St
 	return { tell, seen: next };
 }
 
-export function standstillText({ tickets, step, why, since }: Standstill, { longestMinutes, now }: Pick<Facts, "longestMinutes" | "now">, log: { name: string; lines: string }): string {
+/** What a script did with a step that was over its longest time. */
+export const overTimeText = (who: string, minutes: number) => `${who} took longer than its ${minutes} minutes, and was stopped and started again.`;
+
+export function standstillText({ tickets, step, why, since, triedAgain }: Standstill, { longestMinutes, now }: Pick<Facts, "longestMinutes" | "now">, log: { name: string; lines: string }): string {
 	const who = tickets.length ? tickets.map((number) => `#${number}`).join(", ") : "The refiner";
 	const because = {
 		"over time": `longer than its ${longestMinutes[step as TimedStep]}`,
 		"nothing runs": "and nothing runs for it",
 		"not told": "and the user was not told",
 	}[why];
-	const head = `${who} stands still: ${step}, ${Math.floor((now - since!) / MINUTE)} minutes, ${because}.`;
+	const head = `${who} stands still: ${step}, ${Math.floor((now - since!) / MINUTE)} minutes, ${because}.${triedAgain ? " It was tried again." : ""}`;
 	return log.lines ? `${head}\nThe last lines of ${log.name}:\n${log.lines}` : `${head}\n${log.name} is empty.`;
 }

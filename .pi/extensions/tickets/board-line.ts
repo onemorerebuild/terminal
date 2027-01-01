@@ -13,6 +13,13 @@ const working = (step: TimedStep, since: number) => `${WORKS[step]} since ${new 
 
 const forUser = (what: string) => `You: ${what}`;
 
+/** Nothing while it collides, then it waits for the ticket that brings main into dev. */
+function reviewLine({ pullRequest }: LineFacts): string | undefined {
+	if (pullRequest?.state === "checks") return working("CI", pullRequest.since);
+	if (pullRequest?.state === "failed") return forUser("say in the chat how it goes on");
+	if (pullRequest?.state !== "collides") return forUser("merge its pull request");
+}
+
 /** What the ticket says by itself, without looking at what it waits for. */
 function ownLine(facts: LineFacts, ticket: CardTicket): string | undefined {
 	const { number, status } = ticket;
@@ -25,7 +32,7 @@ function ownLine(facts: LineFacts, ticket: CardTicket): string | undefined {
 	}
 	if (status === "Refined") return forUser(hasQuestion(ticket.body) ? "answer its question" : "approve it");
 	if (status === "Stopped") return forUser(facts.progressOf(number).question ? "answer its question" : "say in the chat how it goes on");
-	if (status === "Review") return forUser("merge its pull request");
+	if (status === "Review") return reviewLine(facts);
 	if (status === "Done") return "It is on main";
 	const why = status === "Approved" && !ticket.isFeature ? whyNotBuilt(ticket, facts.us) : undefined;
 	if (why) return forUser(`it is not built, ${why}`);
@@ -33,14 +40,15 @@ function ownLine(facts: LineFacts, ticket: CardTicket): string | undefined {
 
 /** What is in dev waits for the pull request to main, and that one for the merge of the open one. A feature waits for its tickets. */
 function waitsOn({ tickets }: LineFacts, ticket: CardTicket): CardTicket[] {
+	if (ticket.status === "Review") return tickets.filter(({ bringsMain }) => bringsMain);
 	const first = ticket.isFeature ? tickets.filter((other) => other.feature === ticket.number).map(({ number }) => number) : waitsForFirst(ticket);
 	const notInDev = tickets.filter(({ number }) => first.includes(number) && !isInDev(number, tickets));
-	const isAllInDev = ticket.built || (ticket.isFeature && !notInDev.length);
+	const isAllInDev = (ticket.built && !ticket.bringsMain) || (ticket.isFeature && !notInDev.length);
 	return isAllInDev ? tickets.filter(({ status }) => status === "Review") : notInDev;
 }
 
-function withoutWait({ built, isFeature, status }: CardTicket): string {
-	if (built || isFeature) return "In dev, waits for its pull request to main";
+function withoutWait({ built, bringsMain, isFeature, status }: CardTicket): string {
+	if ((built && !bringsMain) || isFeature) return "In dev, waits for its pull request to main";
 	return status === "Approved" ? "Waits for a free builder" : "Nothing works on it";
 }
 

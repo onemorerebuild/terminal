@@ -13,12 +13,15 @@ export const isForLater = ({ status }: Pick<Ticket, "status">) => FOR_LATER.some
 
 export const LABELS = ["pty", "vt", "window", "settings", "core", "tools", "docs"] as const;
 
-/** `built` is in `dev`, and not in `main` yet. */
-export type Ticket = { number: number; title: string; status: string; label: string; type: string; author: string; difficulty?: string; hasText: boolean; blockers: number[]; feature?: number; featureBlockers?: number[]; isFeature?: boolean; built?: boolean; atCi?: boolean };
+/** `built` is in `dev`, and not in `main` yet. With `bringsMain` its builder brings `main` into `dev`. */
+export type Ticket = { number: number; title: string; status: string; label: string; type: string; author: string; difficulty?: string; hasText: boolean; blockers: number[]; feature?: number; featureBlockers?: number[]; isFeature?: boolean; built?: boolean; bringsMain?: boolean; atCi?: boolean };
 
 /** What needs the user, the most important first. */
 export const KINDS = ["standstill", "stopped", "refused", "question", "refining", "approve", "test", "proposal"] as const;
 export type WaitingKind = (typeof KINDS)[number];
+
+export const PLACES_TO_PROPOSE = ["Next", "away"] as const;
+export type Proposal = { to: (typeof PLACES_TO_PROPOSE)[number]; reason: string };
 
 /** What is merged needs nothing from the user, the rest waits in the queue. */
 export type News = {
@@ -27,6 +30,10 @@ export type News = {
 	tickets?: number[];
 	/** When the user wrote the comment that needs an answer under its ticket. */
 	comment?: string;
+	/** Of a pull request that can be merged. */
+	link?: string;
+	/** What the keeper wants to do with its ticket. */
+	proposes?: Proposal;
 };
 
 /** A line that we do not know may be a problem, so it is not thrown away. */
@@ -71,6 +78,9 @@ const LIST_NUMBER_OR_FENCE = /^\s*(\d+\. |```.*$)/gm;
 
 /** Markup, such as a dash, the number of a step or the line of a table, is not a word. */
 export const countWords = (text: string) => text.replace(LIST_NUMBER_OR_FENCE, "\n").split(/\s+/).filter((word) => /[\p{L}\p{N}]/u.test(word)).length;
+
+/** At most this many words of a text. */
+export const cutTo = (text: string, words: number) => (countWords(text) > words ? `${text.split(/\s+/).slice(0, words).join(" ")} …` : text);
 
 function wrongLength(what: string, text: string, advice = ""): string | undefined {
 	const words = countWords(text);
@@ -327,6 +337,12 @@ const QUESTION = "**Question for you:**";
 
 export const hasQuestion = (body: string) => body.includes(QUESTION);
 
+/** A question goes on until an empty line. */
+export function questionIn(body: string): string | undefined {
+	const questions = body.split(QUESTION).slice(1).map((after) => after.trim().split(/\n\s*\n/)[0]);
+	return questions.join(" ").replace(/\s+/g, " ") || undefined;
+}
+
 const CAN_CLOSE: string[] = ["Ideas", "Backlog", "Next", "Refined"];
 
 /** Of two tickets that are the same, one is closed. */
@@ -459,7 +475,8 @@ export function wrongOrder(number: number, waitsFor: number[], partOf: number | 
 	if (circle !== undefined) return `#${circle} would wait for itself.`;
 }
 
-const CAN_GO_BACK: string[] = ["Refined", "Approved"];
+/** Worked out, and not started. */
+const WORKED_OUT: string[] = ["Refined", "Approved"];
 
 export const isBeingBuilt = (status: string) => BEING_BUILT.includes(status);
 
@@ -486,11 +503,9 @@ export function wrongToKeep(numbers: number[], tickets: Pick<Ticket, "number" | 
 /** Without a limit, because two tickets that become one keep everything that was asked. */
 export const wrongKeptText = (text: string) => (text.trim() ? personal(text) : "The text is empty.");
 
-export const PLACES_TO_PROPOSE = ["Next", "away"] as const;
-
 /** The host has no tool for it either, so it says who does it. */
-export const proposalText = (number: number, title: string, to: (typeof PLACES_TO_PROPOSE)[number], reason: string) =>
-	`The keeper proposes: #${number} "${title}" ${to === "Next" ? "to Next" : "away"}. ${reason.trim()} Ask the user, who moves or closes it on the board.`;
+export const proposalText = (number: number, title: string, { to, reason }: Proposal) =>
+	`The keeper proposes: #${number} "${title}" ${to === "Next" ? "to Next" : "away"}. ${reason} The user moves or closes it on the board.`;
 
 export function wrongWaits(number: number, waitsFor: number[], tickets: (Placed & Pick<Ticket, "status">)[]): string | undefined {
 	const feature = tickets.find((ticket) => ticket.number === number)?.feature;
@@ -509,7 +524,25 @@ export function wrongBack(number: number, reason: string, tickets: Pick<Ticket, 
 	const wrong = wrongToPlan(number, tickets) ?? wrongBody(reason);
 	if (wrong) return wrong;
 	const { status } = tickets.find((ticket) => ticket.number === number)!;
-	if (!CAN_GO_BACK.includes(status)) return `#${number} is in ${status}, only a ticket in ${CAN_GO_BACK.join(" or ")} goes back.`;
+	if (!WORKED_OUT.includes(status)) return `#${number} is in ${status}, only a ticket in ${WORKED_OUT.join(" or ")} goes back.`;
+}
+
+type Waiter = Pick<Ticket, "number" | "status" | "blockers" | "featureBlockers">;
+
+const workedOutWaiting = (number: number, tickets: Waiter[]) =>
+	tickets.filter((ticket) => WORKED_OUT.includes(ticket.status) && waitsForFirst(ticket).includes(number)).map((ticket) => `#${ticket.number}`);
+
+export function wrongToNext(number: number, reason: string, tickets: Waiter[]): string | undefined {
+	const wrong = wrongToPlan(number, tickets) ?? wrongBody(reason);
+	if (wrong) return wrong;
+	const { status } = tickets.find((ticket) => ticket.number === number)!;
+	if (!isForLater({ status })) return `#${number} is in ${status}, only a ticket in ${FOR_LATER.join(" or ")} goes to Next.`;
+	if (!workedOutWaiting(number, tickets).length) return `No ticket in ${WORKED_OUT.join(" or ")} waits for #${number}, it stays in ${status}.`;
+}
+
+export function neededText(number: number, reason: string, tickets: Waiter[]): string {
+	const waiting = workedOutWaiting(number, tickets);
+	return `To Next, because ${waiting.join(", ")} ${waiting.length === 1 ? "waits" : "wait"} for this one: ${reason.trim()}`;
 }
 
 export function orderChanges(now: number[], waitsFor: number[]): { added: number[]; removed: number[] } {

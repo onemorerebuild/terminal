@@ -3,18 +3,19 @@
 import * as fs from "node:fs";
 import * as path from "node:path";
 import {
-	branchOf, checkAccount, command, git, lock, logOfRun, logs, longCommand, makeWorktree, move, moveRefused, newBug, newTicket, openBugs, openTickets, progressLog, progressOf, project,
-	readTicket, addComment, fetchOrigin, root, runAgain, runOf, saveProgress, sessions, take, tell, startStep, treeOf, waitingTickets, writeBody, withOrigin, type FullTicket,
+	branchOf, checkAccount, command, git, lock, logOfRun, logs, longCommand, makeWorktree, move, moveRefused, newBug, newTicket, openBugs, openTickets, progressOf, project,
+	readTicket, addComment, fetchOrigin, root, runAgain, runOf, saveProgress, sessions, take, tell, startStep, treeOf, waitingTickets, writeBody, withOrigin, stopLeftAgent, TookTooLong, type FullTicket,
 } from "./github.ts";
 import { changedBy, DEV, hasDev, mergeWithDev, wrongWork } from "./branches.ts";
-import { isSerious, nextJobs, resultWithoutReview, withRepair, ticketOfFinding, type Finding, type Job, type Ticket } from "./rules.ts";
+import { isSerious, nextJobs, resultWithoutReview, withRepair, ticketOfFinding, type Finding, type Job, type Status, type Ticket } from "./rules.ts";
 import { buildAndReview, builderPrompt, buildUntilRight, newLoop, reviewPrompt, unreliableTests, useAnswer, type AfterCi, type Loop } from "./loop.ts";
 import { answerOf, type Answer, type RedAnswer, type Waiting } from "./ci.ts";
-import { anotherBuilder, built, inDev, orderWasWrong, reviewedGood, sentBack, started, stoppedAt, testFailed, wentOn } from "./steps.ts";
+import { anotherBuilder, built, inDev, orderWasWrong, reviewedGood, sentBack, started, stoppedAt, testFailed } from "./steps.ts";
 import { agentArgs, readProfile, toolProblemIn, type Profile, type Step } from "./profiles.ts";
-import { addScriptLine } from "./progress.ts";
+import { triedAgain, wentOnByItself } from "./progress.ts";
 import { keepBusy, oneAtATime, startAgainOnce } from "./schedule.ts";
-import { agentsAtOnce, difficultyModels, oneHigher, redBeforeNewBuilder, ticketTemplate } from "./templates.ts";
+import { overTimeText } from "./standstill.ts";
+import { agentsAtOnce, difficultyModels, longestMinutes, oneHigher, redBeforeNewBuilder, ticketTemplate } from "./templates.ts";
 import { noteUnreliable } from "./unreliable.ts";
 
 const AGENT_MINUTES = 60;
@@ -52,12 +53,6 @@ function fromTeam<T>(read: () => T): T {
 const profileOf = (step: Step): Profile => fromTeam(() => readProfile(root, step));
 const modelsOf = ({ difficulty }: FullTicket) => fromTeam(() => difficultyModels(root, difficulty!));
 
-/** Told under the ticket and in the log, the user gets no message. */
-async function wentOnByItself(number: number, words: string): Promise<void> {
-	await addComment(number, wentOn(words, sessions(progressOf(number))));
-	addScriptLine(progressLog, number, words);
-}
-
 async function agent(tree: string, number: number, role: "build" | "review", profile: Profile & { model: string }, prompt: string, session: string): Promise<void> {
 	const args = [
 		// The worktree has its own AGENTS.md and ticket tools. An agent gets those of the main folder, what it builds can be broken.
@@ -67,15 +62,19 @@ async function agent(tree: string, number: number, role: "build" | "review", pro
 		prompt,
 	];
 	const log = path.join(logs, `${session}.log`);
-	const start = () => longCommand("env", [`TICKET=${number}`, `TICKET_ROLE=${role}`, `TICKET_PROFILE=${profile.name}`, `TICKET_TOOLS=${profile.tools.join(",")}`, "pi", ...args], tree, log, AGENT_MINUTES);
+	const longest = fromTeam(() => longestMinutes(root))[role];
+	const minutes = () => (progressOf(number).triedAgain?.includes(role) ? AGENT_MINUTES : longest);
+	const start = () => longCommand("env", [`TICKET=${number}`, `TICKET_ROLE=${role}`, `TICKET_PROFILE=${profile.name}`, `TICKET_TOOLS=${profile.tools.join(",")}`, "pi", ...args], tree, log, minutes(), (agent) => saveProgress(number, { agent }));
+	await stopLeftAgent(number);
 	const name = role === "build" ? "builder" : "reviewer";
 	const stopped = startAgainOnce(start, async (error) => {
 		const reason = toolProblemIn(fs.readFileSync(log, "utf8"));
 		if (reason) throw new Problem(reason);
 		console.error(error);
-		await wentOnByItself(number, `The ${name} stopped halfway, and was started again.`);
-	});
-	await attempt(stopped, `the ${name} was started again after it stopped halfway, and stopped again, see ${path.basename(log)}`);
+		startStep(number, role);
+		await triedAgain(number, role, error instanceof TookTooLong ? overTimeText(`The ${name}`, longest) : `The ${name} stopped halfway, and was started again.`);
+	}).finally(() => saveProgress(number, { agent: undefined }));
+	await attempt(stopped, `the ${name} was started again once, and stopped again, see ${path.basename(log)}`);
 }
 
 async function builder(ticket: FullTicket, { harder }: Loop, prompt: string): Promise<void> {
@@ -113,7 +112,8 @@ async function build(ticket: FullTicket): Promise<void> {
 	const loop = progressOf(number).loop ?? newLoop();
 	await move(number, loop.atReview ? "Checking" : "Building");
 	await alone("git", () => makeWorktree(ticket, DEV));
-	saveProgress(number, { branch: branchOf(ticket), ci: undefined, review: undefined, last: undefined, inDev: undefined, problem: undefined });
+	const inDev = loop.bringsMain ? progressOf(number).inDev : undefined;
+	saveProgress(number, { branch: branchOf(ticket), ci: undefined, review: undefined, last: undefined, inDev, problem: undefined });
 	await finish(ticket, loop);
 }
 
@@ -127,7 +127,8 @@ async function finish(ticket: FullTicket, loop: Loop): Promise<void> {
 		build: async () => {
 			do {
 				await buildRight(number, tree, DEV, loop, () => builder(ticket, loop, builderPrompt(loop, DEV)), save);
-				if (!reviewModel) await takeUpdateAsResult(number);
+				// What the ticket itself does stays the text of the pull request.
+				if (!reviewModel && !loop.bringsMain) await takeUpdateAsResult(number);
 				loop.comeBack = undefined;
 				const { last, build: session } = progressOf(number);
 				await addComment(number, built(last, sessions({ build: session })), `built ${await command("git", ["rev-parse", "HEAD"], tree)}`);
@@ -173,7 +174,7 @@ async function putInDev(ticket: FullTicket, loop: Loop): Promise<void> {
 		await git("push", "-q", "origin", `${commit}:refs/heads/dev`);
 		// Before another process sees the new dev.
 		const { result, last } = progressOf(number);
-		saveProgress(number, { inDev: commit, result: loop.open.length ? withRepair(result!, last) : result });
+		saveProgress(number, { inDev: commit, result: loop.open.length ? withRepair(result!, last) : result, loop: { ...loop, bringsMain: undefined } });
 		return true;
 	});
 	if (!(await attempt(putIn, "the push to dev was refused"))) {
@@ -199,7 +200,7 @@ async function handOver(number: number, waiting: Waiting): Promise<void> {
 	startStep(number, "CI");
 }
 
-const bugs = { open: openBugs, make: (title: string, body: string) => newTicket(title, "Bug", body, "Ideas"), write: writeBody };
+const bugs = { open: openBugs, make: (title: string, body: string, column: Status) => newTicket(title, "Bug", body, column), write: writeBody, move };
 
 /** Tells what CI said, and throws when no builder can solve it. */
 async function tellCi(number: number, ci: Waiting, answer: Answer, { next, waiting }: AfterCi): Promise<void> {
@@ -229,7 +230,8 @@ async function answered(number: number, answer: Answer): Promise<void> {
 	const after = useAnswer(loop, ci, answer, fromTeam(() => redBeforeNewBuilder(root)));
 	saveProgress(number, { ci: after.waiting, loop });
 	await tellCi(number, ci, answer, after);
-	if (after.next === "retry") return;
+	// The longest time counts for each run.
+	if (after.next === "retry") return startStep(number, "CI");
 	if (after.next === "start") return handOver(number, startOfCi(await git("merge-base", DEV, ci.commit), ci, answer));
 	if (after.next === "green" && !loop.atReview) return putInDev(ticket, loop);
 	await finish(ticket, loop);
