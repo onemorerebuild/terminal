@@ -4,7 +4,7 @@ import * as path from "node:path";
 import { LINE_KINDS } from "./progress.ts";
 import { stepProfile } from "./templates.ts";
 
-export type Step = "build" | "review" | "refine" | "plan";
+export type Step = "build" | "review" | "refine" | "check" | "plan";
 /** A step without a model in its profile gets the one of the difficulty of its ticket. */
 export type Profile = { name: string; model?: string; tools: string[]; skills: string[]; startsWith: (typeof LINE_KINDS)[number][]; text: string };
 

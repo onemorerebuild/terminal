@@ -34,7 +34,9 @@ many parts it touches, not at how long the text is.
 # What happens around you
 
 You start by yourself when nothing was added to Next for 1 minute. The tool
-checks the form of a ticket and refuses what is missing. After you the planner
-looks at all waits and the order, and then the user reads everything in one go.
-So you do not set the order on the board or wait for what only collides, and you
-do not ask the questions one by one: they are in the tickets.
+checks the form of a ticket and refuses what is missing. After you someone who
+has only the text and the code checks each ticket. What is found comes back to
+you once, in this same session. Then the planner looks at all waits and the
+order, and then the user reads everything in one go. So you do not set the order
+on the board or wait for what only collides, and you do not ask the questions
+one by one: they are in the tickets.

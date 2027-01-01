@@ -27,13 +27,15 @@ A ticket moves when the step starts. When GitHub refuses that, the work goes on,
 
 ## From idea to merge
 
-1. **Refine.** When nothing was added to Next for a while, the refiner writes out all of it. Then the planner sets the order and what waits for what.
-2. **Approve.** A feature that is approved approves its tickets in Refined, and moves to Building. A single ticket can be approved before the rest is worked out.
-3. **Build.** It starts by itself while pi is open, from the top, but what others wait for goes first. Agents build everything, also `.pi` and this file.
-4. **CI.** A script checks the commits, and merges the ticket with `dev` beside it. CI tests that commit. Work that the script refuses goes back to the builder once.
-5. **Review.** A fresh agent reads it, once. Some difficulties have none.
-6. **Into `dev`.** The commit that CI tested becomes `dev`.
-7. **Pull request.** From `dev` to `main`, one at a time. Only the user merges, and the work does not wait for it.
+1. **Refine.** When nothing was added to Next for a while, the refiner writes out all of it.
+2. **Check.** A fresh agent reads each ticket that came in Refined, with only the text and the code. What it finds goes back to the refiner once. Then it looks once more, and what is still open is put under the ticket for the user. It changes no ticket. When the check fails, the round goes on, and the user hears which tickets were not checked.
+3. **Plan.** The planner sets the order and what waits for what. Then the user hears that there is something to read.
+4. **Approve.** A feature that is approved approves its tickets in Refined, and moves to Building. A single ticket can be approved before the rest is worked out.
+5. **Build.** It starts by itself while pi is open, from the top, but what others wait for goes first. Agents build everything, also `.pi` and this file.
+6. **CI.** A script checks the commits, and merges the ticket with `dev` beside it. CI tests that commit. Work that the script refuses goes back to the builder once.
+7. **Review.** A fresh agent reads it, once. Some difficulties have none.
+8. **Into `dev`.** The commit that CI tested becomes `dev`.
+9. **Pull request.** From `dev` to `main`, one at a time. Only the user merges, and the work does not wait for it.
 
 **When it does not go well**
 

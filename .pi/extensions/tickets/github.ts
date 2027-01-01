@@ -574,8 +574,8 @@ export async function writeTicket(number: number, body: string, label: string, d
 	await move(number, "Refined");
 }
 
-/** `inDev` is the commit that put the ticket in `dev`, until that is on `main`. `agent` is the process of the agent that works on it. */
-export type Progress = { told?: string[]; branch?: string; build?: string; review?: string; inDev?: string; problem?: string; last?: string; said?: string; result?: Filled[]; found?: Finding[]; question?: string; loop?: Loop; ci?: Waiting; refused?: Refused; running?: Running; agent?: number; triedAgain?: TimedStep[] };
+/** `inDev` is the commit that put the ticket in `dev`, until that is on `main`. `agent` is the process of the agent that works on it. `points` are of the checker, empty when it found nothing. */
+export type Progress = { told?: string[]; branch?: string; build?: string; review?: string; inDev?: string; problem?: string; last?: string; said?: string; result?: Filled[]; found?: Finding[]; points?: string[]; question?: string; loop?: Loop; ci?: Waiting; refused?: Refused; running?: Running; agent?: number; triedAgain?: TimedStep[] };
 
 const progressFile = (number: number) => path.join(logs, `${number}.json`);
 
