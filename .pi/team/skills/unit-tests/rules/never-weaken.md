@@ -30,8 +30,10 @@ The assert stays. The resize is repaired.
 
 A test that fails now and then has a real cause: two things at the same time, output in pieces, a fixed wait. Wait for the thing itself, as `read_until` and `until` do.
 
+Such a test is solved or removed, and never run again until it is green. Remove it only when you looked and found no mistake in our code, and say in your report what you looked at.
+
 ## Check yourself
 
 - [ ] Does each changed expected value follow from a line of the ticket?
-- [ ] Is every case and assert that was there still there?
+- [ ] Is every case and assert that was there still there? Only a test that fails now and then, without a mistake in our code, is removed.
 - [ ] Did you skip, ignore or lengthen a wait anywhere?

@@ -7,7 +7,7 @@ import {
 	readTicket, addComment, fetchOrigin, root, runAgain, runOf, saveProgress, sessions, take, tell, startStep, treeOf, waitingTickets, writeBody, withOrigin, type FullTicket,
 } from "./github.ts";
 import { changedBy, DEV, hasDev, mergeWithDev, wrongWork } from "./branches.ts";
-import { isSerious, nextJobs, resultWithoutReview, withRepair, ticketOfFinding, type Finding, type Job, type Ticket } from "./rules.ts";
+import { isSerious, nextJobs, resultWithoutReview, withRepair, ticketOfFinding, type Finding, type Job, type Status, type Ticket } from "./rules.ts";
 import { buildAndReview, builderPrompt, buildUntilRight, newLoop, reviewPrompt, unreliableTests, useAnswer, type AfterCi, type Loop } from "./loop.ts";
 import { answerOf, type Answer, type RedAnswer, type Waiting } from "./ci.ts";
 import { anotherBuilder, built, inDev, orderWasWrong, reviewedGood, sentBack, started, stoppedAt, testFailed, wentOn } from "./steps.ts";
@@ -199,7 +199,7 @@ async function handOver(number: number, waiting: Waiting): Promise<void> {
 	startStep(number, "CI");
 }
 
-const bugs = { open: openBugs, make: (title: string, body: string) => newTicket(title, "Bug", body, "Ideas"), write: writeBody };
+const bugs = { open: openBugs, make: (title: string, body: string, column: Status) => newTicket(title, "Bug", body, column), write: writeBody, move };
 
 /** Tells what CI said, and throws when no builder can solve it. */
 async function tellCi(number: number, ci: Waiting, answer: Answer, { next, waiting }: AfterCi): Promise<void> {

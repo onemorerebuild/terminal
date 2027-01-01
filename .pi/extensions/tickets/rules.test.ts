@@ -1977,11 +1977,13 @@ test("two tickets with the same test that is not theirs give one message, with b
 
 /** The bugs on GitHub are the one thing that is not real. */
 function bugList(...open: Bug[]) {
+	const move = async (number: number, status: string) => void (open.find((bug) => bug.number === number)!.status = status);
 	return {
 		open,
 		tools: {
 			open: async () => open,
-			make: async (title: string, body: string) => open.push({ number: 100 + open.length, title, body }) && open.at(-1)!.number,
+			make: async (title: string, body: string, status: string) => open.push({ number: 100 + open.length, title, body, status }) && open.at(-1)!.number,
+			move,
 			write: async (number: number, body: string) => void (open.find((bug) => bug.number === number)!.body = body),
 		},
 	};
@@ -1991,6 +1993,7 @@ test("an unreliable test has one bug, and the next time is added to it", async (
 	const { open, tools } = bugList();
 	const long = `a long one (${"x".repeat(80)})`;
 	assert.equal(await noteUnreliable("lines_wrap", 142, tools), 100);
+	assert.equal(open[0].status, "Next");
 	assert.match(open[0].title, /lines_wrap/);
 	assert.match(open[0].body, /`lines_wrap`.*1 time, with #142\.$/s);
 	assert.equal(await noteUnreliable("lines_wrap", 148, tools), 100);
@@ -2005,10 +2008,19 @@ test("an unreliable test has one bug, and the next time is added to it", async (
 });
 
 test("a bug that an agent found for the same test gets the next time", async () => {
-	const { open, tools } = bugList({ number: 188, title: "It is busy", body: "Fails in lines_wrap (tests.rs:370).\n\nFound in #132." });
+	const { open, tools } = bugList({ number: 188, status: "Ideas", title: "It is busy", body: "Fails in lines_wrap (tests.rs:370).\n\nFound in #132." });
 	assert.equal(await noteUnreliable("lines_wrap", 142, tools), 188);
 	assert.match(open[0].body, /^Fails in lines_wrap.*Found in #132\.\n\nFailed and then passed 1 time, with #142\.$/s);
 	assert.equal(open.length, 1);
+});
+
+test("the bug of an unreliable test goes to Next, but not back there when the work on it has started", async () => {
+	const after = { Ideas: "Next", Backlog: "Next", Next: "Next", Refined: "Refined", Approved: "Approved", Building: "Building", Stopped: "Stopped", Review: "Review" };
+	for (const [status, expected] of Object.entries(after)) {
+		const { open, tools } = bugList({ number: 188, status, title: "Unreliable test: lines_wrap", body: "" });
+		await noteUnreliable("lines_wrap", 142, tools);
+		assert.equal(open[0].status, expected, status);
+	}
 });
 
 async function canSign(repo: string, git: (tree: string, ...args: string[]) => Promise<string>) {

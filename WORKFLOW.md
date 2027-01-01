@@ -6,7 +6,7 @@ Tickets are issues on GitHub. Their status is the column on the [board](https://
 |---|---|---|
 | Ideas | anyone | Maybe, some day. Also what agents find |
 | Backlog | user, or host when the user says so | We want this, but not now |
-| Next | user | Work this out |
+| Next | user | Work this out. Only the bug of an unreliable test comes here by itself |
 | Refined | refiner | Written out, for the user to read |
 | Approved | user | Only these are built. Approve with `/ticket` or on the board |
 | Building | by itself | A builder works on it |
@@ -37,7 +37,7 @@ A ticket moves when the step starts. When GitHub refuses that, the work goes on,
 
 **When it does not go well**
 
-- A test that fails is tried again, then also on the commit of `dev` that it was merged with. Failing there too, it is not the ticket, and the user hears it. A test that fails and then passes becomes a bug in Ideas.
+- A test that fails is tried again, then also on the commit of `dev` that it was merged with. Failing there too, it is not the ticket, and the user hears it. A test that fails and then passes is not left like that: its ticket goes on, and its bug goes to Next by itself, also from Ideas or Backlog. The builder of the bug solves the test, or removes it when there is no mistake in our code. It is never run again until it is green.
 - Red CI goes back to the same builder. After `red_before_new_builder` times a new builder gets it, one difficulty higher. When that one fails as often, it stops.
 - When CI itself fails, it is tried once more. Then it stops.
 - What the review finds breaking or high goes back to the builder. After CI it goes into `dev` without a second review, and a review never stops a ticket. Medium and low go to Ideas.
