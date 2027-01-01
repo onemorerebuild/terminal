@@ -23,8 +23,8 @@ const newestRound = () => fs.readdirSync(logs).filter((name) => /^refine-\d+\.lo
 /** The log of the agent that is too long at it, else the one of the script. */
 function logOf({ tickets: [number], step, why, since }: Standstill): string {
 	if (step === "refine") {
-		const session = why === "over time" && readQueue(queueFile).refiners.find((refiner) => refiner.since === since)?.session;
-		return session ? `${session}.log` : newestRound();
+		const log = why === "over time" && readQueue(queueFile).refiners.find((refiner) => refiner.since === since)?.log;
+		return log ? `${log}.log` : newestRound();
 	}
 	if (why === "over time" && (step === "build" || step === "review")) return `${progressOf(number)[step]}.log`;
 	// What waits for CI without this waits for the checks of the pull request.

@@ -1,17 +1,35 @@
-// One round: a refiner works out what came in Next together, then the planner orders. Runs on its own, a look at the board starts it.
+// One round: a refiner works out what came in Next together, a checker reads what it wrote, then the planner orders. Runs on its own, a look at the board starts it.
 import { setTimeout as wait } from "node:timers/promises";
-import { refiningAgent, waitsForPlanner } from "./agent.ts";
+import { refiningAgent, waitsFor } from "./agent.ts";
 import { roomForAgent } from "./computer.ts";
-import { askApproval, checkAccount, isAlive, openTickets, queueFile, root, tell, withPlanner } from "./github.ts";
+import { askApproval, checkAccount, isAlive, openTickets, progressOf, queueFile, root, saveProgress, say, tell, withPlanner } from "./github.ts";
 import { readProfile } from "./profiles.ts";
 import { changeQueue, readQueue } from "./queue.ts";
 import { endRefiner, hasTurn } from "./refiners.ts";
-import { toRefine } from "./rules.ts";
-import { runRound } from "./schedule.ts";
+import { type Checked, pointsText, ticketFile, toRefine } from "./rules.ts";
+import { type RoundTicket, runRound } from "./schedule.ts";
 
 const started = Date.now();
-const task = (numbers: number[]) =>
+const session = `refine-${started}`;
+const checkSession = `check-${started}`;
+let looks = 0;
+// For the ticket tools of the refiner.
+process.env.TICKET_ROUND = String(started);
+
+const refineTask = (numbers: number[]) =>
 	`Refine these tickets from Next: ${numbers.map((number) => `#${number}`).join(", ")}. Other refiners work at the same time: ticket_list says on what, leave that to them.`;
+
+const checkTask = (tickets: RoundTicket[]) =>
+	`${looks > 1 ? "The refiner repaired what you found. Look once more at the texts as they are now. What is still open?" : "Check these tickets."} Give what you found with ticket_check, for each ticket.\n\n${tickets.map(ticketFile).join("\n")}`;
+
+const repairTask = (found: Checked[]) =>
+	`Someone who has only the text and the code checked your tickets, and found this:\n\n${found.map(({ number, points }) => `#${number}:\n${pointsText(points)}`).join("\n\n")}\n\nSolve it in the texts of these tickets. What only the user can choose becomes a question or a proposal in the text. This is not a new round: leave the other tickets as they are.`;
+
+async function roomInRound(): Promise<void> {
+	waitsFor("refine");
+	await roomForAgent();
+}
+
 try {
 	while (!changeQueue(queueFile, (queue) => hasTurn(queue, process.pid, isAlive))) await wait(1000);
 	await roomForAgent();
@@ -21,10 +39,22 @@ try {
 	if (numbers.length) await runRound(numbers, {
 		refine: async () => {
 			await checkAccount();
-			await refiningAgent(readProfile(root, "refine"), "refine", `refine-${started}`, task(numbers), numbers);
+			await refiningAgent(readProfile(root, "refine"), "refine", session, refineTask(numbers), numbers);
 		},
+		check: async (tickets) => {
+			looks++;
+			for (const { number } of tickets) saveProgress(number, { points: undefined });
+			await roomInRound();
+			await refiningAgent(readProfile(root, "check"), "check", checkSession, checkTask(tickets), tickets.map(({ number }) => number), `${checkSession}-${looks}`);
+		},
+		pointsOf: (number) => progressOf(number).points,
+		repair: async (found) => {
+			await roomInRound();
+			await refiningAgent(readProfile(root, "refine"), "refine", session, repairTask(found), found.map(({ number }) => number), `${session}-repair`);
+		},
+		sayOpen: async ({ number, points }) => say(number, readProfile(root, "check").name, `Still open after the check:\n\n${pointsText(points)}`),
 		plan: async () => {
-			waitsForPlanner();
+			waitsFor("plan");
 			await withPlanner(async () => {
 				await roomForAgent();
 				await refiningAgent(readProfile(root, "plan"), "plan", `plan-${started}`, "Plan the order of all tickets that are not done.", numbers);
@@ -34,7 +64,7 @@ try {
 		tickets: openTickets,
 		tell,
 		askApproval,
-		refineLog: `refine-${started}.log`,
+		refineLog: `${session}.log`,
 	});
 } catch (error) {
 	console.error(error);

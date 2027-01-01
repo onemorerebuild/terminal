@@ -337,6 +337,13 @@ const QUESTION = "**Question for you:**";
 
 export const hasQuestion = (body: string) => body.includes(QUESTION);
 
+export const questionText = (number: number) => `#${number} has a question for you in its text. Ask it, and put the answer in the ticket with ticket_refine.`;
+
+/** What the checker found in the text of a ticket. */
+export type Checked = { number: number; points: string[] };
+
+export const pointsText = (points: string[]) => points.map((point) => `- ${point.trim()}`).join("\n");
+
 /** A question goes on until an empty line. */
 export function questionIn(body: string): string | undefined {
 	const questions = body.split(QUESTION).slice(1).map((after) => after.trim().split(/\n\s*\n/)[0]);

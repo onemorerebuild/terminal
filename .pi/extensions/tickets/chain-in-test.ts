@@ -115,6 +115,11 @@ function playGitHub(folder: string, args: string[]): string {
 	});
 	const command = args.slice(0, 2).join(" ");
 	if (command === "api user") return NAME;
+	const commented = args[1].match(/issues\/(\d+)\/comments$/)?.[1];
+	if (commented) {
+		fs.appendFileSync(file(`comments-${commented}`), `${after("-f").replace("body=", "")}\n`);
+		return "";
+	}
 	if (command === "api graphql") {
 		const query = args.join("\n");
 		if (query.includes('field(name: "Now")') && query.includes("projectV2(")) return JSON.stringify({ data: { organization: { projectV2: { id: "board", field: { id: "now" } } } } });
@@ -227,20 +232,30 @@ async function hangs(folder: string, wasStartedAgain: boolean): Promise<void> {
 
 async function playRound(folder: string, prompt: string): Promise<void> {
 	const { file, next, write } = inFolder(folder);
-	const { move, queueFile } = await import("./github.ts");
+	const { move, queueFile, saveProgress } = await import("./github.ts");
 	const { triedAgain, tickets } = JSON.parse(fs.readFileSync(queueFile, "utf8")).refiners.find(({ pid }: { pid: number }) => pid === Number(process.env.REFINER));
+	write("step", `${process.env.TICKET_ROLE} of ${tickets}`);
 	if (process.env.TICKET_ROLE === "plan") {
 		fs.appendFileSync(file("plans"), `start ${tickets}\n`);
 		await new Promise((done) => setTimeout(done, 200));
 		fs.appendFileSync(file("plans"), `end ${tickets}\n`);
 		return;
 	}
-	write(`agent-${tickets}`, String(process.pid));
-	write("step", `refine of ${tickets}`);
-	if (next(`refine-${tickets}`) === "never ends") await new Promise(() => setInterval(() => {}, 1000));
 	await hangs(folder, triedAgain);
-	// The task for a comment is another one.
-	for (const [, number] of prompt.split("Refine these tickets from Next:")[1]?.matchAll(/#(\d+)/g) ?? []) await move(Number(number), "Refined");
+	if (process.env.TICKET_ROLE === "check") {
+		for (const [, number] of prompt.matchAll(/^# Ticket (\d+):/gm)) {
+			const point = next(`check-${number}`);
+			if (point === "stops") process.exit(1);
+			saveProgress(Number(number), { points: point ? [point] : [] });
+		}
+		return;
+	}
+	write(`agent-${tickets}`, String(process.pid));
+	if (next(`refine-${tickets}`) === "never ends") await new Promise(() => setInterval(() => {}, 1000));
+	const [, toRefine] = prompt.split("Refine these tickets from Next:");
+	// Else it gets a comment, or back what the checker found.
+	if (toRefine) for (const [, number] of toRefine.matchAll(/#(\d+)/g)) await move(Number(number), "Refined");
+	else write("repair", prompt);
 }
 
 async function playAgent(folder: string, prompt: string): Promise<void> {
@@ -273,11 +288,11 @@ async function playAgent(folder: string, prompt: string): Promise<void> {
 	saveProgress(number, { found: does === "high" ? [serious] : [], result, said: "Read." });
 }
 
-/** `script` says what CI, GitHub and the agents do, a line for each time: `ci-1`, `build-1`, `review-1`, `refine-1`, `close-1`. */
+/** `script` says what CI, GitHub and the agents do, a line for each time: `ci-1`, `build-1`, `review-1`, `refine-1`, `check-1`, `close-1`. */
 export async function playBoard(folder: string, issues: Played[], columns: Record<number, string>, names: readonly string[], script: Record<string, string[]> = {}) {
 	await (turn ??= takeTurn());
 	const { file, read, write } = inFolder(folder);
-	const { command, isAlive } = await import("./github.ts");
+	const { command, isTaken } = await import("./github.ts");
 	const [repo, home, bin] = ["repo", "home", "bin"].map(file);
 	const logs = path.join(home, ".worktrees/terminal/logs");
 	for (const made of [home, bin, logs]) fs.mkdirSync(made, { recursive: true });
@@ -337,7 +352,7 @@ export async function playBoard(folder: string, issues: Played[], columns: Recor
 	};
 
 	const lock = path.join(logs, "building");
-	const isHeld = () => fs.existsSync(lock) && isAlive(Number(fs.readFileSync(lock, "utf8")));
+	const isHeld = () => isTaken(lock);
 	/** What a chain that is gone left behind would only be removed by the next one. */
 	const startChain = () => {
 		if (!isHeld()) fs.rmSync(lock, { force: true });
@@ -372,6 +387,8 @@ export async function playBoard(folder: string, issues: Played[], columns: Recor
 				await new Promise((done) => setTimeout(done, 20));
 			}
 		},
+		/** A chain runs. */
+		isBuilding: isHeld,
 		hangs: () => read("step").endsWith(" hangs"),
 		/** One look for what stands still. */
 		look: () => ended("watch.ts"),
@@ -446,6 +463,10 @@ export async function playBoard(folder: string, issues: Played[], columns: Recor
 			write("pr-to-main", JSON.stringify([{ ...request, state: "MERGED", headRefOid: head }, ...before]));
 		},
 		columnOf: (number: number) => read(`column-${number}`),
+		/** What is written under a ticket. */
+		commentsOf: (number: number) => read(`comments-${number}`),
+		/** What the refiner got back from the checker the last time. */
+		repair: () => read("repair"),
 		/** Each time a line of the board was written, as `number: line`. */
 		writtenLines: () => read("lines").split("\n").filter(Boolean),
 		closed: () => read("closed").split("\n").filter(Boolean).map(Number),

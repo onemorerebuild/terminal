@@ -12,11 +12,13 @@ import { longestMinutes } from "./templates.ts";
 
 const AGENT_MINUTES = 60;
 
-export async function roundAgent(profile: Profile, role: "refine" | "plan" | "keep", session: string, task: string, minutes = AGENT_MINUTES): Promise<void> {
+type RefiningRole = "refine" | "check" | "plan";
+
+export async function roundAgent(profile: Profile, role: RefiningRole | "keep", session: string, task: string, minutes = AGENT_MINUTES, logName = session): Promise<void> {
 	const { model } = profile;
 	if (!model) throw new Error(`The profile ${profile.name} has no model.`);
 	const args = ["-p", "-na", "-nc", "--session-id", session, "-e", path.join(import.meta.dirname, "index.ts"), ...agentArgs(root, { ...profile, model }), withSkills(profile, task)];
-	const log = path.join(logs, `${session}.log`);
+	const log = path.join(logs, `${logName}.log`);
 	const env = ["-u", "TICKET", `TICKET_ROLE=${role}`, `TICKET_PROFILE=${profile.name}`, `TICKET_TOOLS=${profile.tools.join(",")}`, `REFINER=${process.pid}`];
 	try {
 		await longCommand("env", [...env, "pi", ...args], root, log, minutes);
@@ -29,15 +31,16 @@ export async function roundAgent(profile: Profile, role: "refine" | "plan" | "ke
 /** What the monitor and the other refiners see of this process. */
 const thisRefiner = (news: Partial<Refiner>) => changeQueue(queueFile, (queue) => changeRefiner(queue, process.pid, news));
 
-export const waitsForPlanner = () => thisRefiner({ step: "plan", since: undefined });
+/** Until its next agent starts, which can take long, nothing is over its time. */
+export const waitsFor = (step: Refiner["step"]) => thisRefiner({ step, since: undefined });
 
-/** The refiner or the planner. The first time that it is over its longest time it goes on in its own session. */
-export async function refiningAgent(profile: Profile, role: "refine" | "plan", session: string, task: string, tickets: number[]): Promise<void> {
+/** The refiner, the checker or the planner. The first time that it is over its longest time it goes on in its own session. */
+export async function refiningAgent(profile: Profile, role: RefiningRole, session: string, task: string, tickets: number[], logName = session): Promise<void> {
 	const longest = longestMinutes(root).refine;
 	let triedAgain = false;
 	const start = () => {
-		thisRefiner({ since: Date.now(), triedAgain, session });
-		return roundAgent(profile, role, session, task, triedAgain ? AGENT_MINUTES : longest);
+		thisRefiner({ since: Date.now(), triedAgain, log: logName });
+		return roundAgent(profile, role, session, task, triedAgain ? AGENT_MINUTES : longest, logName);
 	};
 	await startAgainOnce(start, async (error) => {
 		if (!(error instanceof TookTooLong)) throw error;

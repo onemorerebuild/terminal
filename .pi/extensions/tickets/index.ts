@@ -9,7 +9,7 @@ import { checkAccount, closeAsSame, commentsFile, fetchOrigin, giveEyes, isAlive
 import { addFindings, addLine, addProposal, closedQuestions, decisions, giveAtStart, gitStatus, LINE_KINDS, linesOf, openQuestions, readLog, showLines } from "./progress.ts";
 import { changeQueue, finish, isForBrief, listQueue, offer, put, putRefused, questionAnswered, readQueue, rememberLookedAt, settle, startKeeping, takeFirst, takeForBriefs, withTickets, type Item } from "./queue.ts";
 import { addAgain, addToRefiner, refinerOf, startRound } from "./refiners.ts";
-import { approvedFeatures, commentsText, explain, fill, FOR_LATER, hasQuestion, isAnswered, LABELS, line, list, type News, outsiderNote, PLACES_TO_PROPOSE, proposalText, readNews, refused, STATUSES, toApprove, hasWorkForChain, toRefine, wrongBack, wrongToNext, neededText, wrongClose, wrongFound, wrongKeptText, wrongNew, wrongOrder, wrongParts, wrongPlace, wrongReply, wrongToKeep, wrongText, wrongToPlan, wrongToRewrite, wrongUpdate, wrongWaits, WEIGHTS, findingsText, isSerious, wrongResult, withAnswer, wrongAnswer, type Ticket } from "./rules.ts";
+import { approvedFeatures, commentsText, explain, fill, FOR_LATER, hasQuestion, isAnswered, LABELS, line, list, type News, outsiderNote, pointsText, questionText, PLACES_TO_PROPOSE, proposalText, readNews, refused, STATUSES, toApprove, hasWorkForChain, toRefine, wrongBack, wrongToNext, neededText, wrongClose, wrongFound, wrongKeptText, wrongNew, wrongOrder, wrongParts, wrongPlace, wrongReply, wrongToKeep, wrongText, wrongToPlan, wrongToRewrite, wrongUpdate, wrongWaits, WEIGHTS, findingsText, isSerious, wrongResult, withAnswer, wrongAnswer, type Ticket } from "./rules.ts";
 import { briefsOf } from "./brief.ts";
 import { readPullRequest } from "./pull-request.ts";
 import { built, goesOn, waits, wrongComment } from "./steps.ts";
@@ -106,6 +106,21 @@ function resultTool(pi: ExtensionAPI, number: number): void {
 			saveProgress(number, { found, result: parts, said });
 			addFindings(progressLog, number, ownProfile(), messageOfCall(ctx, id), found);
 			return answer(`The result of #${number} is saved.`);
+		},
+	});
+}
+
+function checkTool(pi: ExtensionAPI): void {
+	pi.registerTool({
+		name: "ticket_check",
+		label: "Give what you found in a ticket",
+		description: "Give what you found in the text of one ticket. Call it once for each ticket, also when you found nothing. points has one point for each place where a builder would have to guess, each thing that is not true in the code, and each choice that is hidden in the text, and is empty when there is nothing. All points of a ticket together have at most 300 words. It changes nothing in the ticket.",
+		promptSnippet: "Give what you found in one ticket",
+		parameters: Type.Object({ number: Type.Integer(), points: Type.Array(Type.String()) }),
+		async execute(_id, { number, points }) {
+			if (points.length) refuse(wrongReply(pointsText(points)));
+			saveProgress(number, { points });
+			return answer(`The check of #${number} is saved.`);
 		},
 	});
 }
@@ -223,10 +238,10 @@ function readingTools(pi: ExtensionAPI): void {
 	});
 }
 
-/** The main agent asks in the chat, the refiner has nobody to ask. */
+/** The main agent asks in the chat, the refiner has nobody to ask. What a round asks is told at its end. */
 function passOnQuestion(number: number, body: string): void {
 	if (!hasQuestion(body)) changeQueue(queueFile, (queue) => questionAnswered(queue, number));
-	else if (isRefiner()) tell("refining", `#${number} has a question for you in its text. Ask it, and put the answer in the ticket with ticket_refine.`, [number]);
+	else if (isRefiner() && !process.env.TICKET_ROUND) tell("refining", questionText(number), [number]);
 }
 
 function refiningTools(pi: ExtensionAPI): void {
@@ -789,6 +804,10 @@ export default function (pi: ExtensionAPI) {
 		logTools(pi);
 		researchTool(pi);
 		return;
+	}
+	if (process.env.TICKET_ROLE === "check") {
+		checkTools(pi, process.env.TICKET_TOOLS?.split(",") ?? []);
+		return checkTool(pi);
 	}
 	if (process.env.TICKET_ROLE === "plan") {
 		checkTools(pi, process.env.TICKET_TOOLS?.split(",") ?? []);

@@ -2,7 +2,7 @@
 import type { Queue } from "./queue.ts";
 import { names, type Ticket } from "./rules.ts";
 
-/** A process with the refiner of a round or of a comment, and after a round with the planner. */
+/** A process with the refiner of a comment, or with a round: the refiner and the checker, and then the planner. */
 export type Refiner = {
 	pid: number;
 	tickets: number[];
@@ -10,7 +10,8 @@ export type Refiner = {
 	/** When its agent started. Without it, it still waits. */
 	since?: number;
 	triedAgain?: boolean;
-	session?: string;
+	/** The name of the log of its agent. */
+	log?: string;
 };
 type IsAlive = (pid: number) => boolean;
 /** Starts the refiner of these tickets, and gives its process. */
