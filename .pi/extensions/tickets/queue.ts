@@ -3,7 +3,9 @@ import { createHash } from "node:crypto";
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { take } from "./github.ts";
+import type { OpenPullRequest } from "./pull-request.ts";
 import { isForLater, KINDS, type News, type Ticket, type WaitingKind } from "./rules.ts";
+import { waitsForUser } from "./standstill.ts";
 
 export type Item = News & { id: number; kind: WaitingKind; tickets: number[]; since: number; waitsSince: number };
 export type Window = { window: number; session: string };
@@ -135,13 +137,14 @@ export const isForBrief = ({ kind, tickets, comment, link, proposes }: Item) =>
 
 const talksElsewhere = ({ talked }: Queue, { window, isAlive }: Pick<Moment, "window" | "isAlive">) => !!talked && talked.window !== window && isAlive(talked.window);
 
-export type BriefMoment = Pick<Moment, "window" | "idle" | "isAlive"> & { /** When `all` was asked for. */ asked: number; keeperRuns: boolean };
+export type BriefMoment = Pick<Moment, "window" | "idle" | "isAlive"> & { /** When `all` was asked for. */ asked: number; keeperRuns: boolean; pullRequest?: Pick<OpenPullRequest, "state"> };
 
 /** Takes what the user reads in this window now, each with only the tickets that still wait. */
 export function takeForBriefs(queue: Queue, all: Ticket[], hasProblem: (number: number) => boolean, moment: BriefMoment): Item[] {
 	if (!moment.idle || talksElsewhere(queue, moment)) return [];
-	const isOnlyProposals = !queue.open && queue.items.every(({ proposes }) => proposes);
-	const taken = queue.items.filter((item) => isForBrief(item) && item.since <= moment.asked && (!item.proposes || (isOnlyProposals && !moment.keeperRuns)));
+	// What was shown still waits, until the user did it.
+	const nothingElseWaits = !queue.open && queue.items.every(({ proposes }) => proposes) && !all.some((ticket) => waitsForUser(ticket, moment.pullRequest));
+	const taken = queue.items.filter((item) => isForBrief(item) && item.since <= moment.asked && (!item.proposes || (nothingElseWaits && !moment.keeperRuns)));
 	queue.items = queue.items.filter((item) => !taken.includes(item));
 	const stillWaiting = ({ kind, tickets }: Item) => tickets.filter((number) => stillWaits(kind, all.find((ticket) => ticket.number === number), hasProblem));
 	return inOrder(taken).map((item) => ({ ...item, tickets: stillWaiting(item) })).filter(({ tickets }) => tickets.length);

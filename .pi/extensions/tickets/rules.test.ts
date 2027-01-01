@@ -1269,16 +1269,21 @@ test("the proposals of the keeper come together, when it is ready and nothing el
 	const queue = waitingFor(proposed(1, "Next"), proposed(2, "away"), toRead(3));
 	assert.equal(offer(queue, moment(100)), undefined);
 	assert.deepEqual(showNow(queue, all).map((text) => text.split(" ")[0]), ["Ticket"]);
-	assert.deepEqual(showNow(queue, all, { keeperRuns: true }), []);
+	// Their briefs were shown, and the user did nothing yet.
+	const waits: [string, BriefMoment["pullRequest"]?][] = [["Refined"], ["Stopped"], ["Review", { state: "ready" }], ["Review", { state: "failed" }]];
+	for (const [status, pullRequest] of waits) assert.deepEqual(showNow(queue, [all[0], all[1], refined(3, { status })], { pullRequest }), [], `${status} ${pullRequest?.state}`);
+	all[2].status = "Review";
+	const pullRequest = { state: "checks" } as const;
+	assert.deepEqual(showNow(queue, all, { pullRequest, keeperRuns: true }), []);
 	put(queue, { kind: "stopped", text: "broke", tickets: [3] }, 0);
 	offer(queue, moment(100));
-	assert.deepEqual(showNow(queue, all), []);
+	assert.deepEqual(showNow(queue, all, { pullRequest }), []);
 	finish(queue, "a", false, 100 * MINUTE);
 	const toDo = `Verplaats of sluit op het bord wat je wilt.\n${BOARD}`;
-	assert.deepEqual(showNow(queue, all), [`De keeper stelt voor:\n"Work 1" naar Next: It is slow.\n"Work 2" weg: It is slow.\n${toDo}`]);
+	assert.deepEqual(showNow(queue, all, { pullRequest }), [`De keeper stelt voor:\n"Work 1" naar Next: It is slow.\n"Work 2" weg: It is slow.\n${toDo}`]);
 
 	const long = "why ".repeat(40).trim();
-	const [brief] = briefsOf(takeForBriefs(waitingFor(proposed(1, "Next", long), proposed(2, "away", long)), all, isStopped, briefMoment()), { tickets: all, questionOf: () => undefined, words: 60 });
+	const [brief] = briefsOf(takeForBriefs(waitingFor(proposed(1, "Next", long), proposed(2, "away", long)), all, isStopped, briefMoment({ pullRequest })), { tickets: all, questionOf: () => undefined, words: 60 });
 	assert.equal(brief.text, `De keeper stelt voor: "Work 1" naar Next, "Work 2" weg.\n${toDo}`);
 	assert.match(brief.forHost!, new RegExp(`#1 Next. ${long}\n#2 away. ${long}`));
 });
