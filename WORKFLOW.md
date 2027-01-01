@@ -6,7 +6,7 @@ Tickets are issues on GitHub. Their status is the column on the [board](https://
 |---|---|---|
 | Ideas | anyone | Maybe, some day. Also what agents find |
 | Backlog | user, or host when the user says so | We want this, but not now |
-| Next | user | Work this out. Only the bug of an unreliable test comes here by itself |
+| Next | user | Work this out. By itself only comes the bug of an unreliable test, and from the planner a ticket in Ideas or Backlog that one in Refined or Approved waits for |
 | Refined | refiner | Written out, for the user to read |
 | Approved | user | Only these are built. Approve with `/ticket` or on the board |
 | Building | by itself | A builder works on it |

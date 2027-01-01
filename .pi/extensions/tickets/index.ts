@@ -5,10 +5,10 @@ import * as path from "node:path";
 import { StringEnum } from "@earendil-works/pi-ai";
 import { SessionManager, type ExtensionAPI, type ExtensionContext, type ExtensionCommandContext } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
-import { checkAccount, closeAsSame, commentsFile, fetchOrigin, giveEyes, isAlive, isTaken, keepLock, lock, logs, move, newBug, newTicket, nextMilestone, openTickets, placeInColumn, progressLog, progressOf, project, putUnder, queueFile, readTicket, refineLock, root, saidLog, say, sendBack, setDifficulty, setWaits, signal, sortLock, startScript, tell, tidy, trees, waitingTickets, writeTicket, writeBody, writtenSince, moveRefused, addComment, addReason, saveProgress, sessions } from "./github.ts";
+import { checkAccount, closeAsSame, commentsFile, fetchOrigin, giveEyes, isAlive, isTaken, keepLock, lock, logs, move, newBug, newTicket, nextMilestone, openTickets, placeInColumn, progressLog, progressOf, project, putUnder, queueFile, readTicket, refineLock, root, saidLog, say, putInNext, setDifficulty, setWaits, signal, sortLock, startScript, tell, tidy, trees, waitingTickets, writeTicket, writeBody, writtenSince, moveRefused, addComment, addReason, saveProgress, sessions } from "./github.ts";
 import { addFindings, addLine, addProposal, closedQuestions, decisions, giveAtStart, gitStatus, LINE_KINDS, linesOf, openQuestions, readLog, showLines } from "./progress.ts";
 import { addAgain, changeQueue, finish, listQueue, offer, put, putRefused, questionAnswered, readQueue, rememberLookedAt, settle, startKeeping, startRound, takeFirst, withTickets, type Item } from "./queue.ts";
-import { approvedFeatures, commentsText, explain, fill, FOR_LATER, hasQuestion, isAnswered, LABELS, line, list, type News, outsiderNote, PLACES_TO_PROPOSE, proposalText, readNews, refused, STATUSES, toApprove, hasWorkForChain, toRefine, wrongBack, wrongClose, wrongFound, wrongKeptText, wrongNew, wrongOrder, wrongParts, wrongPlace, wrongReply, wrongToKeep, wrongText, wrongToPlan, wrongToRewrite, wrongUpdate, wrongWaits, WEIGHTS, findingsText, isSerious, wrongResult, withAnswer, wrongAnswer } from "./rules.ts";
+import { approvedFeatures, commentsText, explain, fill, FOR_LATER, hasQuestion, isAnswered, LABELS, line, list, type News, outsiderNote, PLACES_TO_PROPOSE, proposalText, readNews, refused, STATUSES, toApprove, hasWorkForChain, toRefine, wrongBack, wrongToNext, neededText, wrongClose, wrongFound, wrongKeptText, wrongNew, wrongOrder, wrongParts, wrongPlace, wrongReply, wrongToKeep, wrongText, wrongToPlan, wrongToRewrite, wrongUpdate, wrongWaits, WEIGHTS, findingsText, isSerious, wrongResult, withAnswer, wrongAnswer } from "./rules.ts";
 import { built, goesOn, waits, wrongComment } from "./steps.ts";
 import { readComments, rewrite, takeComments, toRefineFor, toSort } from "./comments.ts";
 import { mistakesOf, mistakeText, readPitfalls, wrongLesson } from "./lessons.ts";
@@ -327,6 +327,12 @@ function orderTool(pi: ExtensionAPI): void {
 	});
 }
 
+/** Also starts a new round when no window saw the ticket leave Next. */
+async function sendToRefiner(number: number, text: string): Promise<void> {
+	await putInNext(number, ownProfile(), text);
+	changeQueue(queueFile, (queue) => addAgain(queue, number));
+}
+
 function planningTools(pi: ExtensionAPI): void {
 	readingTools(pi);
 	placingTools(pi);
@@ -359,8 +365,22 @@ function planningTools(pi: ExtensionAPI): void {
 		async execute(_id, { number, reason }) {
 			refuse(wrongBack(number, reason, await openTickets()));
 			await checkAccount();
-			await sendBack(number, ownProfile(), reason.trim());
-			changeQueue(queueFile, (queue) => addAgain(queue, number));
+			await sendToRefiner(number, `Back to the refiner: ${reason.trim()}`);
+			return answer(`#${number} is in Next.`);
+		},
+	});
+
+	pi.registerTool({
+		name: "ticket_next",
+		label: "Put a needed ticket in Next",
+		description: "Move a ticket in Ideas or Backlog to Next, only when a ticket in Refined or Approved waits for it. Set that wait first. reason says why it is waited for, at most 300 words. It is written under the ticket, and the refiner works it out in its next round.",
+		promptSnippet: "Put a ticket that another one waits for in Next",
+		parameters: Type.Object({ number: Type.Integer(), reason: Type.String() }),
+		async execute(_id, { number, reason }) {
+			const tickets = await openTickets();
+			refuse(wrongToNext(number, reason, tickets));
+			await checkAccount();
+			await sendToRefiner(number, neededText(number, reason, tickets));
 			return answer(`#${number} is in Next.`);
 		},
 	});
