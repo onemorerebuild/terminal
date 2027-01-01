@@ -105,14 +105,13 @@ function resultTool(pi: ExtensionAPI, number: number): void {
 	pi.registerTool({
 		name: "ticket_result",
 		label: "Give the result of the review",
-		description: `Give the result of your review. Call it once before you stop, also when you found nothing. found has everything you found, as many as there are, and is empty when there is nothing. weight: breaking is something that worked and is broken or lost, high is a line of the ticket that does not work in normal use, medium is a rare case or makes the next change harder, low can be nicer. wrong is what is wrong, one line of at most 72 characters, where is the file and line, seen is how you saw it, should is what has to happen, pitfall is the name of the pitfall or "new". Breaking and high go back to be solved, medium and low become tickets. Without breaking or high, parts is the text of the pull request: every part is required, write None when there is nothing to say, but not where it says never None. ${explain(pullRequestTemplate())}`,
+		description: `Give the result of your review. Call it once before you stop, also when you found nothing. found has everything you found, as many as there are, and is empty when there is nothing. weight: breaking is something that worked and is broken or lost, high is a line of the ticket that does not work in normal use, medium is a rare case or makes the next change harder, low can be nicer. wrong is what is wrong, one line of at most 72 characters, where is the file and line, seen is how you saw it, should is what has to happen, pitfall is the name of the pitfall or "new". Breaking and high go back to be solved, medium and low become tickets. parts is the text of the pull request, give it always, also when something goes back: then write it as it is when that is solved. Every part is required, write None when there is nothing to say, but not where it says never None. ${explain(pullRequestTemplate())}`,
 		promptSnippet: "Give what you found, and the text of the pull request",
-		parameters: Type.Object({ found: Found, parts: Type.Optional(Parts) }),
+		parameters: Type.Object({ found: Found, parts: Parts }),
 		async execute(id, { found, parts }, _signal, _onUpdate, ctx) {
 			refuse(wrongResult(pullRequestTemplate(), found, parts, [...readPitfalls(root).keys()]));
-			const result = found.some(isSerious) ? undefined : parts;
-			const said = result ? fill(pullRequestTemplate(), [...result, { part: "Tickets", text: `#${number}` }]) : findingsText(found);
-			saveProgress(number, { found, result, said });
+			const said = found.some(isSerious) ? findingsText(found) : fill(pullRequestTemplate(), [...parts, { part: "Tickets", text: `#${number}` }]);
+			saveProgress(number, { found, result: parts, said });
 			addFindings(progressLog, number, ownProfile(), messageOfCall(ctx, id), found);
 			return answer(`The result of #${number} is saved.`);
 		},
@@ -635,10 +634,7 @@ function messages(pi: ExtensionAPI, reloadIfNewer: (ctx: ExtensionContext) => Pr
 			if (changeQueue(queueFile, (queue) => startKeeping(queue, all, keeperLimits(root), when))) start("keep");
 			for (const number of toApprove(all)) await move(number, "Approved");
 			// The feature leaves Approved, so what is refined later is not approved with it.
-			for (const number of approvedFeatures(all)) {
-				await move(number, "Building");
-				if (progressOf(number).problem) saveProgress(number, { problem: undefined });
-			}
+			for (const number of approvedFeatures(all)) await move(number, "Building");
 			if (isTaken(lock)) return;
 			if (!hasWorkForChain(tickets, all, project.agent)) return;
 			await checkAccount();

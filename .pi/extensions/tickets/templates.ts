@@ -29,9 +29,6 @@ export function oneHigher(root: string, difficulty: string): string {
 	return names[Math.min(names.indexOf(difficulty) + 1, names.length - 1)];
 }
 
-/** The model and how hard it thinks, for the review of a whole feature. */
-export const featureReviewModel = (root: string): string => settings(root).feature_review;
-
 /** Sorts what the user writes under a ticket. */
 export const sortModel = (root: string): string => settings(root).sort_model;
 

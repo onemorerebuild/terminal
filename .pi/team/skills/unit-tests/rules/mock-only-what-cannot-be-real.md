@@ -10,7 +10,7 @@ Making up what git does:
 
 ```ts
 const git = async (...args: string[]) => (args[0] === "merge" ? "CONFLICT shared" : "");
-assert.deepEqual(await putIn(git, "two"), ["shared"]);
+assert.deepEqual((await mergeWithDev(git, "two")).collided, ["shared"]);
 ```
 
 It passes when the real `git merge` is called wrongly.
@@ -26,13 +26,12 @@ press_key: Box::new(move |_| *bytes.borrow_mut() = b"\x1b".to_vec()),
 A real repository, from `rules.test.ts`:
 
 ```ts
-const { folder, repo, git, ticketBranch } = await repository(context);
-const start = await startOfTicket(repo, inFeature);
-await ticketBranch("one", start, "shared", "one\n");
-await ticketBranch("two", start, "shared", "two\n");
+const { repo, git, ticketBranch } = await repository(context);
 // ...
-assert.deepEqual(await putIn(tree, start, "two", "Put in two"), ["shared"]);
-assert.equal(await git(tree, "status", "--porcelain"), "");
+await ticketBranch("one", "main", "shared", "one\n");
+await ticketBranch("two", "main", "shared", "two\n");
+await git(repo, "update-ref", "refs/remotes/origin/dev", "one");
+assert.deepEqual(await mergeWithDev(repo, "two", "Ticket 2: into dev"), { dev: await git(repo, "rev-parse", "one"), collided: ["shared"] });
 ```
 
 A real `Vt` and keyboard behind the closure, from `bytes_for` in `crates/window/src/tests.rs`:

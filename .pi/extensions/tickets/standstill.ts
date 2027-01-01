@@ -41,7 +41,7 @@ export type Facts = {
 
 const MINUTE = 60_000;
 
-const runningOf = ({ progressOf, isAlive, chainRuns }: Facts, number: number): Running | undefined => {
+export const runningOf = ({ progressOf, isAlive, chainRuns }: Pick<Facts, "progressOf" | "isAlive" | "chainRuns">, number: number): Running | undefined => {
 	const { running } = progressOf(number);
 	// Any chain can take over a wait for CI, an agent is lost with the one that started it.
 	if (running && (running.step === "CI" ? chainRuns : isAlive(running.pid))) return running;
@@ -68,7 +68,7 @@ function notStarted(facts: Facts): Standstill[] {
 	const running = tickets.map(({ number }) => ({ number, step: runningOf(facts, number)?.step }));
 	// A wait for CI takes no place of an agent.
 	const busy = running.filter(({ step }) => step && step !== "CI").map(({ number }) => number);
-	const due = nextJobs(waiting, tickets, us, busy, atOnce).map(({ number, review }) => ({ number, step: review ? ("review" as const) : ("build" as const) }));
+	const due = nextJobs(waiting, tickets, us, busy, atOnce).map(({ number }) => ({ number, step: "build" as const }));
 	const halfway = tickets
 		.filter(({ status, built, isFeature }) => (status === "Checking" && !built) || (status === "Building" && !isFeature))
 		.map(({ number, status }) => {
@@ -103,14 +103,11 @@ function isTold({ queue, said, writtenAt }: Facts, number: number, kinds: string
 }
 
 function notTold(facts: Facts): Standstill[] {
-	// A feature has no message of its own when only a part of it is delivered.
-	const isInItsTickets = ({ number, status }: Ticket) => status === "Review" && facts.tickets.some((other) => other.feature === number && other.status === "Review");
-	return facts.tickets.flatMap((ticket) => {
-		const { number, status } = ticket;
+	return facts.tickets.flatMap(({ number, status }) => {
 		const waits = FOR_THE_USER[status];
 		// The refiner tells what is Refined only at the end of its round.
 		const isStillComing = status === "Refined" && facts.refiningSince !== undefined;
-		if (!waits || isStillComing || isInItsTickets(ticket) || runningOf(facts, number) || isTold(facts, number, waits.kinds)) return [];
+		if (!waits || isStillComing || runningOf(facts, number) || isTold(facts, number, waits.kinds)) return [];
 		return [{ key: `${number} ${status}`, tickets: [number], step: waits.step, why: "not told" as const }];
 	});
 }

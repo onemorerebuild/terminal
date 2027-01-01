@@ -27,7 +27,7 @@ export function testFailed(tests: string[], sessions: string): Step {
 
 export const reviewedGood = (said: string, sessions: string): Step => ({ name: "Reviewed, good", text: paragraphs(said, inSession(sessions)), anyLength: true });
 
-export const sentBack = (round: number, said: string, sessions: string): Step => ({ name: "Reviewed, sent back", text: paragraphs(`Round ${round}.`, said, inSession(sessions)), anyLength: true });
+export const sentBack = (said: string, sessions: string): Step => ({ name: "Reviewed, sent back", text: paragraphs(said, inSession(sessions)), anyLength: true });
 
 export const anotherBuilder = (why: string, difficulty: string, model: string, sessions: string): Step =>
 	fitted("Another builder", why, `It is built as ${difficulty}, with \`${model}\`.`, inSession(sessions));
@@ -39,8 +39,6 @@ export const goesOn = (chosen: string, sessions: string): Step => ({ name: "Goes
 export const waits = (other: number, part: string, sessions: string): Step => fitted("Waits", `For #${other}: ${part}`, inSession(sessions));
 
 export const inDev = (sessions: string): Step => ({ name: "In dev", text: paragraphs("It goes to `main` with a pull request that you merge.", inSession(sessions)) });
-
-export const pullRequestOpen = (link: string, sessions: string): Step => ({ name: "Pull request open", text: paragraphs(link, inSession(sessions)) });
 
 export const orderWasWrong = (files: string[], sessions: string): Step =>
 	fitted("The order was wrong", `It collides with another ticket in ${files.join(", ")}.`, "It goes back to the builder.", inSession(sessions));

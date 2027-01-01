@@ -73,6 +73,8 @@ The git hook of devenv refuses a commit that `cargo fmt` or `clippy` finds wrong
 
 A second hook, `.pi/extensions/tickets/commit-hook.ts`, refuses a new commit with a wrong name, without our signature, or with the path of a home folder. The rules are in `rules.ts`. `install-commit-check.sh` puts it in the config of git, not in the hooks folder: an older worktree can not put an old hook over it.
 
+`crates/terminal/tests/real_terminal` runs the real program on an invisible screen with its own clipboard, from start to close, with the keys of `wtype` and a mouse of its own. It draws with the software driver lavapipe, here and in CI, which has no graphics card. After 25 seconds `timeout` ends the screen, and every step that still waits ends with it.
+
 CI tests the push of a `ticket/**` branch, pull requests to `main`, and the merge queue of GitHub. A ticket is pushed as it is merged with `dev`, and after the review that same commit becomes `dev`. So the push of `dev` and of `to-main` starts nothing. A pull request runs no tests when its branch has all of `main` and its commit was green at the push of that same branch.
 
 When every file that was changed is in `.pi/` or is a document, CI only tests the ticket tools, without Nix. A ticket is compared with `dev`, a pull request with `main`. A document is a `*.md` file or `LICENSE`, but not `docs/settings.md`: a test of Rust reads it. A branch that ends in `-start` is always tested in full, and so is the merge queue.

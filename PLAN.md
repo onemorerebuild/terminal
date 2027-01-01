@@ -41,6 +41,6 @@ We build our own core. Others, such as herdr-core, are only an example of how to
 | `terminal` | Human |
 
 - Unit tests are in `src/tests.rs` of each crate.
-- A unit test covers one thing from the ticket's "Expected".
+- A ticket's "Expected" says what someone notices. The builder chooses the unit tests.
 - A bug gets a unit test that fails first, then the fix.
 - For a human test, the ticket says what to do and what you should see.

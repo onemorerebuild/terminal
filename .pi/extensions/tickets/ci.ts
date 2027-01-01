@@ -10,8 +10,6 @@ export type Waiting = {
 	retried?: boolean;
 	/** The commit is the ticket merged with this commit of `branch`. */
 	into?: { branch: string; commit: string };
-	/** The review was good, and after that only `dev` changed. */
-	isReviewed?: boolean;
 	/** The tests that failed on this commit, each is tried once more. */
 	failed?: string[];
 	/** Those of them that passed when they were tried again. */
@@ -19,16 +17,6 @@ export type Waiting = {
 	/** The commit is the one that a ticket started from, to see if what failed with the ticket also fails without it. */
 	before?: { waiting: Waiting; answer: RedAnswer };
 };
-
-/** `test.yml` starts nothing at the push of a feature, only for its pull request. */
-export const eventOfCi = (branch: string) => (branch.startsWith("feature/") ? "pull_request" : "push");
-
-/** The branch to push so that a test starts. A feature whose pull request gets none is tested beside it. */
-export const branchForCi = (branch: string, isTestedByPullRequest: boolean) =>
-	eventOfCi(branch) === "push" || isTestedByPullRequest ? branch : `ticket/${branch.replace("/", "-")}`;
-
-/** Made by `branchForCi` only for CI, so nothing else keeps it. */
-export const isBesideFeature = (branch: string) => branch.startsWith("ticket/feature-");
 
 export type Run = { databaseId: number; status: string; conclusion: string; attempt: number };
 

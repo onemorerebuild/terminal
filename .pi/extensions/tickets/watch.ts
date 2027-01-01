@@ -1,9 +1,10 @@
-// One look for what stands still, without a model. Runs on its own, a window of pi starts it every minute.
+// One look for what stands still and for the lines of the board, without a model. Runs on its own, a window of pi starts it every minute.
 import * as fs from "node:fs";
 import * as path from "node:path";
-import { isAlive, isTaken, lock, logs, openTickets, progressOf, project, queueFile, refineLock, root, saidLog, take, tell, waitingTickets, watchLock } from "./github.ts";
+import { checkAccount, isAlive, isTaken, lock, logs, openTickets, progressOf, project, queueFile, refineLock, root, saidLog, take, tell, waitingTickets, watchLock, writeLines } from "./github.ts";
+import { changedLines, type LineFacts } from "./board-line.ts";
 import { readQueue } from "./queue.ts";
-import { type Facts, type Said, type Seen, type Standstill, standstills, standstillText, toTell } from "./standstill.ts";
+import { type Said, type Seen, type Standstill, standstills, standstillText, toTell } from "./standstill.ts";
 import { agentsAtOnce, longestMinutes, refineAfterMinutes } from "./templates.ts";
 
 const LAST_LINES = 10;
@@ -31,7 +32,7 @@ function lastLines(name: string): string {
 async function look(): Promise<void> {
 	const [waiting, tickets] = await Promise.all([waitingTickets(), openTickets()]);
 	const said: Said[] = read(saidLog).split("\n").filter(Boolean).map((line) => JSON.parse(line));
-	const facts: Facts = {
+	const facts: LineFacts = {
 		tickets,
 		waiting,
 		us: project.agent,
@@ -54,6 +55,10 @@ async function look(): Promise<void> {
 		tell("standstill", standstillText(one, facts, { name, lines: lastLines(name) }), one.tickets);
 	}
 	fs.writeFileSync(seenFile, JSON.stringify(seen));
+	const lines = changedLines(facts);
+	if (!lines.length) return;
+	await checkAccount();
+	await writeLines(lines);
 }
 
 // Another window of pi looks right now.

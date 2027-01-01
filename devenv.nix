@@ -46,6 +46,7 @@ in
     pkgs.libxkbcommon
     pkgs.cage
     pkgs.wtype
+    pkgs.wl-clipboard
     pkgs.nodejs
     inputs.ghostty.packages.${pkgs.stdenv.system}.libghostty-vt
   ];
@@ -56,6 +57,10 @@ in
     pkgs.wayland
     pkgs.vulkan-loader
   ];
+
+  # The CI has no graphics card.
+  env.SOFTWARE_VULKAN_DRIVER =
+    "${pkgs.mesa}/share/vulkan/icd.d/lvp_icd.${pkgs.stdenv.hostPlatform.parsed.cpu.name}.json";
 
   # https://devenv.sh/languages/
   languages.rust = {

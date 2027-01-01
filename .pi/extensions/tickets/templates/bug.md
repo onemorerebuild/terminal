@@ -30,4 +30,4 @@ What the user has to try and feel. The rest of the work does not wait for it. No
 
 ## Expected (never None, a list)
 
-Unit tests, trials and human tests. Each line can be tested, and is yes or no. One test fails before the bug is solved.
+What someone notices, in trials and human tests. Each line is yes or no. It names no unit tests, the builder chooses those, also the one that fails before the bug is solved.

@@ -27,10 +27,9 @@ After that it goes on without you:
 
 - A script pushes your branch, and CI runs the full test. When it is red, you get
   the mistakes back in this same session.
-- When it is green, the reviewer reads your commits. When something serious is
+- When it is green, the reviewer reads your commits, once. When something serious is
   wrong, you get it back in this same session, so you still know everything.
   Small things become tickets of their own and do not come back to you.
-- When it is still not right after that, someone else takes over.
 - A script puts your work in `dev`, opens the pull request from there to `main`,
   and moves the ticket on the board.
 - Another one follows along and writes the log.
