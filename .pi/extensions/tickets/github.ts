@@ -11,6 +11,7 @@ import type { Loop } from "./loop.ts";
 import { type Run, type Waiting } from "./ci.ts";
 import type { Written } from "./comments.ts";
 import type { Bug } from "./unreliable.ts";
+import type { Check } from "./pull-request.ts";
 import type { Running, TimedStep } from "./standstill.ts";
 import type { CardLine, CardTicket } from "./board-line.ts";
 
@@ -51,6 +52,8 @@ const originLock = path.join(logs, "fetching");
 export const toMainLock = path.join(logs, "bringing");
 /** Holds the process that looks for what stands still. */
 export const watchLock = path.join(logs, "watching");
+/** How far the open pull request to main is. */
+export const pullRequestFile = path.join(logs, "to-main.json");
 /** What the user said about each message, written when it is finished. */
 export const saidLog = path.join(logs, "queue.log");
 
@@ -245,7 +248,8 @@ export async function openBugs(): Promise<Bug[]> {
 function checkingStateOf(number: number, status: string) {
 	const { inDev, ci, problem } = progressOf(number);
 	const isChecking = status === "Checking";
-	return { status, built: !!inDev && (isChecking || status === "Review"), atCi: isChecking && !!ci && !problem };
+	const bringsMain = isBringingMain(number);
+	return { status, built: !!inDev && (isChecking || status === "Review" || bringsMain), bringsMain, atCi: isChecking && !!ci && !problem };
 }
 
 /** What is in Next, or approved and not merged, in the order of the board. */
@@ -536,6 +540,8 @@ export const progressOf = (number: number): Progress => {
 	return fs.existsSync(file) ? JSON.parse(fs.readFileSync(file, "utf8")) : {};
 };
 
+export const isBringingMain = (number: number) => !!progressOf(number).loop?.bringsMain;
+
 /** The numbers of everything that the scripts worked on. */
 export const withProgress = () => fs.readdirSync(logs).filter((name) => /^\d+\.json$/.test(name)).map((name) => Number.parseInt(name));
 
@@ -573,11 +579,21 @@ export async function openPullRequest(title: string, branch: string, body: strin
 	);
 }
 
-type PullRequest = { state: string; headRefOid: string };
+export async function changePullRequest(branch: string, title: string, body: string): Promise<void> {
+	await gh("pr", "edit", branch, "-R", REPO, "--title", title, "--body", body);
+}
+
+export const checksOf = (branch: string): Promise<Check[]> =>
+	gh("pr", "checks", branch, "-R", REPO, "--json", "name,bucket,link").then(JSON.parse, (error) => {
+		if (/no checks reported/.test(error.stderr)) return [];
+		throw error;
+	});
+
+export type PullRequest = { state: string; headRefOid: string; title: string; body: string; url: string };
 
 export async function pullRequestOf(branch: string): Promise<PullRequest | undefined> {
 	const found = JSON.parse(
-		await gh("pr", "list", "-R", REPO, "--head", branch, "--state", "all", "--json", "state,headRefOid"),
+		await gh("pr", "list", "-R", REPO, "--head", branch, "--state", "all", "--json", "state,headRefOid,title,body,url"),
 	);
 	return found[0];
 }

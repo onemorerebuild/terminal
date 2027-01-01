@@ -13,8 +13,8 @@ export const isForLater = ({ status }: Pick<Ticket, "status">) => FOR_LATER.some
 
 export const LABELS = ["pty", "vt", "window", "settings", "core", "tools", "docs"] as const;
 
-/** `built` is in `dev`, and not in `main` yet. */
-export type Ticket = { number: number; title: string; status: string; label: string; type: string; author: string; difficulty?: string; hasText: boolean; blockers: number[]; feature?: number; featureBlockers?: number[]; isFeature?: boolean; built?: boolean; atCi?: boolean };
+/** `built` is in `dev`, and not in `main` yet. With `bringsMain` its builder brings `main` into `dev`. */
+export type Ticket = { number: number; title: string; status: string; label: string; type: string; author: string; difficulty?: string; hasText: boolean; blockers: number[]; feature?: number; featureBlockers?: number[]; isFeature?: boolean; built?: boolean; bringsMain?: boolean; atCi?: boolean };
 
 /** What needs the user, the most important first. */
 export const KINDS = ["standstill", "stopped", "refused", "question", "refining", "approve", "test", "proposal"] as const;

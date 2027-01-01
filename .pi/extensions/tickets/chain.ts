@@ -3,16 +3,16 @@
 import * as fs from "node:fs";
 import * as path from "node:path";
 import {
-	branchOf, checkAccount, command, git, lock, logOfRun, logs, longCommand, makeWorktree, move, moveRefused, newBug, newTicket, openBugs, openTickets, progressLog, progressOf, project,
+	branchOf, checkAccount, command, git, lock, logOfRun, logs, longCommand, makeWorktree, move, moveRefused, newBug, newTicket, openBugs, openTickets, progressOf, project,
 	readTicket, addComment, fetchOrigin, root, runAgain, runOf, saveProgress, sessions, take, tell, startStep, treeOf, waitingTickets, writeBody, withOrigin, type FullTicket,
 } from "./github.ts";
 import { changedBy, DEV, hasDev, mergeWithDev, wrongWork } from "./branches.ts";
 import { isSerious, nextJobs, resultWithoutReview, withRepair, ticketOfFinding, type Finding, type Job, type Status, type Ticket } from "./rules.ts";
 import { buildAndReview, builderPrompt, buildUntilRight, newLoop, reviewPrompt, unreliableTests, useAnswer, type AfterCi, type Loop } from "./loop.ts";
 import { answerOf, type Answer, type RedAnswer, type Waiting } from "./ci.ts";
-import { anotherBuilder, built, inDev, orderWasWrong, reviewedGood, sentBack, started, stoppedAt, testFailed, wentOn } from "./steps.ts";
+import { anotherBuilder, built, inDev, orderWasWrong, reviewedGood, sentBack, started, stoppedAt, testFailed } from "./steps.ts";
 import { agentArgs, readProfile, toolProblemIn, type Profile, type Step } from "./profiles.ts";
-import { addScriptLine } from "./progress.ts";
+import { wentOnByItself } from "./progress.ts";
 import { keepBusy, oneAtATime, startAgainOnce } from "./schedule.ts";
 import { agentsAtOnce, difficultyModels, oneHigher, redBeforeNewBuilder, ticketTemplate } from "./templates.ts";
 import { noteUnreliable } from "./unreliable.ts";
@@ -51,12 +51,6 @@ function fromTeam<T>(read: () => T): T {
 
 const profileOf = (step: Step): Profile => fromTeam(() => readProfile(root, step));
 const modelsOf = ({ difficulty }: FullTicket) => fromTeam(() => difficultyModels(root, difficulty!));
-
-/** Told under the ticket and in the log, the user gets no message. */
-async function wentOnByItself(number: number, words: string): Promise<void> {
-	await addComment(number, wentOn(words, sessions(progressOf(number))));
-	addScriptLine(progressLog, number, words);
-}
 
 async function agent(tree: string, number: number, role: "build" | "review", profile: Profile & { model: string }, prompt: string, session: string): Promise<void> {
 	const args = [
@@ -113,7 +107,8 @@ async function build(ticket: FullTicket): Promise<void> {
 	const loop = progressOf(number).loop ?? newLoop();
 	await move(number, loop.atReview ? "Checking" : "Building");
 	await alone("git", () => makeWorktree(ticket, DEV));
-	saveProgress(number, { branch: branchOf(ticket), ci: undefined, review: undefined, last: undefined, inDev: undefined, problem: undefined });
+	const inDev = loop.bringsMain ? progressOf(number).inDev : undefined;
+	saveProgress(number, { branch: branchOf(ticket), ci: undefined, review: undefined, last: undefined, inDev, problem: undefined });
 	await finish(ticket, loop);
 }
 
@@ -127,7 +122,8 @@ async function finish(ticket: FullTicket, loop: Loop): Promise<void> {
 		build: async () => {
 			do {
 				await buildRight(number, tree, DEV, loop, () => builder(ticket, loop, builderPrompt(loop, DEV)), save);
-				if (!reviewModel) await takeUpdateAsResult(number);
+				// What the ticket itself does stays the text of the pull request.
+				if (!reviewModel && !loop.bringsMain) await takeUpdateAsResult(number);
 				loop.comeBack = undefined;
 				const { last, build: session } = progressOf(number);
 				await addComment(number, built(last, sessions({ build: session })), `built ${await command("git", ["rev-parse", "HEAD"], tree)}`);
@@ -173,7 +169,7 @@ async function putInDev(ticket: FullTicket, loop: Loop): Promise<void> {
 		await git("push", "-q", "origin", `${commit}:refs/heads/dev`);
 		// Before another process sees the new dev.
 		const { result, last } = progressOf(number);
-		saveProgress(number, { inDev: commit, result: loop.open.length ? withRepair(result!, last) : result });
+		saveProgress(number, { inDev: commit, result: loop.open.length ? withRepair(result!, last) : result, loop: { ...loop, bringsMain: undefined } });
 		return true;
 	});
 	if (!(await attempt(putIn, "the push to dev was refused"))) {

@@ -1,4 +1,5 @@
 // What stands still: a step over its longest time, work that nothing runs for, and what the user was not told.
+import type { OpenPullRequest } from "./pull-request.ts";
 import type { Queue } from "./queue.ts";
 import { nextJobs, type Ticket, type WaitingKind } from "./rules.ts";
 
@@ -33,6 +34,8 @@ export type Facts = {
 	/** Since when the refiner runs. */
 	refiningSince?: number;
 	queue: Queue;
+	/** Without it, what is in Review is told as before. */
+	pullRequest?: Pick<OpenPullRequest, "state" | "since">;
 	said: Said[];
 	longestMinutes: Record<TimedStep, number>;
 	refineAfterMinutes: number;
@@ -57,6 +60,10 @@ function overTime(facts: Facts): Standstill[] {
 		if (!running || !isOver(facts, running.step, running.since)) return [];
 		return [{ key: `${number} ${running.step} ${running.since}`, tickets: [number], step: running.step, why: "over time" as const, since: running.since }];
 	});
+	const { pullRequest } = facts;
+	const inReview = inColumn(facts, "Review").map(({ number }) => number);
+	if (inReview.length && pullRequest?.state === "checks" && isOver(facts, "CI", pullRequest.since))
+		found.push({ key: `pull request CI ${pullRequest.since}`, tickets: inReview, step: "CI", why: "over time", since: pullRequest.since });
 	const since = facts.refiningSince;
 	if (since !== undefined && isOver(facts, "refine", since))
 		found.push({ key: `refine ${since}`, tickets: inColumn(facts, "Next").map(({ number }) => number), step: "refine", why: "over time", since });
@@ -70,7 +77,7 @@ function notStarted(facts: Facts): Standstill[] {
 	const busy = running.filter(({ step }) => step && step !== "CI").map(({ number }) => number);
 	const due = nextJobs(waiting, tickets, us, busy, atOnce).map(({ number }) => ({ number, step: "build" as const }));
 	const halfway = tickets
-		.filter(({ status, built, isFeature }) => (status === "Checking" && !built) || (status === "Building" && !isFeature))
+		.filter(({ status, built, bringsMain, isFeature }) => (status === "Checking" && (!built || bringsMain)) || (status === "Building" && !isFeature))
 		.map(({ number, status }) => {
 			const { running, ci } = progressOf(number);
 			const guessed: TimedStep = status === "Building" ? "build" : ci ? "CI" : "review";
@@ -107,7 +114,8 @@ function notTold(facts: Facts): Standstill[] {
 		const waits = FOR_THE_USER[status];
 		// The refiner tells what is Refined only at the end of its round.
 		const isStillComing = status === "Refined" && facts.refiningSince !== undefined;
-		if (!waits || isStillComing || runningOf(facts, number) || isTold(facts, number, waits.kinds)) return [];
+		const canNotMergeYet = status === "Review" && (facts.pullRequest?.state === "checks" || facts.pullRequest?.state === "collides");
+		if (!waits || isStillComing || canNotMergeYet || runningOf(facts, number) || isTold(facts, number, waits.kinds)) return [];
 		return [{ key: `${number} ${status}`, tickets: [number], step: waits.step, why: "not told" as const }];
 	});
 }

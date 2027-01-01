@@ -10,7 +10,9 @@ const NAME = "AfterTheLastRebuild";
 const SECONDS_FOR_A_STEP = 30;
 const TOOL_FILE = ".pi/extensions/tickets/rules.ts";
 
-export type Played = { number: number; title: string; body: string; feature?: number; isFeature?: boolean; type?: string; waitsFor?: number[] };
+export type Played = { number: number; title: string; body: string; feature?: number; isFeature?: boolean; type?: string; difficulty?: string; waitsFor?: number[] };
+
+const PULL_REQUEST_RUN = "99";
 
 const WORKFLOW = path.resolve(import.meta.dirname, "../../../.github/workflows/test.yml");
 
@@ -51,11 +53,13 @@ const keyOf = (branch: string) => branch.match(/\d+/)?.[0] ?? branch;
 /** The newest first, like `gh` gives them. */
 const pullRequestsIn = (folder: string, branch: string) => JSON.parse(inFolder(folder).read(`pr-${keyOf(branch)}`) || "[]");
 
+const commitIn = (folder: string, branch: string) => spawnSync("git", ["rev-parse", branch], { cwd: path.join(folder, "origin"), encoding: "utf8" }).stdout.trim();
+
 /** A run is there only when `test.yml` says so at that moment, like on GitHub. */
 function startRun(folder: string, branch: string): void {
 	const { file, read, next, write } = inFolder(folder);
 	if (!startsRun("push", branch)) return;
-	const commit = spawnSync("git", ["rev-parse", branch], { cwd: file("origin"), encoding: "utf8" }).stdout.trim();
+	const commit = commitIn(folder, branch);
 	if (!read(`run-${commit}`)) write(`run-${commit}`, next(`ci-${keyOf(branch)}`) || "success");
 	fs.appendFileSync(file("started"), `push ${branch} ${commit}\n`);
 }
@@ -81,9 +85,9 @@ function playGitHub(folder: string, args: string[]): string {
 	const issues: Played[] = JSON.parse(read("issues"));
 	const isOpen = (number: number) => !read("closed").split("\n").includes(String(number));
 	const open = issues.filter(({ number }) => isOpen(number));
-	const issueOf = ({ number, title, body, feature, isFeature, type = "Feature", waitsFor = [] }: Played) => ({
+	const issueOf = ({ number, title, body, feature, isFeature, type = "Feature", difficulty = "Normal", waitsFor = [] }: Played) => ({
 		number, title, body, author: { login: NAME }, issueType: { name: type },
-		labels: { nodes: [{ name: "tools" }, { name: "difficulty: Normal" }] },
+		labels: { nodes: [{ name: "tools" }, { name: `difficulty: ${difficulty}` }] },
 		blockedBy: { nodes: waitsFor.map((other) => ({ number: other, state: isOpen(other) ? "OPEN" : "CLOSED" })) },
 		parent: feature ? { number: feature, blockedBy: { nodes: [] } } : null,
 		subIssues: { totalCount: isFeature ? 1 : 0 },
@@ -140,7 +144,23 @@ function playGitHub(folder: string, args: string[]): string {
 		return JSON.stringify([{ databaseId: 1, status: "completed", conclusion: read(`run-${commit}`), attempt: 1 }]);
 	}
 	if (command === "run view") return "test\tcargo\t2026-01-01T00:00:00Z error: could not compile `core`";
-	if (command === "pr list") return JSON.stringify(pullRequestsIn(folder, after("--head")));
+	if (command === "pr list") return JSON.stringify(pullRequestsIn(folder, after("--head")).map((request: any) => (request.state === "OPEN" ? { ...request, headRefOid: commitIn(folder, request.headRefName) } : request)));
+	if (command === "pr edit") {
+		const [request, ...before] = pullRequestsIn(folder, args[2]);
+		write(`pr-${keyOf(args[2])}`, JSON.stringify([{ ...request, title: after("--title"), body: after("--body") }, ...before]));
+		return request.url;
+	}
+	if (command === "pr checks") {
+		const [now] = read("checks").split("\n");
+		if (now === "none") throw new Error(`no checks reported on the '${args[2]}' branch`);
+		const link = `https://example.com/actions/runs/${PULL_REQUEST_RUN}/job/${read("reruns").length}`;
+		return JSON.stringify((now || "devenv test: pass").split(", ").map((check) => check.split(": ")).map(([name, bucket]) => ({ name, bucket, link })));
+	}
+	if (command === "run rerun" && args[2] === PULL_REQUEST_RUN) {
+		next("checks");
+		fs.appendFileSync(file("reruns"), "x");
+		return "";
+	}
 	if (command === "pr create") {
 		const branch = after("--head");
 		const before = pullRequestsIn(folder, branch);
@@ -179,7 +199,7 @@ async function playAgent(folder: string, prompt: string): Promise<void> {
 		fs.appendFileSync(file, does === "tools" ? `export const work${number} = ${number};\n` : "more\n");
 		await command("git", ["add", file], process.cwd());
 		await command("git", ["commit", "-q", "-m", `Ticket ${number}: more work`], process.cwd());
-		return saveProgress(number, { last: `Built ${progressOf(number).build}.` });
+		return saveProgress(number, { last: `Built ${progressOf(number).build}.${into ? ` Took in ${into}.` : ""}` });
 	}
 	if (does === "stops") process.exit(1);
 	fs.appendFileSync(inFolder(folder).file("reviews"), `${number}\n`);
@@ -263,6 +283,20 @@ export async function playBoard(folder: string, issues: Played[], columns: Recor
 		look: () => ended("watch.ts"),
 		/** One look at what goes from dev to main. */
 		toMain: () => ended("to-main.ts"),
+		/** What the checks of the pull request say, each time that they ran: `devenv test: pending, lint: skipping`, or `none`. */
+		checks: (...runs: string[]) => write("checks", runs.join("\n")),
+		/** How often a check of the pull request was run again. */
+		reruns: () => read("reruns").length,
+		/** Someone changes main, and that does not come from dev. */
+		async changeMain(name: string, text: string): Promise<void> {
+			const clone = fs.mkdtempSync(file("clone-"));
+			const inClone = (...args: string[]) => command("git", ["-c", "user.name=Bot", "-c", "user.email=bot@example.com", ...args], clone);
+			await inClone("clone", "-q", "-b", "main", file("origin"), ".");
+			fs.writeFileSync(path.join(clone, name), text);
+			await inClone("add", name);
+			await inClone("commit", "-q", "-m", `Change ${name}`);
+			await inClone("push", "-q", "origin", "main");
+		},
 		pullRequests: (): { url: string; state: string; title: string; body: string }[] => pullRequestsIn(folder, "to-main"),
 		/** The user closes the pull request and does not merge it. */
 		async close(): Promise<void> {
