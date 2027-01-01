@@ -21,8 +21,9 @@ The planner has tools that only change the order, the text and the column stay:
 - `ticket_place`: the order of step 6, the tickets of one column from the top.
 - `ticket_feature` moves a ticket to another feature and does not change its waits. `ticket_difficulty` changes the difficulty.
 - `ticket_back`: a ticket that is not clear or too big goes back to Next, with the reason.
+- `ticket_next`: a ticket in Ideas or Backlog that one in Refined or Approved waits for goes to Next, where the refiner works it out. Set the wait first.
 - A ticket in Building, Checking, Review or Stopped is not touched. Change the other ticket, the one that has not started.
-- A ticket in Ideas, Backlog or Next is not worked out yet: put the wait in your list.
+- A ticket in Ideas, Backlog or Next is not worked out yet, so it holds no wait: put its wait in your list. Another ticket can wait for it.
 
 Without those tools, a wait is written with `waits_for` in `ticket_refine`. That tool writes the whole ticket:
 
