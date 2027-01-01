@@ -2,12 +2,14 @@ name: Test
 
 on:
   push:
-    branches: [main, "ticket/**", "feature/**"]
+    branches: [main, "ticket/**"]
   pull_request:
     branches: [main]
 
 permissions:
   contents: read
+  # To ask for the run of a push
+  actions: read
 
 concurrency:
   group: test-${{ github.event_name }}-${{ github.ref }}
@@ -23,32 +25,44 @@ jobs:
           # To see where the branch left main
           fetch-depth: 0
 
+      # Nothing is tested when a pull request has all of main, and its commit was green at the push of its branch.
       # Only the ticket tools are tested when every changed file is in .pi or is a document.
       # A test of Rust reads docs/settings.md.
-      - name: Look what changed
-        id: changed
+      - name: Look what to test
+        id: look
         if: github.ref != 'refs/heads/main' && !endsWith(github.ref, '-start')
         shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PULL_REQUEST_COMMIT: ${{ github.event.pull_request.head.sha }}
+          PULL_REQUEST_BRANCH: ${{ github.head_ref }}
         run: |
+          if [[ -n $PULL_REQUEST_COMMIT ]] && git merge-base --is-ancestor origin/main "$PULL_REQUEST_COMMIT"; then
+            green=$(gh run list --workflow test.yml --event push --branch "$PULL_REQUEST_BRANCH" --commit "$PULL_REQUEST_COMMIT" --status success --limit 1 --json databaseId --jq length)
+            if [[ $green == 1 ]]; then
+              echo tests=none >> "$GITHUB_OUTPUT"
+              exit
+            fi
+          fi
           files=$(git diff --name-only --no-renames origin/main...HEAD)
           if ! grep -qvE '^\.pi/|\.md$|^LICENSE$' <<< "$files" && ! grep -qx docs/settings.md <<< "$files"; then
-            echo only_tools=true >> "$GITHUB_OUTPUT"
+            echo tests=tools >> "$GITHUB_OUTPUT"
           fi
 
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
-        if: steps.changed.outputs.only_tools == 'true'
+        if: steps.look.outputs.tests == 'tools'
         with:
           node-version: 24
 
       - name: Test the ticket tools
-        if: steps.changed.outputs.only_tools == 'true'
+        if: steps.look.outputs.tests == 'tools'
         run: node --test .pi/extensions/tickets/rules.test.ts
 
       - uses: cachix/install-nix-action@f0447bf06aa65bf41cbcb8dc59be1676534b620c # v32
-        if: steps.changed.outputs.only_tools != 'true'
+        if: ${{ !steps.look.outputs.tests }}
 
       - name: Keep the Nix store
-        if: steps.changed.outputs.only_tools != 'true'
+        if: ${{ !steps.look.outputs.tests }}
         uses: nix-community/cache-nix-action@7df957e333c1e5da7721f60227dbba6d06080569 # v7
         with:
           primary-key: nix-${{ runner.os }}-${{ hashFiles('devenv.nix', 'devenv.yaml', 'devenv.lock', '.github/workflows/test.yml') }}
@@ -57,7 +71,7 @@ jobs:
           save: ${{ github.ref == 'refs/heads/main' }}
 
       - name: Restore what Cargo downloaded and built
-        if: steps.changed.outputs.only_tools != 'true'
+        if: ${{ !steps.look.outputs.tests }}
         id: cargo
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
         with:
@@ -69,17 +83,17 @@ jobs:
           restore-keys: cargo-${{ runner.os }}-
 
       - uses: cachix/cachix-action@982fc1dcbd6f7b2fc2fffb14df5755bd482f4a1d # v18
-        if: steps.changed.outputs.only_tools != 'true'
+        if: ${{ !steps.look.outputs.tests }}
         with:
           name: devenv
 
       # devenv 2.4.1, the same build as on our own computer
       - name: Install devenv
-        if: steps.changed.outputs.only_tools != 'true'
+        if: ${{ !steps.look.outputs.tests }}
         run: nix profile add github:cachix/devenv/16e9fae1ebbb34c5a8d5a80722a89ad012d45ce5#devenv
 
       - run: devenv test
-        if: github.ref != 'refs/heads/main' && steps.changed.outputs.only_tools != 'true'
+        if: github.ref != 'refs/heads/main' && !steps.look.outputs.tests
 
       - name: Fill the caches
         if: github.ref == 'refs/heads/main'
