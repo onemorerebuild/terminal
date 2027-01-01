@@ -237,8 +237,9 @@ export async function openTickets(): Promise<CardTicket[]> {
 
 /** Only our own, someone from outside can write the name of a test in a bug too. */
 export async function openBugs(): Promise<Bug[]> {
-	const issues = await openIssues("number title body author { login } issueType { name }");
-	return issues.filter((issue: any) => issue.issueType?.name === "Bug" && issue.author?.login === project.agent);
+	const issues = await openIssues(`number title body author { login } issueType { name } ${STATUS}`);
+	const ours = issues.filter((issue: any) => issue.issueType?.name === "Bug" && issue.author?.login === project.agent);
+	return ours.map((issue: any) => ({ number: issue.number, title: issue.title, body: issue.body, status: columnOf(issue.number, issue) }));
 }
 
 function checkingStateOf(number: number, status: string) {
