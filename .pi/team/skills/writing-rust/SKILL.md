@@ -7,6 +7,8 @@ description: >
   code.
 paths:
   - "*.rs"
+  - "Cargo.toml"
+  - "clippy.toml"
 ---
 
 # Writing Rust

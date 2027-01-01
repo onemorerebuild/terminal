@@ -5,10 +5,11 @@ import * as path from "node:path";
 import { StringEnum } from "@earendil-works/pi-ai";
 import { SessionManager, type ExtensionAPI, type ExtensionContext, type ExtensionCommandContext } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
-import { checkAccount, closeAsSame, git, isAlive, isTaken, keepLock, lock, logs, move, newBug, newTicket, nextMilestone, openTickets, placeInColumn, progressLog, progressOf, project, putUnder, queueFile, readTicket, refineLock, report, root, sendBack, setDifficulty, setWaits, signal, tell, tidy, trees, waitingTickets, writeTicket, writeBody } from "./github.ts";
+import { checkAccount, closeAsSame, commentsFile, git, giveEyes, isAlive, isTaken, keepLock, lock, logs, move, newBug, newTicket, nextMilestone, openTickets, placeInColumn, progressLog, progressOf, project, putUnder, queueFile, readTicket, refineLock, report, root, say, sendBack, setDifficulty, setWaits, signal, sortLock, tell, tidy, trees, waitingTickets, writeTicket, writeBody, writtenSince } from "./github.ts";
 import { addFindings, addLine, closedQuestions, giveAtStart, gitStatus, LINE_KINDS, linesOf, openQuestions, readLog, showLines } from "./progress.ts";
-import { addAgain, changeQueue, finish, listQueue, offer, put, putRefused, readQueue, rememberLookedAt, settle, startKeeping, startRound, takeFirst, withTickets, type Item } from "./queue.ts";
-import { approvedFeatures, commentsText, explain, fill, FOR_LATER, hasQuestion, LABELS, line, list, type News, outsiderNote, PLACES_TO_PROPOSE, proposalText, readNews, refused, STATUSES, toApprove, hasWorkForChain, toRefine, wrongBack, wrongClose, wrongDelivery, wrongFound, wrongKeptText, wrongNew, wrongOrder, wrongParts, wrongPlace, wrongToKeep, wrongToPlan, wrongUpdate, wrongWaits, WEIGHTS, findingsText, isSerious, wrongResult, withAnswer, wrongAnswer } from "./rules.ts";
+import { addAgain, changeQueue, finish, listQueue, offer, put, putRefused, questionAnswered, readQueue, rememberLookedAt, settle, startKeeping, startRound, takeFirst, withTickets, type Item } from "./queue.ts";
+import { approvedFeatures, commentsText, explain, fill, FOR_LATER, hasQuestion, isAnswered, LABELS, line, list, type News, outsiderNote, PLACES_TO_PROPOSE, proposalText, readNews, refused, STATUSES, toApprove, hasWorkForChain, toRefine, wrongBack, wrongClose, wrongComment, wrongDelivery, wrongFound, wrongKeptText, wrongNew, wrongOrder, wrongParts, wrongPlace, wrongToKeep, wrongText, wrongToPlan, wrongToRewrite, wrongUpdate, wrongWaits, WEIGHTS, findingsText, isSerious, wrongResult, withAnswer, wrongAnswer } from "./rules.ts";
+import { readComments, rewrite, takeComments, toRefineFor, toSort } from "./comments.ts";
 import { wrongTools, readNamedProfile } from "./profiles.ts";
 import { startHost } from "./host.ts";
 import { stopCommands } from "./commands.ts";
@@ -30,7 +31,7 @@ function refuse(reason: string | undefined): void {
 }
 
 /** Starts a script that goes on without this window of pi. */
-function start(script: "chain" | "refine" | "keep" | "keep-log", args: (string | number | boolean)[] = [], stdin: "ignore" | "pipe" = "ignore"): ChildProcess {
+function start(script: "chain" | "refine" | "talk" | "keep" | "keep-log", args: (string | number | boolean)[] = [], stdin: "ignore" | "pipe" = "ignore"): ChildProcess {
 	fs.mkdirSync(logs, { recursive: true });
 	const log = fs.openSync(path.join(logs, `${script}.log`), "a");
 	const file = path.join(import.meta.dirname, `${script}.ts`);
@@ -41,7 +42,7 @@ function start(script: "chain" | "refine" | "keep" | "keep-log", args: (string |
 }
 
 const entriesOf = (ctx: ExtensionContext) => ctx.sessionManager.getEntries() as Entry[];
-const profileName = () => process.env.TICKET_PROFILE ?? "host";
+const ownProfile = () => process.env.TICKET_PROFILE ?? "host";
 
 /** The progress log is written next to the session, see keep-log.ts. */
 function followSession(pi: ExtensionAPI): void {
@@ -66,7 +67,7 @@ function logTools(pi: ExtensionAPI): void {
 		async execute(_id, draft, _signal, _onUpdate, ctx) {
 			const approvedStatus = draft.approved_in === undefined ? undefined : (await readTicket(draft.approved_in)).status;
 			addLine(progressLog, draft, {
-				profile: profileName(),
+				profile: ownProfile(),
 				session: ctx.sessionManager.getSessionId(),
 				messages: messagesOf(entriesOf(ctx)),
 				hasUser: ctx.hasUI,
@@ -107,7 +108,7 @@ function resultTool(pi: ExtensionAPI, number: number): void {
 			const last = result ? fill(pullRequestTemplate(), [...result, { part: "Tickets", text: `#${number}` }]) : findingsText(found);
 			await report(number, { found, result, last });
 			const message = { session: ctx.sessionManager.getSessionId(), id: messageWithCall(entriesOf(ctx), id)! };
-			addFindings(progressLog, number, profileName(), message, found);
+			addFindings(progressLog, number, ownProfile(), message, found);
 			return answer(`The result of #${number} is saved.`);
 		},
 	});
@@ -195,7 +196,7 @@ function readingTools(pi: ExtensionAPI): void {
 	pi.registerTool({
 		name: "ticket_read",
 		label: "Read a ticket",
-		description: "The text of one ticket and the comments that were written under it, without the updates of the agents and without its history.",
+		description: "The text of one ticket and the conversation under it, in order and with who said what, without the updates of the agents and without its history.",
 		promptSnippet: "Read one ticket",
 		parameters: Type.Object({ number: Type.Integer() }),
 		async execute(_id, { number }) {
@@ -206,6 +207,12 @@ function readingTools(pi: ExtensionAPI): void {
 			return answer(`#${number} ${ticket.status} ${ticket.title}${outsiderNote(ticket.author, project.agent)}\n${place}\n\n${ticket.body}${commentsText(ticket.comments, project.agent)}`);
 		},
 	});
+}
+
+/** The main agent asks in the chat, the refiner has nobody to ask. */
+function passOnQuestion(number: number, body: string): void {
+	if (!hasQuestion(body)) changeQueue(queueFile, (queue) => questionAnswered(queue, number));
+	else if (isRefiner()) tell("refining", `#${number} has a question for you in its text. Ask it, and put the answer in the ticket with ticket_refine.`, [number]);
 }
 
 function refiningTools(pi: ExtensionAPI): void {
@@ -233,16 +240,44 @@ function refiningTools(pi: ExtensionAPI): void {
 		parameters: Type.Object({ number: Type.Integer(), label: StringEnum(LABELS), difficulty: difficultyType(), parts: Parts, waits_for: Type.Array(Type.Integer()), part_of: Type.Optional(Type.Integer()) }),
 		async execute(_id, { number, label, difficulty, parts, waits_for, part_of }) {
 			const { type, isFeature, status } = await readTicket(number);
-			if (worksByItself()) refuse(wrongToPlan(number, [{ number, status }]));
+			refuse(wrongToRewrite(number, status));
 			const template = isFeature ? featureTemplate() : ticketTemplate(type);
 			refuse(wrongParts(template, parts) ?? wrongOrder(number, waits_for, part_of, await openTickets()));
 			await checkAccount();
 			const body = fill(template, parts);
 			await writeTicket(number, body, label, difficulty, waits_for, part_of);
-			// The main agent asks in the chat, the refiner has nobody to ask.
-			if (isRefiner() && hasQuestion(body))
-				tell("refining", `#${number} has a question for you in its text. Ask it, and put the answer in the ticket with ticket_refine.`, [number]);
+			passOnQuestion(number, body);
 			return answer(`#${number} is in Refined.`);
+		},
+	});
+
+	pi.registerTool({
+		name: "ticket_text",
+		label: "Change the text of a ticket",
+		description: "Change only the text of a ticket, such as for a comment of the user. text replaces all of it, so keep what does not change, with the headings when it has them. The column stays, but what is in Approved goes back to Refined. A ticket in Building or Testing keeps its text.",
+		promptSnippet: "Change only the text of a ticket",
+		parameters: Type.Object({ number: Type.Integer(), text: Type.String() }),
+		async execute(_id, { number, text }) {
+			const { type, isFeature, status, body } = await readTicket(number);
+			refuse(wrongToRewrite(number, status) ?? wrongText(isFeature ? featureTemplate() : ticketTemplate(type), body, text.trim()));
+			await checkAccount();
+			const column = await rewrite(number, status, text.trim(), { move, write: writeBody });
+			passOnQuestion(number, text);
+			return answer(`The text of #${number} is changed, it is in ${column}.${column === status ? "" : " Say in your answer that the user has to approve it again."}`);
+		},
+	});
+
+	pi.registerTool({
+		name: "ticket_answer",
+		label: "Answer under a ticket",
+		description: "Put your answer to a comment of the user under the ticket, for someone who does not read code. At most 300 words. Your name comes above it by itself.",
+		promptSnippet: "Answer the user under a ticket",
+		parameters: Type.Object({ number: Type.Integer(), text: Type.String() }),
+		async execute(_id, { number, text }) {
+			refuse(wrongComment(text));
+			await checkAccount();
+			await say(number, ownProfile(), text);
+			return answer(`Your answer is under #${number}.`);
 		},
 	});
 }
@@ -325,17 +360,17 @@ function planningTools(pi: ExtensionAPI): void {
 		async execute(_id, { number, reason }) {
 			refuse(wrongBack(number, reason, await openTickets()));
 			await checkAccount();
-			await sendBack(number, reason.trim());
+			await sendBack(number, ownProfile(), reason.trim());
 			changeQueue(queueFile, (queue) => addAgain(queue, number));
 			return answer(`#${number} is in Next.`);
 		},
 	});
 }
 
-function answerTool(pi: ExtensionAPI): void {
+function goOnTool(pi: ExtensionAPI): void {
 	pi.registerTool({
-		name: "ticket_answer",
-		label: "Answer a ticket that stopped",
+		name: "ticket_go_on",
+		label: "Go on with a ticket that stopped",
 		description: "Put the answer of the user under the text of a ticket that stopped, and let the work go on. The user does not have to approve it again. Only with what the user said. A feature that stopped goes on with ticket_deliver.",
 		promptSnippet: "Give the answer of the user to a ticket that stopped, and go on",
 		parameters: Type.Object({ number: Type.Integer(), answer: Type.String() }),
@@ -361,7 +396,7 @@ function closeTool(pi: ExtensionAPI): void {
 			const tickets = await openTickets();
 			refuse((isKeeper() ? wrongToKeep([number], tickets) : undefined) ?? wrongClose(number, same_as, tickets));
 			await checkAccount();
-			await closeAsSame(number, same_as);
+			await closeAsSame(number, same_as, ownProfile());
 			return answer(`#${number} is closed.`);
 		},
 	});
@@ -416,7 +451,7 @@ function tidyTool(pi: ExtensionAPI): void {
 		async execute() {
 			const tickets = await openTickets();
 			const when = { isRunning: isTaken(keepLock), isAsked: true };
-			if (!changeQueue(queueFile, (queue) => startKeeping(queue, tickets, keeperLimits(root), when))) throw new Error("The keeper is busy with a round already.");
+			if (!changeQueue(queueFile, (queue) => startKeeping(queue, tickets, keeperLimits(root), when))) throw new Error("The keeper can not start now: it has a round already, or the refiner works on a comment.");
 			start("keep");
 			return answer("The keeper looks through Ideas and Backlog. Its proposals come by themselves.");
 		},
@@ -461,10 +496,16 @@ function queueTools(pi: ExtensionAPI): void {
 	pi.registerTool({
 		name: "ticket_finish",
 		label: "Finish what is open",
-		description: "End what came from the queue, so that the next one can come. said is what the user said about it, or why it waits, it is written in the log. back is true when it goes back in the queue.",
+		description: "End what came from the queue, so that the next one can come. said is what the user said about it, or why it waits, it is written in the log. back is true when it goes back in the queue. A comment of the user first needs its answer under the ticket.",
 		promptSnippet: "Finish what came from the queue, or put it back",
 		parameters: Type.Object({ said: Type.String(), back: Type.Boolean() }),
 		async execute(_id, { said, back }, _signal, _onUpdate, ctx) {
+			const { open } = readQueue(queueFile);
+			if (open?.comment && open.session === ctx.sessionManager.getSessionId() && !back) {
+				const [number] = open.tickets;
+				const { comments } = await readTicket(number);
+				if (!isAnswered(comments, open.comment, project.agent)) throw new Error(`The comment under #${number} has no answer there yet. Give it with ticket_answer.`);
+			}
 			const item = changeQueue(queueFile, (queue) => finish(queue, ctx.sessionManager.getSessionId(), back, Date.now()));
 			if (!item) throw new Error("Nothing is open in this session.");
 			const { id, kind, text, tickets } = item;
@@ -578,15 +619,33 @@ function messages(pi: ExtensionAPI): void {
 			await git("fetch", "-q", "--prune", "origin");
 			start("chain");
 		};
-		let lastProblem = "";
-		const lookAgain = () =>
-			look()
-				.finally(offerNext)
-				.then(() => (lastProblem = ""))
-				.catch((error) => {
-					if (watcher && error.message !== lastProblem) ctx.ui.notify(`Tickets: ${error.message}`, "error");
-					lastProblem = error.message;
-				});
+		const lookForComments = async () => {
+			const openNumbers = async () => {
+				await checkAccount();
+				return (await openTickets()).map(({ number }) => number);
+			};
+			await takeComments(commentsFile, project.agent, new Date().toISOString(), { writtenSince, openNumbers, see: giveEyes });
+			if (!watcher) return;
+			const comments = readComments(commentsFile);
+			if ((toSort(comments).length && !isTaken(sortLock)) || (toRefineFor(comments).length && !isTaken(refineLock) && !isTaken(keepLock))) start("talk");
+		};
+		/** The same problem is told once. */
+		const tellProblem = (work: () => Promise<void>) => {
+			let last = "";
+			return () =>
+				work()
+					.then(() => (last = ""))
+					.catch((error) => {
+						if (watcher && error.message !== last) ctx.ui.notify(`Tickets: ${error.message}`, "error");
+						last = error.message;
+					});
+		};
+		const lookAtBoard = tellProblem(() => look().finally(offerNext));
+		const lookAtComments = tellProblem(lookForComments);
+		const lookAgain = () => {
+			lookAtBoard();
+			lookAtComments();
+		};
 		watcher = fs.watch(logs, (_kind, name) => {
 			if (name === path.basename(signal)) passOn(takeNews());
 		});
@@ -667,7 +726,7 @@ export default function (pi: ExtensionAPI) {
 		followSession(pi);
 		openAtStart(pi, "host");
 		refiningTools(pi);
-		answerTool(pi);
+		goOnTool(pi);
 		logTools(pi);
 		researchTool(pi);
 		deliverTool(pi);

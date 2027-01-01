@@ -1,6 +1,8 @@
 {
 	"feature_review": "anthropic/claude-opus-5-6:high",
+	"sort_model": "anthropic/claude-haiku-5-5:low",
 	"agents_at_once": 3,
+	"skill_triggers": "~/private/pi-stack/extensions/skill-triggers",
 	"red_before_new_builder": 3,
 	"refine_after_minutes": 15,
 	"quiet_minutes": 3,

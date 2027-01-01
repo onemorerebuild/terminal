@@ -1,12 +1,13 @@
 // One round: a refiner gets all of Next at once, then the planner orders. Runs on its own, the quiet in Next starts it.
 import * as fs from "node:fs";
+import { setTimeout as wait } from "node:timers/promises";
 import { roundAgent } from "./agent.ts";
 import { checkAccount, openTickets, refineLock, root, take, tell } from "./github.ts";
 import { readProfile } from "./profiles.ts";
 import { runRound } from "./schedule.ts";
 
-// What a dead round left is removed by the first try, the second one takes it.
-if (!take(refineLock) && !take(refineLock)) process.exit();
+// The queue gives a round once, so it waits while the refiner works on a comment.
+while (!take(refineLock)) await wait(1000);
 const numbers = process.argv.slice(2).map(Number);
 const started = Date.now();
 try {
