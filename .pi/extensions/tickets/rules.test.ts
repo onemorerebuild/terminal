@@ -9,7 +9,7 @@ import { stopCommands, stopped } from "./commands.ts";
 import { playBoard, startsRun, stepsThatRun, type Played } from "./chain-in-test.ts";
 import { columnNow, moveAgain, moveOrLater, type Board, type Refused } from "./columns.ts";
 import { changedBy, DEV, mergeWithDev, wrongWork } from "./branches.ts";
-import { command } from "./github.ts";
+import { command, isAlive } from "./github.ts";
 import { anotherBuilder, built as builtStep, commentOf, goesOn, inDev, reviewedGood, sentBack, started, stoppedAt, tellStep, testFailed, waits, wentOn, wrongComment, type Step } from "./steps.ts";
 import { ALL_CHANGES, countWords, approvalText, firstSentence, reviewText, BEING_BUILT, handoverText, STATUSES, type Status, wrongHandover, columnId, commentsText, ticketFile, nextJobs, explain, fill, folderName, line, list, mayStart, orderChanges, readNews, readTemplate, section, toApprove, toBuild, toRefine, wrongClose, hasQuestion, type Ticket, wrongBody, wrongFound, wrongNew, wrongOrder, wrongParts, wrongTitle, wrongToBuild, wrongUpdate, hasText, refused, resultWithoutReview, withRepair, wrongBack, wrongToNext, neededText, wrongPlace, wrongToPlan, wrongWaits, ticketOfFinding, wrongResult, type Finding, withAnswer, wrongAnswer, hasWorkForChain, wrongCommit, type Commit, asSaid, isAnswered, wrongReply, wrongText, wrongKeptText, wrongToKeep } from "./rules.ts";
 import { startHost } from "./host.ts";
@@ -2706,6 +2706,10 @@ describe("the columns of the board while the chain runs", { concurrency: true },
 		const board = await playBoard(newFolder(context), [played(1)], { 1: "Approved" }, names, { "build-1": ["asks"] });
 		assert.match(await board.run(), /#1 is not moved: The board has no column Stopped\./);
 		assert.equal(board.columnOf(1), "Building");
+		// It waits for the user, so it is not started again.
+		await seeTwice(board);
+		assert.deepEqual(board.told().slice(1).map((text) => text.split(",")[0]), ["#1 stands still: answer"]);
+		assert.deepEqual([board.sessionsOf("build"), triedLines(board)], [["1-build"], []]);
 		board.drag(1, "Approved");
 		await board.run();
 		assert.equal(board.columnOf(1), "Checking");
@@ -2802,8 +2806,29 @@ test("a line that only names what follows is not the sentence", () => {
 	assert.equal(firstSentence("### The list\n\n1. It is 2.5 times as fast. More."), "It is 2.5 times as fast.");
 });
 
+type PlayedBoard = Awaited<ReturnType<typeof playBoard>>;
+
+async function seeTwice(board: PlayedBoard): Promise<void> {
+	await board.look();
+	// Instead of waiting for the second look.
+	const seen: Record<string, { first: number }> = JSON.parse(board.logged("standstills.json"));
+	for (const one of Object.values(seen)) one.first -= MINUTE;
+	board.log("standstills.json", JSON.stringify(seen));
+	await board.look();
+}
+
+/** What a script did by itself, in the progress log. */
+const triedLines = (board: PlayedBoard) => board.logged("progress.jsonl").split("\n").filter(Boolean).map((line) => JSON.parse(line)).map(({ ticket, words }) => `#${ticket} ${words}`);
+
+/** Makes what runs for a ticket older, instead of waiting for it. */
+function makeOlder(board: PlayedBoard, file: string, minutes: number): void {
+	const all = JSON.parse(board.logged(file));
+	const of = all.running ?? all;
+	of.since -= minutes * MINUTE;
+	board.log(file, JSON.stringify(all));
+}
+
 describe("the whole way from approved to main", { concurrency: true }, () => {
-	type PlayedBoard = Awaited<ReturnType<typeof playBoard>>;
 	const on = (board: PlayedBoard, branch: string, file: string) => board.git("show", `origin/${branch}:${file}`);
 	/** Which tickets the pull requests to main have, the first one first. */
 	const ticketsToMain = (board: PlayedBoard) => board.pullRequests().reverse().map(({ body }) => [...section(body, "Tickets")!.matchAll(/^- #(\d+): /gm)].map(([, number]) => Number(number)));
@@ -2926,15 +2951,6 @@ describe("the whole way from approved to main", { concurrency: true }, () => {
 		await board.toMain();
 		return board;
 	}
-	const seeTwice = async (board: PlayedBoard) => {
-		await board.look();
-		// Instead of waiting for the second look.
-		const seen: Record<string, { first: number }> = JSON.parse(board.logged("standstills.json"));
-		for (const one of Object.values(seen)) one.first -= MINUTE;
-		board.log("standstills.json", JSON.stringify(seen));
-		await board.look();
-	};
-
 	test("the pull request is told once, when its last check is done, and a neutral check is good", async (context) => {
 		const board = await withOpenPullRequest(context);
 		for (const checks of ["none", "devenv test: pending, lint: pass", "devenv test: pending, lint: fail"]) {
@@ -2971,15 +2987,34 @@ describe("the whole way from approved to main", { concurrency: true }, () => {
 		assert.equal(board.reruns(), 1);
 	});
 
+	test("checks of the pull request that never end are stopped and run again once, also when they were run again before", async (context) => {
+		const board = await withOpenPullRequest(context);
+		board.checks("devenv test: fail", "devenv test: pending", "devenv test: cancel", "devenv test: pending");
+		await board.toMain();
+		await board.toMain();
+		makeOlder(board, "to-main.json", 31);
+		await board.look();
+		await board.look();
+		assert.deepEqual([board.cancels(), board.told()], [1, []]);
+		assert.deepEqual(triedLines(board), ["#1 CI of the pull request to `main` took longer than its 30 minutes, and was stopped and started again."]);
+		await board.toMain();
+		await board.toMain();
+		assert.equal(board.reruns(), 2);
+		makeOlder(board, "to-main.json", 31);
+		await board.look();
+		await board.look();
+		assert.equal(board.cancels(), 1);
+		assert.deepEqual(board.told().map((text) => text.split("\n")[0]), ["#1 stands still: CI, 31 minutes, longer than its 30. It was tried again."]);
+	});
+
 	test("a pull request that collides is not told, a builder brings main into dev, and then the same one is ready", async (context) => {
 		const board = await withOpenPullRequest(context);
 		await board.changeMain("work-1", "from main\n");
 		await board.toMain();
 		await board.toMain();
 		await seeTwice(board);
-		// Only that no builder started, and not that the user did not hear of the pull request.
-		assert.deepEqual(board.told().map((text) => text.split(",")[0]), ["#1 stands still: build"]);
-		assert.equal(board.columnOf(1), "Approved");
+		// No window started the builder, so the look does, and nobody hears that.
+		assert.deepEqual([board.told(), triedLines(board).at(-1)], [[], "#1 Nothing ran for it. This step was started again: build."]);
 		assert.equal(board.writtenLines().at(-1), "1: Waits for a free builder");
 
 		await board.run();
@@ -3112,13 +3147,26 @@ test("a step within its time is not told", () => {
 	// With the second look, the CI wait is exactly at its 30 minutes, and the build within its 45.
 	assert.deepEqual(at(104), []);
 	assert.deepEqual(at(106), ["1 build over time", "2 CI over time"]);
+	// The script that started an agent stops it the first time.
+	const withAgent = (triedAgain?: Running["step"][]) => told(factsOf([standing(1, "Building")], {}, { 1: { running: runs("build", 50), agent: 1, triedAgain } }));
+	assert.deepEqual(withAgent(), []);
+	assert.deepEqual(withAgent(["review"]), []);
+	assert.deepEqual(withAgent(["build"]), ["1 build over time"]);
 });
 
 test("a refiner over its time, and a Next that nobody refines, are told", () => {
 	const next = [standing(4, "Next")];
-	assert.deepEqual(told(factsOf(next, { refiningSince: 50 * MINUTE })), ["4 refine over time"]);
+	const withRefiner = (refiner?: Facts["refiner"]) => told(factsOf(next, { refiningSince: 50 * MINUTE, refiner }));
+	assert.deepEqual([withRefiner(), withRefiner({ triedAgain: false }), withRefiner({ triedAgain: true })], [["4 refine over time"], [], ["4 refine over time"]]);
 	assert.deepEqual(told(factsOf(next)), ["4 refine nothing runs"]);
 	assert.deepEqual(told(factsOf(next, { queue: { ...queueWith(), addedAt: 90 * MINUTE } })), []);
+});
+
+test("of what nobody refines only the tickets that were not tried yet are tried again", () => {
+	const facts = factsOf([standing(4, "Next"), standing(5, "Next")], {}, { 4: { triedAgain: ["refine"] } });
+	const { tell } = lookTwice(facts);
+	assert.deepEqual(tell.map(({ tickets, triedAgain }) => [tickets, triedAgain]), [[[5], false], [[4], true]]);
+	assert.equal(standstillText(tell[1], facts, { name: "refine.log", lines: "x" }).split("\n")[0], "#4 stands still: refine, 0 minutes, and nothing runs for it. It was tried again.");
 });
 
 test("what waits for the user is told when the user was not", () => {
@@ -3163,12 +3211,7 @@ test("the reason of a wait does not make the monitor say that the user was not t
 	board.log("queue.log", JSON.stringify({ at: new Date(Date.now() - 10 * MINUTE).toISOString(), kind: "approve", tickets: [1, 2] }));
 	const reason = JSON.stringify(waits(1, "both change `rules.ts`", "`plan-1`"));
 	await board.ask(`addReason(2, ${reason}, "waits for #1")`);
-	await board.look();
-	// Instead of waiting for the second look.
-	const seen: Record<string, { first: number }> = JSON.parse(board.logged("standstills.json"));
-	for (const one of Object.values(seen)) one.first -= MINUTE;
-	board.log("standstills.json", JSON.stringify(seen));
-	await board.look();
+	await seeTwice(board);
 	// #3 was never told, so the monitor does look.
 	assert.deepEqual(board.told().map((text) => text.split("\n")[0].split(":")[0]), ["#3 stands still"]);
 });
@@ -3193,6 +3236,74 @@ test("the standstill of a ticket that waits for a test that never ends is told o
 	assert.deepEqual(board.told().filter((text) => text.includes("stands still")), [
 		"#1 stands still: CI, 31 minutes, longer than its 30.\nThe last lines of chain.log:\nthe last thing that the chain said",
 	]);
+});
+
+describe("what stands still is tried again once", { concurrency: true }, () => {
+	test("a builder that lost its script goes on in its own session with its work, and only the second time is told", async (context) => {
+		const board = await playBoard(newFolder(context), [played(1)], { 1: "Approved" }, STATUSES, { hangs: ["build"] });
+		await (await board.runUntil(board.hangs))("SIGKILL");
+		const left = board.agentOf(1);
+		context.after(() => isAlive(left) && process.kill(left));
+		assert.ok(isAlive(left));
+		await seeTwice(board);
+		// Two windows of pi.
+		await Promise.all([board.look(), board.look()]);
+		await board.run();
+		assert.deepEqual([board.told(), board.together()], [[], ""]);
+		assert.deepEqual(triedLines(board), ["#1 Nothing ran for it. This step was started again: build."]);
+		assert.deepEqual(board.sessionsOf("build"), ["1-build", "1-build"]);
+		assert.equal(await board.builds(1), 2);
+		assert.equal((await board.onOrigin("dev"))[0], "Ticket 1: into dev");
+	});
+
+	test("the second time that nothing runs for the same step is told once, also in a new process", async (context) => {
+		const board = await playBoard(newFolder(context), [played(1)], { 1: "Building" }, STATUSES);
+		// The process of it is gone.
+		board.log("1.json", JSON.stringify({ running: { step: "build", since: Date.now() - 5 * MINUTE, pid: 2 ** 30 }, triedAgain: ["build"] }));
+		for (const _look of [1, 2]) await seeTwice(board);
+		assert.deepEqual(board.told().map((text) => text.split("\n")[0]), ["#1 stands still: build, 5 minutes, and nothing runs for it. It was tried again."]);
+		assert.deepEqual([board.columnOf(1), triedLines(board)], ["Building", []]);
+	});
+
+	test("an agent over its longest time is stopped, and goes on in its own session", async (context) => {
+		const board = await playBoard(newFolder(context), [played(1)], { 1: "Approved" }, STATUSES, { hangs: ["review"] });
+		board.shorten("review");
+		await board.run();
+		assert.deepEqual([board.told(), board.together()], [[], ""]);
+		assert.deepEqual(triedLines(board), ["#1 The reviewer took longer than its 0.05 minutes, and was stopped and started again."]);
+		const [first, second, ...more] = board.sessionsOf("review");
+		assert.deepEqual([second, more], [first, []]);
+		assert.deepEqual(JSON.parse(board.logged("1.json")).triedAgain, ["review"]);
+		assert.equal((await board.onOrigin("dev"))[0], "Ticket 1: into dev");
+	});
+
+	test("a run of CI over its longest time is stopped and started again once", async (context) => {
+		const board = await playBoard(newFolder(context), [played(1)], { 1: "Approved" }, STATUSES, { "ci-1": ["hangs"] });
+		const atCi = () => JSON.parse(board.logged("1.json") || "{}").running?.step === "CI";
+		const stop = await board.runUntil(atCi);
+		makeOlder(board, "1.json", 31);
+		await board.look();
+		await board.look();
+		await stop();
+		assert.deepEqual([board.cancels(), board.told()], [1, []]);
+		assert.deepEqual(triedLines(board), ["#1 CI took longer than its 30 minutes, and was stopped and started again."]);
+		// The time counts again from when the run starts again. Each chain looks at its start, instead of waiting a minute.
+		makeOlder(board, "1.json", 31);
+		await (await board.runUntil(() => board.reruns() === 1 && Date.now() - JSON.parse(board.logged("1.json")).running.since < MINUTE))();
+		await board.run();
+		assert.equal((await board.onOrigin("dev"))[0], "Ticket 1: into dev");
+	});
+
+	test("what nobody refines gets a round, and a refiner over its longest time goes on in its own session", async (context) => {
+		const board = await playBoard(newFolder(context), [played(4)], { 4: "Next" }, STATUSES, { hangs: ["refine"] });
+		board.shorten("refine");
+		await seeTwice(board);
+		await board.waitFor(() => board.told().length > 0);
+		assert.deepEqual(board.told().map((text) => text.split("\n")[0]), ["Ready to read in Refined:"]);
+		assert.deepEqual(triedLines(board), ["#4 Nothing ran for it. This step was started again: refine.", "#4 The refiner took longer than its 0.05 minutes, and was stopped and started again."]);
+		const [first, second, ...more] = board.sessionsOf("refine");
+		assert.deepEqual([second, more, board.sessionsOf("plan").length], [first, [], 1]);
+	});
 });
 
 const onBoard = (number: number, status: string, other: Partial<CardTicket> = {}): CardTicket => ({ ...standing(number, status), body: "", card: `card ${number}`, ...other });

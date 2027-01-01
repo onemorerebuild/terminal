@@ -1,4 +1,4 @@
-import { execFile, spawn } from "node:child_process";
+import { type ChildProcess, execFile, spawn } from "node:child_process";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
@@ -50,6 +50,8 @@ const boardLock = path.join(logs, "moving");
 const originLock = path.join(logs, "fetching");
 /** Holds the process that brings dev to main. */
 export const toMainLock = path.join(logs, "bringing");
+/** There while an agent of a round runs, see agent.ts. */
+export const refinerFile = path.join(logs, "refiner.json");
 /** Holds the process that looks for what stands still. */
 export const watchLock = path.join(logs, "watching");
 /** How far the open pull request to main is. */
@@ -68,20 +70,56 @@ export async function command(program: string, args: string[], cwd = root, input
 	running.child.stdin?.end(input);
 	return (await running).stdout.trim();
 }
+
+const pause = (milliseconds: number) => new Promise((done) => setTimeout(done, milliseconds));
+
+const SECONDS_TO_STOP = 10;
+
+/** Gives back when it is gone. pi first stops its own commands, which are in a group of their own. */
+async function stopGroup(leader: number, isThere: () => boolean): Promise<void> {
+	const send = (signal: NodeJS.Signals) => {
+		try {
+			process.kill(-leader, signal);
+		} catch {
+			// Everything of it ended meanwhile.
+		}
+	};
+	send("SIGTERM");
+	for (const end = Date.now() + SECONDS_TO_STOP * 1000; isThere() && Date.now() < end; ) await pause(100);
+	send("SIGKILL");
+	while (isThere()) await pause(100);
+}
+
+export class TookTooLong extends Error {}
+
 /** For a program that takes long. It is stopped with everything it started when it takes too long. */
-export function longCommand(program: string, args: string[], cwd: string, log: string, minutes: number): Promise<void> {
+export function longCommand(program: string, args: string[], cwd: string, log: string, minutes: number, started = (_pid: number) => {}): Promise<void> {
 	const output = fs.openSync(log, "w");
 	const child = spawn(program, args, { cwd, detached: true, stdio: ["ignore", output, output] });
 	fs.closeSync(output);
-	const stop = setTimeout(() => process.kill(-child.pid!, "SIGKILL"), minutes * 60_000);
+	if (child.pid) started(child.pid);
+	let stopped: Promise<void> | undefined;
+	const clock = setTimeout(() => (stopped = stopGroup(child.pid!, () => child.exitCode === null && child.signalCode === null)), minutes * 60_000);
 	return new Promise((resolve, reject) => {
 		child.on("error", reject);
 		child.on("exit", (code) => {
-			clearTimeout(stop);
-			if (code === 0) resolve();
+			clearTimeout(clock);
+			if (stopped) stopped.then(() => reject(new TookTooLong(`${program} took longer than ${minutes} minutes, see ${path.basename(log)}`)));
+			else if (code === 0) resolve();
 			else reject(new Error(`${program} stopped with ${code}, see ${path.basename(log)}`));
 		});
 	});
+}
+
+/** Starts a script that goes on without the one that starts it. */
+export function startScript(script: "chain" | "refine" | "talk" | "keep" | "keep-log" | "watch" | "to-main", args: (string | number | boolean)[] = [], stdin: "ignore" | "pipe" = "ignore"): ChildProcess {
+	fs.mkdirSync(logs, { recursive: true });
+	const log = fs.openSync(path.join(logs, `${script}.log`), "a");
+	const file = path.join(import.meta.dirname, `${script}.ts`);
+	const child = spawn("node", [file, ...args.map(String)], { detached: true, stdio: [stdin, log, log] });
+	fs.closeSync(log);
+	child.unref();
+	return child;
 }
 
 export function isAlive(pid: number): boolean {
@@ -124,7 +162,7 @@ export function take(file: string): boolean {
 /** Waits until no other process has the file. */
 async function holding<T>(file: string, work: () => Promise<T>): Promise<T> {
 	fs.mkdirSync(logs, { recursive: true });
-	while (!take(file)) await new Promise((done) => setTimeout(done, 100));
+	while (!take(file)) await pause(100);
 	try {
 		return await work();
 	} finally {
@@ -137,6 +175,8 @@ export const git = (...args: string[]) => command("git", args);
 
 /** Git refuses to get a branch that another process gets or sends at the same time. */
 export const withOrigin = <T>(work: () => Promise<T>) => holding(originLock, work);
+/** What is known of the open pull request stays the same meanwhile. */
+export const withToMain = <T>(work: () => Promise<T>) => holding(toMainLock, work);
 export const fetchOrigin = () => withOrigin(() => git("fetch", "-q", "--prune", "origin"));
 
 async function query(text: string, values: Record<string, string | number> = {}): Promise<any> {
@@ -219,6 +259,7 @@ export async function runOf({ commit, branch }: Waiting): Promise<Run | undefine
 export const logOfRun = (run: number) => gh("run", "view", String(run), "-R", REPO, "--log-failed");
 
 export const runAgain = (run: number) => gh("run", "rerun", String(run), "-R", REPO);
+export const stopRun = (run: number) => gh("run", "cancel", String(run), "-R", REPO);
 
 export async function openTickets(): Promise<CardTicket[]> {
 	const issues = await openIssues(`number title body author { login } ${LABEL_NAMES} issueType { name } ${BLOCKERS} ${FEATURE} ${STATUS}`);
@@ -531,8 +572,8 @@ export async function writeTicket(number: number, body: string, label: string, d
 	await move(number, "Refined");
 }
 
-/** `inDev` is the commit that put the ticket in `dev`, until that is on `main`. */
-export type Progress = { told?: string[]; branch?: string; build?: string; review?: string; inDev?: string; problem?: string; last?: string; said?: string; result?: Filled[]; found?: Finding[]; question?: string; loop?: Loop; ci?: Waiting; refused?: Refused; running?: Running };
+/** `inDev` is the commit that put the ticket in `dev`, until that is on `main`. `agent` is the process of the agent that works on it. */
+export type Progress = { told?: string[]; branch?: string; build?: string; review?: string; inDev?: string; problem?: string; last?: string; said?: string; result?: Filled[]; found?: Finding[]; question?: string; loop?: Loop; ci?: Waiting; refused?: Refused; running?: Running; agent?: number; triedAgain?: TimedStep[] };
 
 const progressFile = (number: number) => path.join(logs, `${number}.json`);
 
@@ -548,6 +589,21 @@ export const withProgress = () => fs.readdirSync(logs).filter((name) => /^\d+\.j
 
 export const startStep = (number: number, step: TimedStep) => saveProgress(number, { running: { step, since: Date.now(), pid: process.pid } });
 
+/** After a restart of the computer its number can be of another program. */
+function isAgentOf(pid: number, ticket: number): boolean {
+	try {
+		return fs.readFileSync(`/proc/${pid}/environ`, "utf8").split("\0").includes(`TICKET=${ticket}`);
+	} catch {
+		return false;
+	}
+}
+
+/** An agent goes on when the script that started it is gone, and nobody hears what it did. */
+export async function stopLeftAgent(number: number): Promise<void> {
+	const { agent } = progressOf(number);
+	if (agent && isAgentOf(agent, number)) await stopGroup(agent, () => isAgentOf(agent, number));
+}
+
 export const sessions = ({ build, review }: Progress) => [build, review].filter(Boolean).map((name) => `\`${name}\``).join(" and ");
 
 export function saveProgress(number: number, news: Progress): void {
@@ -558,7 +614,8 @@ export function saveProgress(number: number, news: Progress): void {
 export async function addComment(number: number, step: Step, once?: string, save = saveProgress): Promise<void> {
 	const post = (body: string) => gh("api", `repos/${REPO}/issues/${number}/comments`, "-f", `body=${body}`);
 	const told = await tellStep(step, progressOf(number).told ?? [], post, once);
-	save(number, { told });
+	// Without a name there is nothing to remember, and the monitor sees each change as news.
+	if (once) save(number, { told });
 }
 
 /** The monitor takes the time of the file as the last change of the ticket, after which the user has to be told again. */
