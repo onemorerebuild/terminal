@@ -11,7 +11,7 @@ import { columnNow, moveAgain, moveOrLater, type Board, type Refused } from "./c
 import { changedBy, DEV, mergeWithDev, wrongWork } from "./branches.ts";
 import { command, isAlive } from "./github.ts";
 import { anotherBuilder, built as builtStep, commentOf, goesOn, inDev, reviewedGood, sentBack, started, stoppedAt, tellStep, testFailed, waits, wentOn, wrongComment, type Step } from "./steps.ts";
-import { ALL_CHANGES, countWords, approvalText, firstSentence, reviewText, BEING_BUILT, handoverText, STATUSES, type Status, wrongHandover, columnId, commentsText, ticketFile, nextJobs, explain, fill, folderName, line, list, mayStart, orderChanges, readNews, readTemplate, section, toApprove, toBuild, toRefine, wrongClose, hasQuestion, type Ticket, wrongBody, wrongFound, wrongNew, wrongOrder, wrongParts, wrongTitle, wrongToBuild, wrongUpdate, hasText, refused, resultWithoutReview, withRepair, wrongBack, wrongToNext, neededText, wrongPlace, wrongToPlan, wrongWaits, ticketOfFinding, wrongResult, type Finding, withAnswer, wrongAnswer, hasWorkForChain, wrongCommit, type Commit, asSaid, isAnswered, wrongReply, wrongText, wrongKeptText, wrongToKeep } from "./rules.ts";
+import { ALL_CHANGES, countWords, approvalText, firstSentence, reviewText, toMainText, BEING_BUILT, handoverText, STATUSES, type Status, wrongHandover, columnId, commentsText, ticketFile, nextJobs, explain, fill, folderName, line, list, mayStart, orderChanges, readNews, readTemplate, section, toApprove, toBuild, toRefine, wrongClose, hasQuestion, type Ticket, wrongBody, wrongFound, wrongNew, wrongOrder, wrongParts, wrongTitle, wrongToBuild, wrongUpdate, hasText, refused, resultWithoutReview, withRepair, wrongBack, wrongToNext, neededText, wrongPlace, wrongToPlan, wrongWaits, ticketOfFinding, wrongResult, type Finding, withAnswer, wrongAnswer, hasWorkForChain, wrongCommit, type Commit, asSaid, isAnswered, wrongReply, wrongText, wrongKeptText, wrongToKeep } from "./rules.ts";
 import { startHost } from "./host.ts";
 import { reloadWhenNewer } from "./reload.ts";
 import { isNewComment, kindIn, newsForHost, readComments, refineComments, rewrite, sortComments, takeComments, toRefineFor, toSort, whoAnswers, type CommentKind, type Taken, type Written } from "./comments.ts";
@@ -113,6 +113,12 @@ test("a good text fits its template", () => {
 	assert.equal(wrongParts(ticketTemplate("Bug"), parts(bugParts)), undefined);
 	assert.equal(wrongParts(pullRequestTemplate(), parts(resultParts)), undefined);
 	assert.equal(wrongParts(pullRequestTemplate(), parts({ ...resultParts, "To try": "None" })), undefined);
+});
+
+test("every ticket in the pull request to main has its own closing word, but not one that still brings main into dev", () => {
+	const going = (number: number, bringsMain = false) => ({ number, title: `Work ${number}`, result: parts(resultParts), bringsMain });
+	const text = toMainText(pullRequestTemplate(), [going(1), going(2, true), going(3)]);
+	assert.equal(section(text, "Tickets"), "- Closes #1: Work 1\n- #2: Work 2\n- Closes #3: Work 3");
 });
 
 test("every part of a template is required", () => {
@@ -3025,7 +3031,7 @@ function makeOlder(board: PlayedBoard, file: string, minutes: number): void {
 describe("the whole way from approved to main", { concurrency: true }, () => {
 	const on = (board: PlayedBoard, branch: string, file: string) => board.git("show", `origin/${branch}:${file}`);
 	/** Which tickets the pull requests to main have, the first one first. */
-	const ticketsToMain = (board: PlayedBoard) => board.pullRequests().reverse().map(({ body }) => [...section(body, "Tickets")!.matchAll(/^- #(\d+): /gm)].map(([, number]) => Number(number)));
+	const ticketsToMain = (board: PlayedBoard) => board.pullRequests().reverse().map(({ body }) => [...section(body, "Tickets")!.matchAll(/^- (?:Closes )?#(\d+): /gm)].map(([, number]) => Number(number)));
 	const isReady = (text: string) => text.startsWith("Ready to review");
 
 	test("three tickets of two features that wait for each other all get into dev without a merge", async (context) => {
@@ -3258,7 +3264,19 @@ describe("the whole way from approved to main", { concurrency: true }, () => {
 		await board.toMain();
 		assert.equal(board.columnOf(1), "Review");
 		assert.equal(section(board.pullRequests()[0].body, "What works now"), "Built 1-build.\n\nIt works.");
+		assert.equal(section(board.pullRequests()[0].body, "Tickets"), "- Closes #1: Work 1\n- Closes #2: Work 2");
 		assert.equal(board.told().filter(isReady).length, 1);
+	});
+
+	test("a pull request that opens while a builder brings main in does not close its ticket", async (context) => {
+		const board = await withOpenPullRequest(context, { "build-1": ["works", "asks"] }, [played(1, { difficulty: "Simple" }), played(2)]);
+		await board.changeMain("work-1", "from main\n");
+		await board.toMain();
+		await board.close();
+		board.drag(2, "Approved");
+		await board.run();
+		await board.toMain();
+		assert.equal(section(board.pullRequests()[0].body, "Tickets"), "- #1: Work 1\n- Closes #2: Work 2");
 	});
 
 	test("the pull request goes to the commit that solves the collision, not to what came in dev after it", async (context) => {
@@ -3274,6 +3292,21 @@ describe("the whole way from approved to main", { concurrency: true }, () => {
 		assert.notEqual(await board.commitOf("dev"), solved);
 		assert.deepEqual(ticketsToMain(board), [[1]]);
 		assert.deepEqual([1, 2].map(board.columnOf), ["Review", "Checking"]);
+	});
+
+	test("tickets that GitHub closed at the merge are still finished, and that is told once", async (context) => {
+		const board = await withOpenPullRequest(context, {}, [played(1), played(2)]);
+		// The checks are seen to be done, so the line says to merge.
+		await board.toMain();
+		await board.look();
+		assert.equal(board.writtenLines().at(-1), "1: You: merge its pull request");
+		await board.merge({ closesTickets: true });
+		assert.deepEqual(board.closed(), [1]);
+		await board.toMain();
+		await board.toMain();
+		assert.equal(board.columnOf(1), "Done");
+		assert.match(board.writtenLines().findLast((line) => line.startsWith("1:"))!, /^1: ?$/);
+		assert.deepEqual(board.told().filter((text) => text.startsWith("On main")), ["On main: #1"]);
 	});
 
 	test("what GitHub refuses after a merge is done at the next look", async (context) => {
