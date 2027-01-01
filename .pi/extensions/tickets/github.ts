@@ -12,6 +12,7 @@ import { type Run, type Waiting } from "./ci.ts";
 import type { Written } from "./comments.ts";
 import type { Bug } from "./unreliable.ts";
 import type { Running, TimedStep } from "./standstill.ts";
+import type { CardLine, CardTicket } from "./board-line.ts";
 
 /** The only place that says who the agents are on GitHub. */
 export const project = {
@@ -23,6 +24,9 @@ export const project = {
 	reviewer: "AfterTheLastRebuild",
 };
 const REPO = `${project.owner}/${project.repo}`;
+
+/** The field of the board with the line of each ticket, see board-line.ts. */
+const LINE_FIELD = "Now";
 
 export const root = path.resolve(import.meta.dirname, "../../..");
 export const trees = path.join(os.homedir(), ".worktrees", project.repo);
@@ -176,7 +180,8 @@ export async function checkAccount(): Promise<void> {
 		throw new Error(`Wrong account: GitHub is ${login}, git is ${email}.`);
 }
 
-const STATUS = `projectItems(first: 5) { nodes { id project { number } fieldValueByName(name: "Status") { ... on ProjectV2ItemFieldSingleSelectValue { name } } } }`;
+const STATUS = `projectItems(first: 5) { nodes { id project { number } fieldValueByName(name: "Status") { ... on ProjectV2ItemFieldSingleSelectValue { name } }
+	line: fieldValueByName(name: "${LINE_FIELD}") { ... on ProjectV2ItemFieldTextValue { text } } } }`;
 const card = (issue: any) => issue.projectItems.nodes.find((item: any) => item.project.number === project.board);
 const columnOnBoard = (issue: any): string => card(issue)?.fieldValueByName?.name ?? "-";
 const columnOf = (number: number, issue: any) => columnNow(columnOnBoard(issue), progressOf(number).refused);
@@ -212,7 +217,7 @@ export const logOfRun = (run: number) => gh("run", "view", String(run), "-R", RE
 
 export const runAgain = (run: number) => gh("run", "rerun", String(run), "-R", REPO);
 
-export async function openTickets(): Promise<(Ticket & { body: string })[]> {
+export async function openTickets(): Promise<CardTicket[]> {
 	const issues = await openIssues(`number title body author { login } ${LABEL_NAMES} issueType { name } ${BLOCKERS} ${FEATURE} ${STATUS}`);
 	return issues.map((issue: any) => ({
 		number: issue.number,
@@ -225,6 +230,8 @@ export async function openTickets(): Promise<(Ticket & { body: string })[]> {
 		blockers: openBlockers(issue),
 		...featureOf(issue),
 		...checkingStateOf(issue.number, columnOf(issue.number, issue)),
+		card: card(issue)?.id,
+		line: card(issue)?.line?.text,
 	}));
 }
 
@@ -309,12 +316,46 @@ async function putInColumn(number: number, status: Status): Promise<void> {
 	);
 }
 
-async function columnOnBoardOf(number: number): Promise<string> {
+async function placeOnBoard(number: number): Promise<any> {
 	const data = await query(
 		`query($number: Int!) { repository(owner: "${project.owner}", name: "${project.repo}") { issue(number: $number) { ${STATUS} } } }`,
 		{ number },
 	);
-	return columnOnBoard(data.repository.issue);
+	return data.repository.issue;
+}
+
+const columnOnBoardOf = async (number: number) => columnOnBoard(await placeOnBoard(number));
+
+/** The board gets the field when it does not have it yet. */
+async function lineField(): Promise<{ project: string; field: string }> {
+	const { organization } = await query(
+		`{ organization(login: "${project.owner}") { projectV2(number: ${project.board}) { id field(name: "${LINE_FIELD}") { ... on ProjectV2Field { id } } } } }`,
+	);
+	const { id, field } = organization.projectV2;
+	if (field) return { project: id, field: field.id };
+	const made = await query(
+		`mutation($project: ID!, $name: String!) { createProjectV2Field(input: { projectId: $project, dataType: TEXT, name: $name }) { projectV2Field { ... on ProjectV2Field { id } } } }`,
+		{ project: id, name: LINE_FIELD },
+	);
+	return { project: id, field: made.createProjectV2Field.projectV2Field.id };
+}
+
+export async function writeLines(lines: CardLine[]): Promise<void> {
+	if (!lines.length) return;
+	const ids = await lineField();
+	for (const { card: item, line } of lines) {
+		const of = "projectId: $project, itemId: $item, fieldId: $field";
+		// GitHub does not take an empty text.
+		if (line)
+			await query(`mutation($project: ID!, $item: ID!, $field: ID!, $text: String!) { updateProjectV2ItemFieldValue(input: { ${of}, value: { text: $text } }) { clientMutationId } }`, { ...ids, item, text: line });
+		else await query(`mutation($project: ID!, $item: ID!, $field: ID!) { clearProjectV2ItemFieldValue(input: { ${of} }) { clientMutationId } }`, { ...ids, item });
+	}
+}
+
+/** A closed ticket is not looked at any more, so its line would stay. */
+async function clearLine(number: number): Promise<void> {
+	const onBoard = card(await placeOnBoard(number));
+	if (onBoard?.line) await writeLines([{ card: onBoard.id, line: "" }]);
 }
 
 const board: Board = {
@@ -352,10 +393,14 @@ export async function newBug(title: string, text: string, label: string, foundIn
 	return number;
 }
 
-export const closeAsDone = (number: number) => gh("issue", "close", String(number), "-R", REPO, "--reason", "completed");
+export async function closeAsDone(number: number): Promise<void> {
+	await clearLine(number);
+	await gh("issue", "close", String(number), "-R", REPO, "--reason", "completed");
+}
 
 export async function closeAsSame(number: number, sameAs: number, profile: string): Promise<void> {
 	const comment = asSaid(profile, `The same as #${sameAs}, everything that was asked is there.`);
+	await clearLine(number);
 	await gh("issue", "close", String(number), "-R", REPO, "--reason", "not planned", "--comment", comment);
 }
 

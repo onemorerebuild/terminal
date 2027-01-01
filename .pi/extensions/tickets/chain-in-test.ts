@@ -87,14 +87,22 @@ function playGitHub(folder: string, args: string[]): string {
 		blockedBy: { nodes: waitsFor.map((other) => ({ number: other, state: isOpen(other) ? "OPEN" : "CLOSED" })) },
 		parent: feature ? { number: feature, blockedBy: { nodes: [] } } : null,
 		subIssues: { totalCount: isFeature ? 1 : 0 },
-		projectItems: { nodes: [{ project: { number: 1 }, fieldValueByName: { name: read(`column-${number}`) } }] },
+		projectItems: { nodes: [{ id: String(number), project: { number: 1 }, fieldValueByName: { name: read(`column-${number}`) }, line: { text: read(`line-${number}`) } }] },
 		comments: { nodes: [] },
 	});
 	const command = args.slice(0, 2).join(" ");
 	if (command === "api user") return NAME;
 	if (command === "api graphql") {
 		const query = args.join("\n");
-		if (query.includes("field(name:")) return JSON.stringify({ data: { organization: { projectV2: { id: "board", field: { id: "status", options: read("columns").split("\n").map((name) => ({ id: name, name })) } } } } });
+		if (query.includes('field(name: "Now")') && query.includes("projectV2(")) return JSON.stringify({ data: { organization: { projectV2: { id: "board", field: { id: "now" } } } } });
+		if (query.includes("ItemFieldValue(")) {
+			const item = query.match(/^item=(.*)$/m)![1];
+			const text = query.match(/^text=(.*)$/m)?.[1] ?? "";
+			write(`line-${item}`, text);
+			fs.appendFileSync(file("lines"), `${item}: ${text}\n`);
+			return JSON.stringify({ data: {} });
+		}
+		if (query.includes('field(name: "Status")')) return JSON.stringify({ data: { organization: { projectV2: { id: "board", field: { id: "status", options: read("columns").split("\n").map((name) => ({ id: name, name })) } } } } });
 		if (query.includes("updateProjectV2ItemPosition")) return JSON.stringify({ data: {} });
 		if (query.includes("items(")) return JSON.stringify({ data: { organization: { projectV2: { items: pageOf(query, open.map(({ number }) => ({ id: String(number), content: { number } }))) } } } });
 		if (query.includes("projectV2(")) return JSON.stringify({ data: { organization: { projectV2: { id: "board" } } } });
@@ -282,6 +290,8 @@ export async function playBoard(folder: string, issues: Played[], columns: Recor
 			write("pr-to-main", JSON.stringify([{ ...request, state: "MERGED", headRefOid: head }, ...before]));
 		},
 		columnOf: (number: number) => read(`column-${number}`),
+		/** Each time a line of the board was written, as `number: line`. */
+		writtenLines: () => read("lines").split("\n").filter(Boolean),
 		closed: () => read("closed").split("\n").filter(Boolean).map(Number),
 		/** What is on a branch of GitHub, the newest first. */
 		onOrigin: (branch: string) => command("git", ["log", "--first-parent", "--format=%s", branch], file("origin")).then((log) => log.split("\n")),

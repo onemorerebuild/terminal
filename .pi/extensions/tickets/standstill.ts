@@ -41,7 +41,7 @@ export type Facts = {
 
 const MINUTE = 60_000;
 
-const runningOf = ({ progressOf, isAlive, chainRuns }: Facts, number: number): Running | undefined => {
+export const runningOf = ({ progressOf, isAlive, chainRuns }: Pick<Facts, "progressOf" | "isAlive" | "chainRuns">, number: number): Running | undefined => {
 	const { running } = progressOf(number);
 	// Any chain can take over a wait for CI, an agent is lost with the one that started it.
 	if (running && (running.step === "CI" ? chainRuns : isAlive(running.pid))) return running;

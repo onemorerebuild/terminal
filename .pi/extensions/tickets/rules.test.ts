@@ -25,6 +25,7 @@ import { logNewPart, messageWithCall, startAfter, type Entry, type Followed } fr
 import { difficultyModels, difficultyNames, featureTemplate, pullRequestTemplate, ticketTemplate, oneHigher } from "./templates.ts";
 import { comeBack, lessonsText, mistakesOf, readPitfalls, unusedRules, wrongLesson } from "./lessons.ts";
 import { noteUnreliable, type Bug } from "./unreliable.ts";
+import { boardLine, changedLines, type CardTicket, type LineFacts } from "./board-line.ts";
 import { standstills, standstillText, toTell, type Facts, type Running, type Seen } from "./standstill.ts";
 
 test("a good text is not refused", () => {
@@ -3033,4 +3034,88 @@ test("the standstill of a ticket that waits for a test that never ends is told o
 	assert.deepEqual(board.told().filter((text) => text.includes("stands still")), [
 		"#1 stands still: CI, 31 minutes, longer than its 30.\nThe last lines of chain.log:\nthe last thing that the chain said",
 	]);
+});
+
+const onBoard = (number: number, status: string, other: Partial<CardTicket> = {}): CardTicket => ({ ...standing(number, status), body: "", card: `card ${number}`, ...other });
+
+const lineFacts = (tickets: CardTicket[], other: Partial<Facts> = {}, progress: Record<number, Progressed> = {}): LineFacts => ({ ...factsOf(tickets, other, progress), tickets });
+
+const linesOnBoard = (facts: LineFacts) => facts.tickets.map((ticket) => boardLine(facts, ticket));
+
+const at = (minute: number) => new Date(minute * MINUTE).toTimeString().slice(0, 5);
+
+test("a ticket that is worked on, one that waits and one that needs the user each get their own line", () => {
+	const tickets = [onBoard(1, "Building"), onBoard(2, "Approved", { blockers: [1] }), onBoard(3, "Refined"), onBoard(4, "Checking"), onBoard(5, "Checking"), onBoard(6, "Next"), onBoard(7, "Next")];
+	const progress = { 1: { running: runs("build", 60) }, 4: { running: runs("CI", 70), ci: {} }, 5: { running: runs("review", 80) } };
+	const queue = { ...queueWith(), given: [6] };
+	assert.deepEqual(linesOnBoard(lineFacts(tickets, { queue, refiningSince: 90 * MINUTE }, progress)), [
+		`Builder works on it since ${at(60)}`,
+		`Waits for #1: Builder works on it since ${at(60)}`,
+		"You: approve it",
+		`CI tests it since ${at(70)}`,
+		`Reviewer works on it since ${at(80)}`,
+		`Refiner works on it since ${at(90)}`,
+		"Waits for the next round of the refiner",
+	]);
+});
+
+test("each thing that the user has to do starts with You", () => {
+	const tickets = [onBoard(1, "Stopped"), onBoard(2, "Stopped"), onBoard(3, "Review", { built: true }), onBoard(4, "Refined", { body: "**Question for you:** which?" }), onBoard(5, "Approved", { difficulty: undefined })];
+	assert.deepEqual(linesOnBoard(lineFacts(tickets, {}, { 1: { question: "Which?" } })), [
+		"You: answer its question",
+		"You: say in the chat how it goes on",
+		"You: merge its pull request",
+		"You: answer its question",
+		"You: it is not built, it has no difficulty, set it with ticket_difficulty",
+	]);
+});
+
+test("a ticket that waits for a ticket that waits for the user names that last one and its reason", () => {
+	const tickets = [onBoard(1, "Approved", { blockers: [2] }), onBoard(2, "Building", { blockers: [3] }), onBoard(3, "Stopped")];
+	const progress = { 3: { question: "Which?" } };
+	assert.equal(linesOnBoard(lineFacts(tickets, {}, progress))[0], "Waits for #3: You: answer its question");
+	// Of two chains the one that the user can do something about.
+	const two = [onBoard(1, "Approved", { blockers: [4, 2] }), onBoard(4, "Building"), onBoard(2, "Backlog")];
+	assert.equal(linesOnBoard(lineFacts(two, {}, { 4: { running: runs("build", 60) } }))[0], "Waits for #2: You: move it to Next");
+});
+
+test("a feature, what waits for it and what is in dev name what holds them", () => {
+	const tickets = [
+		onBoard(10, "Building", { isFeature: true }),
+		onBoard(1, "Refined", { feature: 10 }),
+		onBoard(2, "Approved", { blockers: [10] }),
+		onBoard(3, "Checking", { built: true }),
+		onBoard(4, "Approved", { blockers: [3] }),
+	];
+	assert.deepEqual(linesOnBoard(lineFacts(tickets)), [
+		"Waits for #1: You: approve it",
+		"You: approve it",
+		"Waits for #1: You: approve it",
+		"In dev, waits for its pull request to main",
+		"Waits for a free builder",
+	]);
+	assert.equal(linesOnBoard(lineFacts([...tickets, onBoard(5, "Review", { built: true })]))[3], "Waits for #5: You: merge its pull request");
+});
+
+test("two tickets that wait for each other still get a line", () => {
+	const tickets = [onBoard(1, "Approved", { blockers: [2] }), onBoard(2, "Approved", { blockers: [1] })];
+	assert.equal(linesOnBoard(lineFacts(tickets))[0], "Waits for #2: Waits for a free builder");
+});
+
+test("only a line that changed is written, and what went to Backlog loses its line", () => {
+	const tickets = [onBoard(1, "Refined", { line: "You: approve it" }), onBoard(2, "Refined"), onBoard(3, "Backlog", { line: "You: approve it" }), onBoard(4, "Ideas"), onBoard(5, "Refined", { card: undefined })];
+	assert.deepEqual(changedLines(lineFacts(tickets)), [{ card: "card 2", line: "You: approve it" }, { card: "card 3", line: "" }]);
+});
+
+test("a look writes the lines on the board, and the next one not again", { concurrency: false }, async (context) => {
+	const issues = [played(1), { ...played(2), waitsFor: [1] }];
+	const board = await playBoard(newFolder(context), issues, { 1: "Refined", 2: "Approved" }, STATUSES);
+	await board.look();
+	await board.look();
+	assert.deepEqual(board.writtenLines(), ["1: You: approve it", "2: Waits for #1: You: approve it"]);
+	board.drag(1, "Backlog");
+	await board.look();
+	assert.deepEqual(board.writtenLines().slice(2), ["1: ", "2: Waits for #1: You: move it to Next"]);
+	await board.ask("closeAsDone(2)");
+	assert.deepEqual(board.writtenLines().slice(4), ["2:"]);
 });
