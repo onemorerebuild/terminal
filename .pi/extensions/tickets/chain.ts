@@ -4,7 +4,7 @@ import * as fs from "node:fs";
 import * as path from "node:path";
 import {
 	branchOf, checkAccount, command, git, lock, logOfRun, logs, longCommand, makeWorktree, move, moveFeature, moveRefused, newBug, newTicket, openBugs, openPullRequest, openTickets, progressLog, progressOf, project,
-	pullRequestOf, readTicket, addComment, askApproval, collidesWithMain, root, runAgain, runOf, saveProgress, sessions, take, tell, tidy, tidyFeature, treeOf, trees, waitingTickets, writeBody, writeTicket, type FullTicket,
+	pullRequestOf, readTicket, addComment, askApproval, collidesWithMain, root, runAgain, runOf, saveProgress, sessions, take, tell, tidy, tidyFeature, startStep, treeOf, trees, waitingTickets, writeBody, writeTicket, type FullTicket,
 } from "./github.ts";
 import { changedBy, featureTree, keep, putIn, startOfTicket, takeOut, wrongWork } from "./branches.ts";
 import { deliveryOf, featureText, fill, isSerious, nextJobs, resultWithoutReview, reviewText, ticketOfFinding, type Finding, type Job, type Status, type Ticket } from "./rules.ts";
@@ -90,6 +90,7 @@ async function builder(ticket: FullTicket, { harder, mistakes }: Loop, prompt: s
 	const model = modelsOf({ ...ticket, difficulty }).build;
 	const session = harder ? `${number}-build-2` : `${number}-build`;
 	saveProgress(number, { build: session, question: undefined, problem: undefined });
+	startStep(number, "build");
 	const by = sessions({ build: session });
 	if (harder) {
 		const why = mistakes ? `CI was red ${fromTeam(() => redBeforeNewBuilder(root))} times in a row.` : "Two reviews in a row were not good.";
@@ -184,6 +185,7 @@ async function handOver(number: number, waiting: Waiting): Promise<void> {
 	await move(number, "Checking");
 	await pushForCi(waiting);
 	saveProgress(number, { ci: waiting });
+	startStep(number, "CI");
 }
 
 const bugs = { open: openBugs, make: (title: string, body: string) => newTicket(title, "Bug", body, "Ideas"), write: writeBody };
@@ -232,6 +234,7 @@ async function judge(tree: string, number: number, role: "review" | "feature", m
 	await allCommitted(tree);
 	const session = `${number}-review-${Date.now()}`;
 	saveProgress(number, { review: session, problem: undefined, said: undefined, result: undefined, found: undefined });
+	startStep(number, "review");
 	const reviewer = { ...profileOf("review"), model };
 	const changed = await changedBy(tree, () => agent(tree, number, role, reviewer, prompt, session));
 	if (changed) throw new Problem("the reviewer changed files or commits, so its review does not count");
@@ -298,6 +301,7 @@ async function isTestedByPullRequest(branch: string, commit: string): Promise<bo
 async function isGreen(number: number, loop: Loop, head: string, { waiting, again }: ReturnType<typeof waitFor>): Promise<boolean> {
 	await moveFeature(number, "Checking");
 	await pushForCi(waiting);
+	startStep(number, "CI");
 	if (again) await runAgain(again);
 	let ci = waiting;
 	while (true) {
@@ -518,6 +522,8 @@ async function due(busy: number[]): Promise<Job[]> {
 }
 
 async function run({ number, review, answer }: Job): Promise<void> {
+	// Said at once, so that the work before the agent is not seen as a standstill.
+	if (!answer) startStep(number, review ? "review" : "build");
 	try {
 		const ready = review
 			? await alone(`feature-${number}`, () => deliver(number))
@@ -531,6 +537,9 @@ async function run({ number, review, answer }: Job): Promise<void> {
 		tell("test", ready.message, inIt);
 	} catch (error) {
 		await stop(error, number, review);
+	} finally {
+		// A wait for CI goes on after the job.
+		if (!progressOf(number).ci) saveProgress(number, { running: undefined });
 	}
 }
 

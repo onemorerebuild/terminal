@@ -22,9 +22,10 @@ import { agentArgs, BUILD_PROMPT, readNamedProfile, readProfile, toolProblemIn, 
 import { addAgain, changeQueue, finish, offer, passedOver, put, putRefused, questionAnswered, readQueue, rememberLookedAt, settle, startKeeping, startRound, takeFirst, withTickets, type Moment, type Queue } from "./queue.ts";
 import { keepBusy, oneAtATime, runRound, startAgainOnce } from "./schedule.ts";
 import { logNewPart, messageWithCall, startAfter, type Entry, type Followed } from "./session-log.ts";
-import { agentsAtOnce, difficultyModels, difficultyNames, featureReviewModel, featureTemplate, keeperLimits, logMinutes, logModel, pullRequestTemplate, redBeforeNewBuilder, queueTimes, refineAfterMinutes, sortModel, ticketTemplate, oneHigher } from "./templates.ts";
+import { agentsAtOnce, difficultyModels, difficultyNames, featureReviewModel, featureTemplate, keeperLimits, longestMinutes, logMinutes, logModel, pullRequestTemplate, redBeforeNewBuilder, queueTimes, refineAfterMinutes, sortModel, ticketTemplate, oneHigher } from "./templates.ts";
 import { comeBack, lessonsText, mistakesOf, readPitfalls, unusedRules, wrongLesson } from "./lessons.ts";
 import { noteUnreliable, type Bug } from "./unreliable.ts";
+import { standstills, standstillText, toTell, type Facts, type Running, type Seen } from "./standstill.ts";
 
 test("a good text is not refused", () => {
 	assert.equal(wrongUpdate("Tabs open and close."), undefined);
@@ -1193,11 +1194,13 @@ this profile, with the next ticket that changes it.
 
 Messages wait in a queue. You get the next one when nothing is open between you
 and the user, and it has been quiet for 2 or 3 minutes. Only something that
-stands still for more than 15 minutes comes in between.
+stopped more than 15 minutes ago comes in between, and what stands still comes
+right away.
 
 The refiner works out ideas, the planner sets the order, the builders build, and
-the log is written by itself. You do not repeat what they do, and you do not
-watch them. When a conversation is finished it can be thrown away, because
+the log is written by itself. You do not repeat what they do. What stands still
+is yours until it goes on. Only a choice, or what only the user can do, goes to
+the user. When a conversation is finished it can be thrown away, because
 everything that matters is in the tickets and the log.`;
 
 test("the host is a profile with the text of its ticket, after the part for everyone", () => {
@@ -3360,4 +3363,123 @@ describe("the whole way from approved to main", { concurrency: true }, () => {
 		assert.deepEqual([10, 1, 2].map(board.columnOf), ["Done", "Done", "Done"]);
 		assert.match(await onMain(board, ".pi/extensions/tickets/rules.ts"), bothInToolFiles);
 	});
+});
+
+const standing = (number: number, status: string, other: Partial<Ticket> = {}): Ticket =>
+	({ number, title: "t", status, label: "tools", type: "Feature", author: "us", difficulty: "Normal", hasText: true, blockers: [], ...other });
+
+type Progressed = ReturnType<Facts["progressOf"]>;
+
+function factsOf(tickets: Ticket[], other: Partial<Facts> = {}, progress: Record<number, Progressed> = {}): Facts {
+	return {
+		tickets, waiting: tickets, us: "us", atOnce: 3, progressOf: (number) => progress[number] ?? {}, writtenAt: () => 0, isAlive: (pid) => pid === 1, chainRuns: true,
+		queue: queueWith(), said: [], longestMinutes: { build: 45, review: 30, CI: 30, refine: 45 }, refineAfterMinutes: 15, now: 100 * MINUTE, ...other,
+	};
+}
+
+const runs = (step: Running["step"], minute: number, pid = 1): Running => ({ step, since: minute * MINUTE, pid });
+
+/** Looks twice, a minute after each other, as the window does. */
+function lookTwice(facts: Facts, seen: Seen = {}) {
+	const first = toTell(seen, standstills(facts), facts.now);
+	const second = toTell(first.seen, standstills({ ...facts, now: facts.now + MINUTE }), facts.now + MINUTE);
+	return { tell: [...first.tell, ...second.tell], seen: second.seen };
+}
+
+const told = (facts: Facts) => lookTwice(facts).tell.map(({ tickets, step, why }) => `${tickets.join(",")} ${step} ${why}`);
+
+test("an approved ticket that waits for nothing, with nothing running, is told", () => {
+	assert.deepEqual(told(factsOf([standing(1, "Approved")])), ["1 build nothing runs"]);
+	assert.deepEqual(told(factsOf([standing(1, "Approved", { blockers: [2] })])), []);
+	// Between two looks the chain can still start it.
+	assert.deepEqual(toTell({}, standstills(factsOf([standing(1, "Approved")])), 0).tell, []);
+	const busy = { 2: { running: runs("build", 99) } };
+	assert.deepEqual(told(factsOf([standing(1, "Approved"), standing(2, "Building")], { atOnce: 1 }, busy)), []);
+});
+
+test("what was left halfway is told, with the step that it was in", () => {
+	const dead = { 1: { running: runs("review", 99, 2) }, 2: { running: runs("CI", 99, 2), ci: {} } };
+	const tickets = [standing(1, "Checking"), standing(2, "Checking"), standing(3, "Checking", { built: true })];
+	assert.deepEqual(told(factsOf(tickets, {}, dead)), ["1 review nothing runs"]);
+	assert.deepEqual(told(factsOf(tickets, { chainRuns: false }, dead)), ["1 review nothing runs", "2 CI nothing runs"]);
+});
+
+test("a wait for CI over its longest time is told, also when the process is alive", () => {
+	const feature = standing(9, "Checking", { isFeature: true });
+	const facts = factsOf([feature], {}, { 9: { running: runs("CI", 69) } });
+	const { tell } = toTell({}, standstills(facts), facts.now);
+	assert.deepEqual(tell.map(({ tickets, step, why }) => [tickets, step, why]), [[[9], "CI", "over time"]]);
+	const text = standstillText(tell[0], facts, { name: "chain.log", lines: "waiting" });
+	assert.equal(text, "#9 stands still: CI, 31 minutes, longer than its 30.\nThe last lines of chain.log:\nwaiting");
+});
+
+test("a step within its time is not told", () => {
+	const progress = { 1: { running: runs("build", 60) }, 2: { running: runs("CI", 75), ci: {} } };
+	const at = (minute: number) => told(factsOf([standing(1, "Building"), standing(2, "Checking")], { now: minute * MINUTE }, progress));
+	// With the second look, the CI wait is exactly at its 30 minutes, and the build within its 45.
+	assert.deepEqual(at(104), []);
+	assert.deepEqual(at(106), ["1 build over time", "2 CI over time"]);
+});
+
+test("a refiner over its time, and a Next that nobody refines, are told", () => {
+	const next = [standing(4, "Next")];
+	assert.deepEqual(told(factsOf(next, { refiningSince: 50 * MINUTE })), ["4 refine over time"]);
+	assert.deepEqual(told(factsOf(next)), ["4 refine nothing runs"]);
+	assert.deepEqual(told(factsOf(next, { queue: { ...queueWith(), addedAt: 90 * MINUTE } })), []);
+});
+
+test("what waits for the user is told when the user was not", () => {
+	const tickets = [standing(1, "Refined"), standing(2, "Review"), standing(3, "Stopped")];
+	assert.deepEqual(told(factsOf(tickets)), ["1 approve not told", "2 merge not told", "3 answer not told"]);
+	const queue = queueWith(["approve", "read", 0, [1]]);
+	const said = [{ at: new Date(50 * MINUTE).toISOString(), kind: "test", tickets: [2] }, { at: new Date(50 * MINUTE).toISOString(), kind: "stopped", tickets: [3] }];
+	assert.deepEqual(told(factsOf(tickets, { queue, said })), []);
+	// It stopped again after what the user heard.
+	assert.deepEqual(told(factsOf(tickets, { queue, said, writtenAt: (number) => (number === 3 ? 60 * MINUTE : 0) })), ["3 answer not told"]);
+});
+
+test("the same standstill is told once, also after a restart", (context) => {
+	const facts = factsOf([standing(1, "Approved")]);
+	const file = path.join(newFolder(context), "standstills.json");
+	const first = lookTwice(facts);
+	assert.equal(first.tell.length, 1);
+	fs.writeFileSync(file, JSON.stringify(first.seen));
+	assert.deepEqual(lookTwice(facts, JSON.parse(fs.readFileSync(file, "utf8"))).tell, []);
+});
+
+test("a standstill reaches the host while another message is open, which stays open", () => {
+	const queue = queueWith(["stopped", "one", 0], ["approve", "two", 0]);
+	offer(queue, moment(5));
+	put(queue, { kind: "standstill", text: "still", tickets: [1] }, 6 * MINUTE);
+	assert.equal(offer(queue, moment(6, { idle: false }))?.text, "still");
+	assert.equal(queue.open?.text, "one");
+	assert.equal(offer(queue, moment(7)), undefined);
+	assert.deepEqual(queue.items.map(({ text }) => text), ["two"]);
+});
+
+test("the longest time of each step is a setting", () => {
+	assert.deepEqual(longestMinutes(path.resolve(import.meta.dirname, "../../..")), { build: 45, review: 30, CI: 30, refine: 45 });
+});
+
+test("the standstill of a feature that waits for a test that never starts is told once, also in a new process", async (context) => {
+	const issues = [{ number: 10, title: "feature", body: played(10).body, isFeature: true }, { ...played(1), feature: 10 }];
+	// Before the folder is made, so that the chain stops before the folder is removed.
+	let stopChain = async (): Promise<unknown> => undefined;
+	context.after(() => stopChain());
+	const board = await playBoard(newFolder(context), issues, { 10: "Building", 1: "Approved" }, STATUSES, { "mergeable-10": ["CONFLICTING"], "ci-10": ["never"] });
+	const running = () => JSON.parse(board.logged("10.json") || "{}").running;
+	stopChain = await board.runUntil(() => running()?.step === "CI");
+	await board.look();
+	const early = board.told().filter((text) => text.includes("stands still"));
+	// Instead of waiting half an hour.
+	board.log("10.json", JSON.stringify({ ...JSON.parse(board.logged("10.json")), running: { ...running(), since: Date.now() - 31 * MINUTE } }));
+	board.log("chain.log", "the last thing that the chain said\n");
+	await board.look();
+	await board.look();
+	// It did not go on, so the wait is real.
+	assert.equal(board.columnOf(10), "Checking");
+	assert.deepEqual(early, []);
+	assert.deepEqual(board.told().filter((text) => text.includes("stands still")), [
+		"#10 stands still: CI, 31 minutes, longer than its 30.\nThe last lines of chain.log:\nthe last thing that the chain said",
+	]);
 });

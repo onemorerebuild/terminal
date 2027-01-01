@@ -11,6 +11,7 @@ import type { Loop } from "./loop.ts";
 import { eventOfCi, type Run, type Waiting } from "./ci.ts";
 import type { Written } from "./comments.ts";
 import type { Bug } from "./unreliable.ts";
+import type { Running, TimedStep } from "./standstill.ts";
 
 /** The only place that says who the agents are on GitHub. */
 export const project = {
@@ -40,6 +41,10 @@ export const sortLock = path.join(logs, "sorting");
 export const lock = path.join(logs, "building");
 /** Holds the process that is moving a ticket. */
 const boardLock = path.join(logs, "moving");
+/** Holds the process that looks for what stands still. */
+export const watchLock = path.join(logs, "watching");
+/** What the user said about each message, written when it is finished. */
+export const saidLog = path.join(logs, "queue.log");
 
 export const tell = (kind: News["kind"], text: string, tickets: number[] = [], comment?: string) => fs.appendFileSync(signal, `${JSON.stringify({ kind, text, tickets, comment })}\n`);
 
@@ -474,12 +479,14 @@ export async function writeTicket(number: number, body: string, label: string, d
 	await move(number, "Refined");
 }
 
-export type Progress = { told?: string[]; branch?: string; build?: string; review?: string; built?: boolean; problem?: string; last?: string; said?: string; result?: Filled[]; found?: Finding[]; question?: string; loop?: Loop; ci?: Waiting; deliver?: boolean; holds?: number[]; delivery?: Delivery; refused?: Refused };
+export type Progress = { told?: string[]; branch?: string; build?: string; review?: string; built?: boolean; problem?: string; last?: string; said?: string; result?: Filled[]; found?: Finding[]; question?: string; loop?: Loop; ci?: Waiting; deliver?: boolean; holds?: number[]; delivery?: Delivery; refused?: Refused; running?: Running };
 
 export const progressOf = (number: number): Progress => {
 	const file = path.join(logs, `${number}.json`);
 	return fs.existsSync(file) ? JSON.parse(fs.readFileSync(file, "utf8")) : {};
 };
+
+export const startStep = (number: number, step: TimedStep) => saveProgress(number, { running: { step, since: Date.now(), pid: process.pid } });
 
 export const sessions = ({ build, review }: Progress) => [build, review].filter(Boolean).map((name) => `\`${name}\``).join(" and ");
 

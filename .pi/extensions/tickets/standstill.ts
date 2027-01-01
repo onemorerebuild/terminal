@@ -1,0 +1,148 @@
+// What stands still: a step over its longest time, work that nothing runs for, and what the user was not told.
+import type { Queue } from "./queue.ts";
+import { nextJobs, type Ticket, type WaitingKind } from "./rules.ts";
+
+export type TimedStep = "build" | "review" | "CI" | "refine";
+export type Running = { step: TimedStep; since: number; pid: number };
+type Waits = "approve" | "merge" | "answer";
+
+export type Standstill = {
+	/** The same standstill has the same key. */
+	key: string;
+	tickets: number[];
+	step: TimedStep | Waits;
+	why: "over time" | "nothing runs" | "not told";
+	/** Without it, it stands still since it was first seen. */
+	since?: number;
+};
+
+/** A message to the user, as the queue wrote it down when it was finished. */
+export type Said = { at: string; kind: string; tickets: number[] };
+
+export type Facts = {
+	tickets: Ticket[];
+	/** In the order of the board. */
+	waiting: Ticket[];
+	us: string;
+	atOnce: number;
+	progressOf: (number: number) => { running?: Running; ci?: unknown };
+	/** When something was last written about the ticket, 0 when never. */
+	writtenAt: (number: number) => number;
+	isAlive: (pid: number) => boolean;
+	chainRuns: boolean;
+	/** Since when the refiner runs. */
+	refiningSince?: number;
+	queue: Queue;
+	said: Said[];
+	longestMinutes: Record<TimedStep, number>;
+	refineAfterMinutes: number;
+	now: number;
+};
+
+const MINUTE = 60_000;
+
+const runningOf = ({ progressOf, isAlive, chainRuns }: Facts, number: number): Running | undefined => {
+	const { running } = progressOf(number);
+	// Any chain can take over a wait for CI, an agent is lost with the one that started it.
+	if (running && (running.step === "CI" ? chainRuns : isAlive(running.pid))) return running;
+};
+
+const isOver = ({ longestMinutes, now }: Facts, step: TimedStep, since: number) => now - since > longestMinutes[step] * MINUTE;
+
+const inColumn = ({ tickets }: Facts, column: string) => tickets.filter(({ status }) => status === column);
+
+function overTime(facts: Facts): Standstill[] {
+	const found: Standstill[] = facts.tickets.flatMap(({ number }) => {
+		const running = runningOf(facts, number);
+		if (!running || !isOver(facts, running.step, running.since)) return [];
+		return [{ key: `${number} ${running.step} ${running.since}`, tickets: [number], step: running.step, why: "over time" as const, since: running.since }];
+	});
+	const since = facts.refiningSince;
+	if (since !== undefined && isOver(facts, "refine", since))
+		found.push({ key: `refine ${since}`, tickets: inColumn(facts, "Next").map(({ number }) => number), step: "refine", why: "over time", since });
+	return found;
+}
+
+function notStarted(facts: Facts): Standstill[] {
+	const { tickets, waiting, us, atOnce, progressOf } = facts;
+	const running = tickets.map(({ number }) => ({ number, step: runningOf(facts, number)?.step }));
+	// A wait for CI takes no place of an agent.
+	const busy = running.filter(({ step }) => step && step !== "CI").map(({ number }) => number);
+	const due = nextJobs(waiting, tickets, us, busy, atOnce).map(({ number, review }) => ({ number, step: review ? ("review" as const) : ("build" as const) }));
+	const halfway = tickets
+		.filter(({ status, built, isFeature }) => (status === "Checking" && !built) || (status === "Building" && !isFeature))
+		.map(({ number, status }) => {
+			const { running, ci } = progressOf(number);
+			const guessed: TimedStep = status === "Building" ? "build" : ci ? "CI" : "review";
+			return { number, step: running?.step ?? guessed };
+		});
+	const all = new Map([...due, ...halfway].map((one) => [one.number, one.step]));
+	return [...all]
+		.filter(([number]) => !runningOf(facts, number))
+		.map(([number, step]) => ({ key: `${number} nothing ${step}`, tickets: [number], step, why: "nothing runs", since: progressOf(number).running?.since }));
+}
+
+function notRefined(facts: Facts): Standstill[] {
+	const next = inColumn(facts, "Next").map(({ number }) => number);
+	const isDue = facts.now - facts.queue.addedAt >= facts.refineAfterMinutes * MINUTE;
+	if (!next.length || !isDue || facts.refiningSince !== undefined) return [];
+	return [{ key: "nothing refine", tickets: next, step: "refine", why: "nothing runs" }];
+}
+
+const FOR_THE_USER: Record<string, { step: Waits; kinds: WaitingKind[] }> = {
+	Refined: { step: "approve", kinds: ["approve", "refining", "question"] },
+	Review: { step: "merge", kinds: ["test"] },
+	Stopped: { step: "answer", kinds: ["stopped", "question"] },
+};
+
+function isTold({ queue, said, writtenAt }: Facts, number: number, kinds: string[]): boolean {
+	const about = ({ kind, tickets }: Pick<Said, "kind" | "tickets">) => kinds.includes(kind) && tickets.includes(number);
+	// What was said before the last change was about something else.
+	const saidSince = said.some((one) => about(one) && Date.parse(one.at) >= writtenAt(number));
+	return saidSince || queue.items.some(about) || (!!queue.open && about(queue.open));
+}
+
+function notTold(facts: Facts): Standstill[] {
+	// A feature has no message of its own when only a part of it is delivered.
+	const isInItsTickets = ({ number, status }: Ticket) => status === "Review" && facts.tickets.some((other) => other.feature === number && other.status === "Review");
+	return facts.tickets.flatMap((ticket) => {
+		const { number, status } = ticket;
+		const waits = FOR_THE_USER[status];
+		// The refiner tells what is Refined only at the end of its round.
+		const isStillComing = status === "Refined" && facts.refiningSince !== undefined;
+		if (!waits || isStillComing || isInItsTickets(ticket) || runningOf(facts, number) || isTold(facts, number, waits.kinds)) return [];
+		return [{ key: `${number} ${status}`, tickets: [number], step: waits.step, why: "not told" as const }];
+	});
+}
+
+export const standstills = (facts: Facts): Standstill[] => [...overTime(facts), ...notStarted(facts), ...notRefined(facts), ...notTold(facts)];
+
+/** What was seen at the last look, by the key of the standstill. */
+export type Seen = Record<string, { first: number; told?: boolean }>;
+
+// A little less than the minute between two looks. Two windows can look right after each other.
+const SECOND_LOOK = 45_000;
+
+/** Each standstill is told once. Between two steps nothing runs for a moment, so only a step over time is told at the first look. */
+export function toTell(seen: Seen, found: Standstill[], now: number): { tell: Standstill[]; seen: Seen } {
+	const next: Seen = {};
+	const tell: Standstill[] = [];
+	for (const one of found) {
+		const before = seen[one.key] ?? { first: now };
+		const isDue = !before.told && (one.why === "over time" || now - before.first >= SECOND_LOOK);
+		if (isDue) tell.push({ ...one, since: one.since ?? before.first });
+		next[one.key] = isDue ? { ...before, told: true } : before;
+	}
+	return { tell, seen: next };
+}
+
+export function standstillText({ tickets, step, why, since }: Standstill, { longestMinutes, now }: Pick<Facts, "longestMinutes" | "now">, log: { name: string; lines: string }): string {
+	const who = tickets.length ? tickets.map((number) => `#${number}`).join(", ") : "The refiner";
+	const because = {
+		"over time": `longer than its ${longestMinutes[step as TimedStep]}`,
+		"nothing runs": "and nothing runs for it",
+		"not told": "and the user was not told",
+	}[why];
+	const head = `${who} stands still: ${step}, ${Math.floor((now - since!) / MINUTE)} minutes, ${because}.`;
+	return log.lines ? `${head}\nThe last lines of ${log.name}:\n${log.lines}` : `${head}\n${log.name} is empty.`;
+}

@@ -5,7 +5,7 @@ import * as path from "node:path";
 import { StringEnum } from "@earendil-works/pi-ai";
 import { SessionManager, type ExtensionAPI, type ExtensionContext, type ExtensionCommandContext } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
-import { checkAccount, closeAsSame, commentsFile, git, giveEyes, isAlive, isTaken, keepLock, lock, logs, move, newBug, newTicket, nextMilestone, openTickets, placeInColumn, progressLog, progressOf, project, putUnder, queueFile, readTicket, refineLock, root, say, sendBack, setDifficulty, setWaits, signal, sortLock, tell, tidy, trees, waitingTickets, writeTicket, writeBody, writtenSince, moveFeature, moveRefused, addComment, saveProgress, sessions } from "./github.ts";
+import { checkAccount, closeAsSame, commentsFile, git, giveEyes, isAlive, isTaken, keepLock, lock, logs, move, newBug, newTicket, nextMilestone, openTickets, placeInColumn, progressLog, progressOf, project, putUnder, queueFile, readTicket, refineLock, root, saidLog, say, sendBack, setDifficulty, setWaits, signal, sortLock, tell, tidy, trees, waitingTickets, writeTicket, writeBody, writtenSince, moveFeature, moveRefused, addComment, saveProgress, sessions } from "./github.ts";
 import { addFindings, addLine, addProposal, closedQuestions, decisions, giveAtStart, gitStatus, LINE_KINDS, linesOf, openQuestions, readLog, showLines } from "./progress.ts";
 import { addAgain, changeQueue, finish, listQueue, offer, put, putRefused, questionAnswered, readQueue, rememberLookedAt, settle, startKeeping, startRound, takeFirst, withTickets, type Item } from "./queue.ts";
 import { approvedFeatures, commentsText, explain, fill, FOR_LATER, hasQuestion, isAnswered, LABELS, line, list, type News, outsiderNote, PLACES_TO_PROPOSE, proposalText, readNews, refused, STATUSES, toApprove, hasWorkForChain, toRefine, wrongBack, wrongClose, wrongDelivery, wrongFound, wrongKeptText, wrongNew, wrongOrder, wrongParts, wrongPlace, wrongReply, wrongToKeep, wrongText, wrongToPlan, wrongToRewrite, wrongUpdate, wrongWaits, WEIGHTS, findingsText, isSerious, wrongResult, withAnswer, wrongAnswer } from "./rules.ts";
@@ -21,7 +21,6 @@ import { type Entry, messagesOf, messageWithCall } from "./session-log.ts";
 import { difficultyNames, featureTemplate, keeperLimits, lessonLimits, pullRequestTemplate, queueTimes, refineAfterMinutes, ticketTemplate } from "./templates.ts";
 
 const LOOK_AT_BOARD = 60_000;
-const saidLog = path.join(logs, "queue.log");
 
 const answer = (text: string) => ({ content: [{ type: "text" as const, text }], details: {} });
 
@@ -34,7 +33,7 @@ function refuse(reason: string | undefined): void {
 }
 
 /** Starts a script that goes on without this window of pi. */
-function start(script: "chain" | "refine" | "talk" | "keep" | "keep-log", args: (string | number | boolean)[] = [], stdin: "ignore" | "pipe" = "ignore"): ChildProcess {
+function start(script: "chain" | "refine" | "talk" | "keep" | "keep-log" | "watch", args: (string | number | boolean)[] = [], stdin: "ignore" | "pipe" = "ignore"): ChildProcess {
 	fs.mkdirSync(logs, { recursive: true });
 	const log = fs.openSync(path.join(logs, `${script}.log`), "a");
 	const file = path.join(import.meta.dirname, `${script}.ts`);
@@ -514,7 +513,9 @@ function deliverTool(pi: ExtensionAPI): void {
 }
 
 const toTell = (item: Item) =>
-	`From the queue, ${item.id}: ${withTickets(item)}\nThis is the only thing now. When it is finished, or has to wait, say so with ticket_finish.`;
+	item.kind === "standstill"
+		? withTickets(item)
+		: `From the queue, ${item.id}: ${withTickets(item)}\nThis is the only thing now. When it is finished, or has to wait, say so with ticket_finish.`;
 
 function queueTools(pi: ExtensionAPI): void {
 	pi.registerTool({
@@ -685,10 +686,17 @@ function messages(pi: ExtensionAPI, reloadIfNewer: (ctx: ExtensionContext) => Pr
 		const lookAtBoard = tellProblem(() => look().finally(offerNext).then(moveRefused));
 		const lookAtComments = tellProblem(lookForComments);
 		const lookAtTools = tellProblem(() => reloadIfNewer(ctx));
+		const watch = tellProblem(
+			() =>
+				new Promise((done, failed) => {
+					start("watch").on("exit", (code) => (code ? failed(new Error("The look for what stands still failed, see watch.log.")) : done()));
+				}),
+		);
 		const lookAgain = () => {
 			lookAtTools();
 			lookAtBoard();
 			lookAtComments();
+			watch();
 		};
 		watcher = fs.watch(logs, (_kind, name) => {
 			if (name === path.basename(signal)) passOn(takeNews());

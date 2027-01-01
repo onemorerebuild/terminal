@@ -128,6 +128,8 @@ function playGitHub(folder: string, args: string[]): string {
 		}
 		write("step", `waits for CI at the ${event} of ${branch}`);
 		fs.appendFileSync(file("runs"), `${event} ${branch}\n`);
+		// A test that never ends.
+		if (read(`run-${commit}`) === "never") return "[]";
 		return JSON.stringify([{ databaseId: 1, status: "completed", conclusion: read(`run-${commit}`), attempt: 1 }]);
 	}
 	if (command === "run view") return "test\tcargo\t2026-01-01T00:00:00Z error: could not compile `core`";
@@ -232,7 +234,29 @@ export async function playBoard(folder: string, issues: Played[], columns: Recor
 	// Node starts for every call of `gh` and every check of a commit, without the cache that doubles the time.
 	const env = { ...process.env, HOME: home, PATH: `${bin}:${process.env.PATH}`, NODE_COMPILE_CACHE: file("compiled") };
 
+	const scripted = (script: string) => spawn("node", [path.join(repo, ".pi/extensions/tickets", script)], { env });
+
 	return {
+		/** A script leaves what it knows here: `building`, `chain.log` or the progress of a ticket, `1.json`. */
+		logged: (name: string) => (fs.existsSync(path.join(logs, name)) ? fs.readFileSync(path.join(logs, name), "utf8") : ""),
+		log: (name: string, text: string) => fs.writeFileSync(path.join(logs, name), text),
+		/** Runs the chain until `isThere`, for a wait that does not end. Gives how to stop it. */
+		async runUntil(isThere: () => boolean): Promise<() => Promise<unknown>> {
+			const chain = scripted("chain.ts");
+			let said = "";
+			for (const stream of [chain.stdout, chain.stderr]) stream.on("data", (text) => (said += text));
+			const ended = new Promise((done) => chain.on("exit", done));
+			while (!isThere()) {
+				if (chain.exitCode !== null || Date.now() >= until) {
+					chain.kill();
+					throw new Error(`The chain did not get there, at: ${read("step")}\n${said}`);
+				}
+				await new Promise((done) => setTimeout(done, 20));
+			}
+			return () => (chain.kill(), ended);
+		},
+		/** One look for what stands still. */
+		look: () => new Promise((done, failed) => scripted("watch.ts").on("exit", (code) => (code ? failed(new Error(`watch.ts stopped with ${code}`)) : done(code)))),
 		/** Calls `github.ts` on this board, and gives what it gives. */
 		async ask(call: string): Promise<any> {
 			const github = JSON.stringify(path.join(repo, ".pi/extensions/tickets/github.ts"));
@@ -268,7 +292,7 @@ export async function playBoard(folder: string, issues: Played[], columns: Recor
 		builds: (number: number) => command("git", ["log", "--all", "--format=%s", `--grep=^Ticket ${number}: more work`], repo).then((log) => log.split("\n").filter(Boolean).length),
 		/** Runs the chain until nothing is left for it. After that it only waits for a merge. */
 		async run(): Promise<string> {
-			const chain = spawn("node", [path.join(repo, ".pi/extensions/tickets/chain.ts")], { env });
+			const chain = scripted("chain.ts");
 			let said = "";
 			for (const stream of [chain.stdout, chain.stderr]) stream.on("data", (text) => (said += text));
 			const ended = new Promise((done) => chain.on("exit", done));

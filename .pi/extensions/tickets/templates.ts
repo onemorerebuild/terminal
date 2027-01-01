@@ -1,6 +1,7 @@
 import * as fs from "node:fs";
 import * as path from "node:path";
 import type { KeeperLimits } from "./queue.ts";
+import type { TimedStep } from "./standstill.ts";
 import { readTemplate, type Template } from "./rules.ts";
 
 const read = (name: string) => readTemplate(fs.readFileSync(path.join(import.meta.dirname, "templates", `${name}.md`), "utf8"));
@@ -39,6 +40,9 @@ export const agentsAtOnce = (root: string): number => settings(root).agents_at_o
 export const redBeforeNewBuilder = (root: string): number => settings(root).red_before_new_builder;
 
 export const stepProfile = (root: string, step: string): string | undefined => settings(root).steps?.[step];
+
+/** When a step stands still. */
+export const longestMinutes = (root: string): Record<TimedStep, number> => settings(root).longest_minutes;
 
 /** How long nothing is added to Next before a round of refining starts. */
 export const refineAfterMinutes = (root: string): number => settings(root).refine_after_minutes;
