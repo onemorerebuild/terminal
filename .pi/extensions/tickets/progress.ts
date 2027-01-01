@@ -105,6 +105,8 @@ export const openQuestions = (lines: NumberedLine[]) => lines.filter((line) => l
 /** The questions that are closed, and the lines that closed them. */
 export const closedQuestions = (lines: NumberedLine[]) => lines.filter((line) => line.closedBy !== undefined || line.closes !== undefined);
 
+export const decisions = (lines: NumberedLine[]) => lines.filter((line) => line.kind === "decided");
+
 export const linesOf = (lines: NumberedLine[], ticket: number) => lines.filter((line) => line.ticket === ticket);
 
 export function showLines(lines: NumberedLine[]): string {

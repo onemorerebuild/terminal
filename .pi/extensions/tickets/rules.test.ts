@@ -16,7 +16,7 @@ import { startHost } from "./host.ts";
 import { isNewComment, kindIn, newsForHost, readComments, refineComments, rewrite, sortComments, takeComments, toRefineFor, toSort, whoAnswers, type CommentKind, type Taken, type Written } from "./comments.ts";
 import { buildAndReview, builderPrompt, buildUntilRight, featureReviewPrompt, newLoop, reviewPrompt, unreliableTests, useAnswer, waitFor, type Loop } from "./loop.ts";
 import { answerOf, mistakesIn, testsIn, type Answer, type RedAnswer, type Waiting } from "./ci.ts";
-import { addFindings, addLine, addProposal, addScriptLine, closedQuestions, giveAtStart, gitStatus, linesOf, openQuestions, readLog, showLines, type Draft, type Source } from "./progress.ts";
+import { addFindings, addLine, addProposal, addScriptLine, closedQuestions, decisions, giveAtStart, gitStatus, linesOf, openQuestions, readLog, showLines, type Draft, type Source } from "./progress.ts";
 import { agentArgs, BUILD_PROMPT, readNamedProfile, readProfile, toolProblemIn, withSkills, wrongTools } from "./profiles.ts";
 import { addAgain, changeQueue, finish, offer, passedOver, put, putRefused, questionAnswered, readQueue, rememberLookedAt, settle, startKeeping, startRound, takeFirst, withTickets, type Moment, type Queue } from "./queue.ts";
 import { keepBusy, oneAtATime, runRound, startAgainOnce } from "./schedule.ts";
@@ -1636,6 +1636,15 @@ test("a closed question is not open any more, and both lines stay", (context) =>
 	assert.deepEqual(closedQuestions(readLog(log)).map((line) => line.words), ["Tabs?", "Tabs"]);
 	assert.equal(readLog(log).length, 2);
 	assert.throws(() => addLine(log, { ...draft, closes: 1 }, source), /not an open question/);
+});
+
+test("what was decided is found without the number of its ticket, the newest last", (context) => {
+	const log = newLog(context);
+	addLine(log, { ...draft, kind: "question", words: "Tabs?" }, source);
+	addLine(log, { ...draft, ticket: 2, kind: "decided", words: "Splits wait", approved_in: 2 }, { ...source, approvedStatus: "Done" });
+	for (const kind of ["chosen", "found"]) addLine(log, { ...draft, kind }, source);
+	addLine(log, { ...draft, kind: "decided", words: "Tabs", quote: "Use tabs", closes: 1 }, source);
+	assert.deepEqual(decisions(readLog(log)).map(({ ticket, words }) => [ticket, words]), [[2, "Splits wait"], [1, "Tabs"]]);
 });
 
 test("everything about one ticket has only the lines of that ticket", (context) => {

@@ -6,7 +6,7 @@ import { StringEnum } from "@earendil-works/pi-ai";
 import { SessionManager, type ExtensionAPI, type ExtensionContext, type ExtensionCommandContext } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
 import { checkAccount, closeAsSame, commentsFile, git, giveEyes, isAlive, isTaken, keepLock, lock, logs, move, newBug, newTicket, nextMilestone, openTickets, placeInColumn, progressLog, progressOf, project, putUnder, queueFile, readTicket, refineLock, root, say, sendBack, setDifficulty, setWaits, signal, sortLock, tell, tidy, trees, waitingTickets, writeTicket, writeBody, writtenSince, moveFeature, moveRefused, addComment, saveProgress, sessions } from "./github.ts";
-import { addFindings, addLine, addProposal, closedQuestions, giveAtStart, gitStatus, LINE_KINDS, linesOf, openQuestions, readLog, showLines } from "./progress.ts";
+import { addFindings, addLine, addProposal, closedQuestions, decisions, giveAtStart, gitStatus, LINE_KINDS, linesOf, openQuestions, readLog, showLines } from "./progress.ts";
 import { addAgain, changeQueue, finish, listQueue, offer, put, putRefused, questionAnswered, readQueue, rememberLookedAt, settle, startKeeping, startRound, takeFirst, withTickets, type Item } from "./queue.ts";
 import { approvedFeatures, commentsText, explain, fill, FOR_LATER, hasQuestion, isAnswered, LABELS, line, list, type News, outsiderNote, PLACES_TO_PROPOSE, proposalText, readNews, refused, STATUSES, toApprove, hasWorkForChain, toRefine, wrongBack, wrongClose, wrongDelivery, wrongFound, wrongKeptText, wrongNew, wrongOrder, wrongParts, wrongPlace, wrongReply, wrongToKeep, wrongText, wrongToPlan, wrongToRewrite, wrongUpdate, wrongWaits, WEIGHTS, findingsText, isSerious, wrongResult, withAnswer, wrongAnswer } from "./rules.ts";
 import { built, goesOn, wrongComment } from "./steps.ts";
@@ -59,6 +59,8 @@ function followSession(pi: ExtensionAPI): void {
 	pi.on("session_shutdown", async () => void follower?.stdin!.end());
 }
 
+const LOG_LINES = { open: openQuestions, closed: closedQuestions, decided: decisions };
+
 function logTools(pi: ExtensionAPI): void {
 	pi.registerTool({
 		name: "ticket_log",
@@ -82,11 +84,11 @@ function logTools(pi: ExtensionAPI): void {
 	pi.registerTool({
 		name: "ticket_log_read",
 		label: "Read the progress log",
-		description: "Ask the progress log. ask is open for the questions that are still open, closed for the questions that are closed and what closed them, or ticket for everything about the ticket with the number ticket: its status, its text and its lines.",
-		promptSnippet: "See what is open, closed, or everything about one ticket",
-		parameters: Type.Object({ ask: StringEnum(["open", "closed", "ticket"] as const), ticket: Type.Optional(Type.Integer()) }),
+		description: "Ask the progress log. ask is open for the questions that are still open, closed for the questions that are closed and what closed them, decided for what was decided in all tickets with the newest last, or ticket for everything about the ticket with the number ticket: its status, its text and its lines.",
+		promptSnippet: "See what is open, closed, decided, or everything about one ticket",
+		parameters: Type.Object({ ask: StringEnum(["open", "closed", "decided", "ticket"] as const), ticket: Type.Optional(Type.Integer()) }),
 		async execute(_id, { ask, ticket: number }) {
-			if (ask !== "ticket") return answer(showLines((ask === "open" ? openQuestions : closedQuestions)(readLog(progressLog))));
+			if (ask !== "ticket") return answer(showLines(LOG_LINES[ask](readLog(progressLog))));
 			if (number === undefined) throw new Error("Give the number of the ticket.");
 			const ticket = await readTicket(number);
 			const status = `Board: ${ticket.status}. Git: ${await gitStatus(root, number)}`;
