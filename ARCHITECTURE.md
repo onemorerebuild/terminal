@@ -73,4 +73,6 @@ The git hook of devenv refuses a commit that `cargo fmt` or `clippy` finds wrong
 
 A second hook, `.pi/extensions/tickets/commit-hook.ts`, refuses a new commit with a wrong name, without our signature, or with the path of a home folder. The rules are in `rules.ts`. `install-commit-check.sh` puts it in the config of git, not in the hooks folder: an older worktree can not put an old hook over it.
 
+When every file that a branch changed since it left `main` is in `.pi/` or is a document, CI only tests the ticket tools, without Nix. A document is a `*.md` file or `LICENSE`, but not `docs/settings.md`: a test of Rust reads it. A branch that ends in `-start` is always tested in full.
+
 CI takes its caches of Nix and Cargo from `main`: after each merge the workflow Test fills them there, without running the tests. Branches only read them.
