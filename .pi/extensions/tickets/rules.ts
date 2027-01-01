@@ -441,13 +441,16 @@ const together = ({ parts }: Template, texts: Filled[][]): Filled[] =>
 		return { part: name, text: said.join(isList ? "\n" : "\n\n") || "None" };
 	});
 
-type Going = Pick<Ticket, "number" | "title"> & { result: Filled[] };
+type Going = Pick<Ticket, "number" | "title" | "bringsMain"> & { result: Filled[] };
 
 /** The pull request of what goes from dev to main. */
 export const toMainTitle = (tickets: Pick<Ticket, "title">[]) => `To main: ${tickets.length === 1 ? tickets[0].title : `${tickets.length} tickets`}`;
 
+/** GitHub closes at the merge what has its closing word, and a ticket that still brings `main` into `dev` is not finished. */
+const goingLine = ({ number, title, bringsMain }: Going) => `- ${bringsMain ? "" : "Closes "}#${number}: ${title}`;
+
 export const toMainText = (template: Template, tickets: Going[]) =>
-	fill(template, [...together(template, tickets.map(({ result }) => result)), { part: "Tickets", text: tickets.map(({ number, title }) => `- #${number}: ${title}`).join("\n") }]);
+	fill(template, [...together(template, tickets.map(({ result }) => result)), { part: "Tickets", text: tickets.map(goingLine).join("\n") }]);
 
 type Placed = Pick<Ticket, "number" | "blockers" | "feature" | "isFeature">;
 

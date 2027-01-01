@@ -45,7 +45,7 @@ const save = (pullRequest: OpenPullRequest) => fs.writeFileSync(pullRequestFile,
 const ticketsIn = (commit: string) => inDevWhere((inDev) => isIn(inDev, commit));
 
 async function textFor(numbers: number[]): Promise<{ title: string; body: string }> {
-	const tickets = await Promise.all(numbers.map(async (number) => ({ number, title: (await readTicket(number)).title, result: progressOf(number).result! })));
+	const tickets = await Promise.all(numbers.map(async (number) => ({ number, title: (await readTicket(number)).title, result: progressOf(number).result!, bringsMain: isBringingMain(number) })));
 	return { title: toMainTitle(tickets), body: toMainText(pullRequestTemplate(), tickets) };
 }
 
