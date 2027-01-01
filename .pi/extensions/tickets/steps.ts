@@ -27,7 +27,7 @@ export function testFailed(tests: string[], sessions: string): Step {
 
 export const reviewedGood = (said: string, sessions: string): Step => ({ name: "Reviewed, good", text: paragraphs(said, inSession(sessions)), anyLength: true });
 
-export const sentBack = (round: number, said: string, sessions: string): Step => ({ name: "Reviewed, sent back", text: paragraphs(`Round ${round}.`, said, inSession(sessions)), anyLength: true });
+export const sentBack = (said: string, sessions: string): Step => ({ name: "Reviewed, sent back", text: paragraphs(said, inSession(sessions)), anyLength: true });
 
 export const anotherBuilder = (why: string, difficulty: string, model: string, sessions: string): Step =>
 	fitted("Another builder", why, `It is built as ${difficulty}, with \`${model}\`.`, inSession(sessions));

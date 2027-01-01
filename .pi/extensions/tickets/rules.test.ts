@@ -11,7 +11,7 @@ import { columnNow, moveAgain, moveOrLater, type Board, type Refused } from "./c
 import { changedBy, DEV, mergeWithDev, wrongWork } from "./branches.ts";
 import { command } from "./github.ts";
 import { anotherBuilder, built as builtStep, commentOf, goesOn, inDev, reviewedGood, sentBack, started, stoppedAt, tellStep, testFailed, waits, wentOn, wrongComment, type Step } from "./steps.ts";
-import { ALL_CHANGES, countWords, approvalText, firstSentence, reviewText, BEING_BUILT, handoverText, STATUSES, type Status, wrongHandover, columnId, commentsText, ticketFile, nextJobs, explain, fill, folderName, line, list, mayStart, orderChanges, readNews, readTemplate, section, toApprove, toBuild, toRefine, wrongClose, hasQuestion, type Ticket, wrongBody, wrongFound, wrongNew, wrongOrder, wrongParts, wrongTitle, wrongToBuild, wrongUpdate, hasText, refused, resultWithoutReview, wrongBack, wrongPlace, wrongToPlan, wrongWaits, ticketOfFinding, wrongResult, type Finding, withAnswer, wrongAnswer, hasWorkForChain, wrongCommit, type Commit, asSaid, isAnswered, wrongReply, wrongText, wrongKeptText, wrongToKeep } from "./rules.ts";
+import { ALL_CHANGES, countWords, approvalText, firstSentence, reviewText, BEING_BUILT, handoverText, STATUSES, type Status, wrongHandover, columnId, commentsText, ticketFile, nextJobs, explain, fill, folderName, line, list, mayStart, orderChanges, readNews, readTemplate, section, toApprove, toBuild, toRefine, wrongClose, hasQuestion, type Ticket, wrongBody, wrongFound, wrongNew, wrongOrder, wrongParts, wrongTitle, wrongToBuild, wrongUpdate, hasText, refused, resultWithoutReview, withRepair, wrongBack, wrongPlace, wrongToPlan, wrongWaits, ticketOfFinding, wrongResult, type Finding, withAnswer, wrongAnswer, hasWorkForChain, wrongCommit, type Commit, asSaid, isAnswered, wrongReply, wrongText, wrongKeptText, wrongToKeep } from "./rules.ts";
 import { startHost } from "./host.ts";
 import { reloadWhenNewer } from "./reload.ts";
 import { isNewComment, kindIn, newsForHost, readComments, refineComments, rewrite, sortComments, takeComments, toRefineFor, toSort, whoAnswers, type CommentKind, type Taken, type Written } from "./comments.ts";
@@ -1677,7 +1677,7 @@ const broken: Answer = { run: 7, attempt: 1, kind: "broken" };
 const pushed: Waiting = { commit: "abc", branch: "ticket/1-a" };
 const withDev: Waiting = { ...pushed, into: { branch: DEV, commit: "def" } };
 
-/** Runs the loop with a CI that is green and reviews that find what is given, and tells the steps it took. */
+/** Runs the loop as the chain does, with a CI that is green and reviews that find what is given, and tells the steps it took. */
 async function looped(reviews: Finding[][], loop: Loop = newLoop()) {
 	const steps: string[] = [];
 	const go = () =>
@@ -1691,7 +1691,11 @@ async function looped(reviews: Finding[][], loop: Loop = newLoop()) {
 			save: async () => {},
 		});
 	let outcome = await go();
-	for (; outcome === "ci"; outcome = await go()) useAnswer(loop, pushed, green, 3);
+	while (outcome === "ci") {
+		useAnswer(loop, pushed, green, 3);
+		// What had its review goes into dev.
+		outcome = loop.atReview ? await go() : "good";
+	}
 	return { outcome, steps, loop };
 }
 
@@ -1722,14 +1726,11 @@ test("green ends the row of red ones", () => {
 	assert.equal(loop.harder, undefined);
 });
 
-test("red is no round of the reviewer, and the reviewer does not see it", async () => {
+test("red is no review, what is built after it still gets its review", async () => {
 	const loop = newLoop();
 	for (let time = 0; time < 3; time++) useAnswer(loop, pushed, red, 3);
-	assert.equal(loop.failed, 0);
-	assert.deepEqual(loop.found, []);
-	const { outcome, steps } = await looped([[finding("high")], []], loop);
-	assert.equal(outcome, "good");
-	assert.deepEqual(steps, ["harder builder", "review", "harder builder", "review"]);
+	const { steps } = await looped([[finding("high")]], loop);
+	assert.deepEqual(steps, ["harder builder", "review", "harder builder"]);
 });
 
 test("the same builder gets only the mistakes of CI, a new one also the ticket and what was found", () => {
@@ -1748,12 +1749,10 @@ test("red with dev goes back to the builder to merge dev", () => {
 	assert.match(builderPrompt(loop, DEV), /red with your branch in origin\/dev\. Merge origin\/dev.*does not compile/s);
 });
 
-test("green goes to the review, and what was reviewed and only merged again does not", () => {
+test("green goes to the review, and what had its review does not", () => {
 	for (const isReviewed of [false, true]) {
-		const loop = newLoop();
-		const waiting = { ...withDev, isReviewed };
-		// A try that failed by itself does not forget it.
-		const { waiting: again } = useAnswer(loop, waiting, broken, 3);
+		const loop = { ...newLoop(), isReviewed };
+		const { waiting: again } = useAnswer(loop, withDev, broken, 3);
 		assert.equal(useAnswer(loop, again!, { ...green, attempt: 2 }, 3).next, "green");
 		assert.equal(loop.atReview, !isReviewed);
 		assert.equal(loop.tested!.commit, withDev.commit);
@@ -2185,23 +2184,18 @@ test("good the first time goes on after one review", async () => {
 	assert.deepEqual(steps, ["builder", "review"]);
 });
 
-test("not good goes back to the builder, then to a new one, and then the user chooses", async () => {
-	const high = [finding("high")];
-	assert.deepEqual((await looped([high, []])).steps, ["builder", "review", "builder", "review"]);
-	const third = await looped([high, [finding("breaking")], []]);
-	assert.equal(third.outcome, "good");
-	assert.deepEqual(third.steps, ["builder", "review", "builder", "review", "harder builder", "review"]);
-	const stopped = await looped([high, high, high]);
-	assert.equal(stopped.outcome, "choose");
-	assert.deepEqual(stopped.steps, third.steps);
+test("something serious goes back once, and there is no second review", async () => {
+	const { outcome, steps, loop } = await looped([[finding("high")]]);
+	assert.equal(outcome, "good");
+	assert.deepEqual(steps, ["builder", "review", "builder"]);
+	// Also not when dev moved or a stop made it build again.
+	assert.deepEqual((await looped([], loop)).steps, ["builder"]);
 });
 
-test("after the user chose it goes on with the same builder, and stops again when it is not good", async () => {
-	const high = [finding("high")];
-	const { loop } = await looped([high, high, high]);
-	const again = await looped([high], loop);
-	assert.equal(again.outcome, "choose");
-	assert.deepEqual(again.steps, ["harder builder", "review"]);
+test("the update of the builder after a repair comes below what the reviewer says works", () => {
+	const result = [{ part: "What works now", text: "It scrolls." }, { part: "To try", text: "Scroll." }];
+	assert.deepEqual(withRepair(result, "It no longer jumps."), [{ part: "What works now", text: "It scrolls.\n\nIt no longer jumps." }, result[1]]);
+	assert.deepEqual(withRepair(result), result);
 });
 
 test("a ticket that stopped during the review goes on with the review", async () => {
@@ -2226,27 +2220,18 @@ test("medium and low do not go back, and each becomes a ticket", async () => {
 	}
 });
 
-test("a new builder gets the ticket and what was found, the same one only what was found", async () => {
-	const { loop } = await looped([[finding("high")], []]);
-	const open = { ...loop, failed: 1, open: [finding("high")] };
+test("a new builder gets the ticket and what was found, the same one only what was found", () => {
+	const open = { ...newLoop(), open: [finding("high")] };
 	assert.doesNotMatch(builderPrompt(open, "main"), /Build TICKET/);
 	assert.match(builderPrompt(open, "main"), /It stops/);
-	assert.match(builderPrompt({ ...open, failed: 2 }, "main"), /Build TICKET.*main\.\.HEAD.*It stops/s);
+	assert.match(builderPrompt({ ...open, harder: true, mistakes: "broke" }, "main"), /Build TICKET.*main\.\.HEAD.*broke.*It stops/s);
 	assert.equal(builderPrompt(newLoop(), "main"), BUILD_PROMPT);
 });
 
-test("the next reviewer gets what was found before", () => {
-	assert.match(reviewPrompt("main", [finding("high")]), /It stops/);
-	assert.doesNotMatch(reviewPrompt("main", []), /Earlier/);
-});
-
-test("a result with something breaking needs no text for the pull request, one without needs it", () => {
-	const check = (found: Finding[], texts?: Record<string, string>) => wrongResult(pullRequestTemplate(), found, texts && parts(texts), ["no-half-fix"]);
-	assert.equal(check([finding("breaking")]), undefined);
-	assert.equal(check([finding("high")]), undefined);
-	assert.match(check([finding("medium")])!, /"What works now" is missing/);
-	assert.match(check([])!, /"What works now" is missing/);
-	assert.equal(check([finding("low")], resultParts), undefined);
+test("every result needs the text of the pull request, also one that sends the ticket back", () => {
+	const check = (found: Finding[], texts: Record<string, string> = resultParts) => wrongResult(pullRequestTemplate(), found, parts(texts), ["no-half-fix"]);
+	for (const found of [[finding("breaking")], [finding("high")], [finding("medium")], []]) assert.match(check(found, {})!, /"What works now" is missing/);
+	assert.equal(check([finding("low")]), undefined);
 	assert.match(check([{ ...finding("high"), seen: " " }])!, /"seen".*empty/);
 	assert.match(check([finding("high", "a".repeat(73))])!, /73 characters/);
 	assert.equal(check([{ ...finding("high"), pitfall: "no-half-fix" }]), undefined);
@@ -2566,8 +2551,8 @@ test("each step has its own comment, with what it tells and the session", () => 
 		[builtStep("The list scrolls.", by), "Built", [/The list scrolls\./]],
 		[testFailed(["it_scrolls"], by), "Test failed", [/`it_scrolls`/, /goes back to the builder/]],
 		[reviewedGood("It does what is asked.", by), "Reviewed, good", [/It does what is asked\./]],
-		[sentBack(2, "The list jumps.", by), "Reviewed, sent back", [/Round 2\./, /The list jumps\./]],
-		[anotherBuilder("Two reviews in a row were not good.", "Heavy", "some/model", by), "Another builder", [/Two reviews/, /as Heavy/]],
+		[sentBack("The list jumps.", by), "Reviewed, sent back", [/The list jumps\./]],
+		[anotherBuilder("CI was red 3 times in a row.", "Heavy", "some/model", by), "Another builder", [/red 3 times/, /as Heavy/]],
 		[stoppedAt("the push was refused", "Say what has to change.", by), "Stopped", [/push was refused/, /Say what has to change/]],
 		[goesOn("Try it again.", by), "Goes on", [/Try it again\./]],
 		[inDev(by), "In dev", [/a pull request that you merge/]],
@@ -2589,7 +2574,7 @@ test("a ticket that goes back once and stops after that has all its steps, in or
 	const steps = {
 		build: () => tell(builtStep("It scrolls.", "")),
 		review: async () => [serious],
-		reviewed: () => tell(sentBack(loop.failed, "It jumps.", "")),
+		reviewed: () => tell(sentBack("It jumps.", "")),
 		save: async () => {},
 	};
 	await tell(started("some/model", ""));
@@ -2598,7 +2583,7 @@ test("a ticket that goes back once and stops after that has all its steps, in or
 	await buildAndReview(loop, steps);
 	await tell(stoppedAt("the push was refused", "Say what has to change.", ""));
 	assert.deepEqual(posted.map((body) => body.split("\n")[0]), ["**Started**", "**Built**", "**Reviewed, sent back**", "**Built**", "**Stopped**"]);
-	assert.match(posted[2], /Round 1\./);
+	assert.match(posted[2], /It jumps\./);
 });
 
 test("a comment that is too long or has the path of a home folder is refused, and not posted", async () => {
@@ -2824,6 +2809,14 @@ describe("the whole way from approved to main", { concurrency: true }, () => {
 		assert.deepEqual([runsOf(first), runsOf(second)], [1, 2]);
 		for (const commit of ["dev", "dev~1"]) assert.ok(board.tested().includes(await board.commitOf(commit)));
 		assert.deepEqual([board.reviews(1), board.reviews(2)], [1, 1]);
+	});
+
+	test("a ticket with something serious goes back once, and is in dev with one review and the text of both", async (context) => {
+		const board = await playBoard(newFolder(context), [played(1)], { 1: "Approved" }, STATUSES, { "review-1": ["high"] });
+		await board.run();
+		await board.toMain();
+		assert.deepEqual([board.reviews(1), await board.builds(1), board.columnOf(1)], [1, 2, "Review"]);
+		assert.match(board.pullRequests()[0].body, /## What works now\n\nIt works\.\n\nBuilt 1-build\./);
 	});
 
 	test("two tickets that collide, in the files of the ticket tools, both get in", async (context) => {
