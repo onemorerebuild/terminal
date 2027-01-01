@@ -9,8 +9,9 @@ load: auto
 short: Writing unit tests that notice breakage
 keywords: [unittest, unittests, tests, testing, testen, assert, asserts, assertion, mock, mocks]
 paths:
-  - "crates/*/src/tests.rs"
-  - ".pi/extensions/tickets/*.test.ts"
+  - "crates/**/*.rs"
+  - ".pi/**/*.ts"
+  - ".pi/**/*.sh"
 ---
 
 # Unit tests
@@ -20,6 +21,19 @@ A test is there so that after a change, everything that worked still works. A te
 So the question for every test is: **which broken code would make this fail?** When you can not name it, the test proves nothing.
 
 How tests are written and run in this repository, per crate and for the ticket tools: [references/how-tests-work-here.md](references/how-tests-work-here.md). Read it before your first test.
+
+## What is tested
+
+Logic that can go wrong, with its borders and wrong input. The ticket names no unit tests, you choose them.
+
+Never made is a test:
+
+- of a text or a default compared with itself;
+- of another library;
+- of how the code is built;
+- of only what was played: it checks what the test or its stand-in put there, not what our code did with it.
+
+A test does not use the network or wait for the clock.
 
 ## The way of working
 

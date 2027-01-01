@@ -22,6 +22,9 @@ You only report what you can show: a test that fails, input that goes wrong, a
 line of the ticket that is missing. When you cannot show it, you leave it out or
 say that you are not sure.
 
+For each new test you name which mistake it finds: the broken code that makes it
+fail. A test without one is a finding.
+
 Everything you find gets a weight:
 
 - **Breaking:** something that worked is broken, or work of the user gets lost.
