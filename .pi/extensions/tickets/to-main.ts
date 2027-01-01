@@ -4,12 +4,10 @@ import { collisions, DEV, hasDev, MAIN, nextWithoutCollision } from "./branches.
 import { changePullRequest, checkAccount, checksOf, closeAsDone, fetchOrigin, git, isBringingMain, isIn, isOnMain, lock, move, openPullRequest, openTickets, progressOf, type PullRequest, pullRequestFile, pullRequestOf, queueFile, readTicket, root, runAgain, saveProgress, take, tell, toMainLock, withOrigin, withProgress } from "./github.ts";
 import { bringingMain } from "./loop.ts";
 import { wentOnByItself } from "./progress.ts";
-import { answerOfChecks, failedText, opened, type OpenPullRequest, readPullRequest, runsOf } from "./pull-request.ts";
+import { answerOfChecks, BRANCH, failedText, opened, type OpenPullRequest, readPullRequest, runsOf } from "./pull-request.ts";
 import { changeQueue, withdrawPullRequest } from "./queue.ts";
 import { reviewText, toMainText, toMainTitle } from "./rules.ts";
 import { pullRequestTemplate } from "./templates.ts";
-
-const BRANCH = "to-main";
 
 async function inDevWhere(isTrue: (commit: string) => Promise<boolean>): Promise<number[]> {
 	const numbers: number[] = [];
@@ -103,7 +101,7 @@ async function followChecks({ title, body, url }: PullRequest, now: OpenPullRequ
 		await checkAccount();
 		for (const run of runsOf(answer.checks)) await runAgain(run);
 		const again = Object.fromEntries(answer.checks.map(({ name, link }) => [name, link]));
-		return save({ ...opened(now.commit), runAgain: { ...now.runAgain, ...again }, told: now.told });
+		return save({ ...opened(now.commit), runAgain: { ...now.runAgain, ...again }, told: now.told, triedAgain: now.triedAgain });
 	}
 	const text = answer.state === "failed" ? failedText(answer.failed, url) : reviewText(title, url, body);
 	if (!now.told.includes(text)) {
