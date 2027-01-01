@@ -15,6 +15,9 @@ const NO_ROOM = "Waits until the computer has less to do";
 
 const forUser = (what: string) => `You: ${what}`;
 
+export const isAtWork = (line: string) => Object.values(WORKS).some((works) => line.startsWith(works));
+export const isForUser = (line: string) => line.startsWith(forUser(""));
+
 /** Nothing while it collides, then it waits for the ticket that brings main into dev. */
 function reviewLine({ pullRequest }: LineFacts): string | undefined {
 	if (pullRequest?.state === "checks") return working("CI", pullRequest.since);
@@ -62,7 +65,7 @@ function endOfChain(facts: LineFacts, ticket: CardTicket, before: number[] = [])
 	const seen = [...before, ticket.number];
 	// The board of GitHub lets two tickets wait for each other.
 	const ends = waitsOn(facts, ticket).filter(({ number }) => !seen.includes(number)).map((other) => endOfChain(facts, other, seen));
-	return ends.find(({ why }) => why.startsWith(forUser(""))) ?? ends[0] ?? { number: ticket.number, why: withoutWait(ticket) };
+	return ends.find(({ why }) => isForUser(why)) ?? ends[0] ?? { number: ticket.number, why: withoutWait(ticket) };
 }
 
 export function boardLine(facts: LineFacts, ticket: CardTicket): string {

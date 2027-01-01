@@ -184,6 +184,10 @@ function playGitHub(folder: string, args: string[]): string {
 		return "";
 	}
 	if (command === "run view") return "test\tcargo\t2026-01-01T00:00:00Z error: could not compile `core`";
+	if (command === "pr list" && after("--base") === "main" && !args.includes("--head")) {
+		const all = fs.readdirSync(folder).filter((name) => name.startsWith("pr-")).flatMap((name) => JSON.parse(read(name) || "[]"));
+		return JSON.stringify(all);
+	}
 	if (command === "pr list") return JSON.stringify(pullRequestsIn(folder, after("--head")).map((request: any) => (request.state === "OPEN" ? { ...request, headRefOid: commitIn(folder, request.headRefName) } : request)));
 	if (command === "pr edit") {
 		const [request, ...before] = pullRequestsIn(folder, args[2]);
@@ -479,6 +483,19 @@ export async function playBoard(folder: string, issues: Played[], columns: Recor
 				start({ registerTool: (tool) => tools.set(tool.name, tool), on: any, getAllTools: () => [], registerFlag: any, registerCommand: any, registerMessageRenderer: any });
 				await tools.get(${JSON.stringify(name)}).execute("call", ${JSON.stringify(params)}, undefined, undefined, { sessionManager: { getSessionId: () => "${role}-1" } });`;
 			await promisify(execFile)("node", ["--input-type=module", "-e", work], { env: { ...env, TICKET: "", TICKET_ROLE: role } });
+		},
+		/** What the model gets with each of these requests of the host. After the first one someone else looks the live list up, and writes `since`. */
+		async requests(since: string, ...conversations: object[][]): Promise<{ role: string; content: string }[][]> {
+			const work = `import { giveLiveList, keepList } from ${from("live-list.ts")};
+				let context;
+				giveLiveList({ on: (_event, handler) => (context = handler) });
+				const given = [];
+				for (const messages of ${JSON.stringify(conversations)}) {
+					given.push((await context({ messages })).messages);
+					if (given.length === 1) keepList(${JSON.stringify(path.join(logs, "live.json"))}, { at: Date.now(), text: ${JSON.stringify(since)} });
+				}
+				console.log(JSON.stringify(given));`;
+			return JSON.parse((await promisify(execFile)("node", ["--input-type=module", "-e", work], { env })).stdout);
 		},
 		waitsOf: (number: number): number[] => (JSON.parse(read("issues")) as Played[]).find((issue) => issue.number === number)!.waitsFor ?? [],
 		drag: (number: number, column: string) => write(`column-${number}`, column),

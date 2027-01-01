@@ -1,23 +1,21 @@
 // One look for what stands still, which it lets go on once, and for the lines of the board. Without a model. Runs on its own, a window of pi starts it every minute.
 import * as fs from "node:fs";
 import * as path from "node:path";
-import { boardLink, checkAccount, checksOf, isAlive, isTaken, lock, logs, move, openTickets, progressOf, project, pullRequestFile, pullRequestOf, queueFile, root, runOf, saidLog, saveProgress, startScript, startStep, stopRun, take, tell, waitingTickets, watchLock, withToMain, writeLines } from "./github.ts";
+import { boardLink, checkAccount, checksOf, isAlive, logs, move, progressOf, pullRequestFile, pullRequestOf, queueFile, root, runOf, saveProgress, startScript, startStep, stopRun, take, tell, watchLock, withToMain, writeLines } from "./github.ts";
 import { changedLines, type LineFacts } from "./board-line.ts";
 import { overdueNews } from "./brief.ts";
+import { gatherFacts, readSeen, seenFile, writeLiveList } from "./live-list.ts";
 import { triedAgain, wentOnByItself } from "./progress.ts";
 import { BRANCH, readPullRequest, runsOf, withStopped } from "./pull-request.ts";
 import { changeQueue, readQueue } from "./queue.ts";
 import { giveRound, refinerOf } from "./refiners.ts";
-import { overTimeText, type Said, type Seen, type Standstill, standstills, standstillText, type TimedStep, toTell } from "./standstill.ts";
-import { briefAfterMinutes, longestMinutes } from "./templates.ts";
+import { overTimeText, type Standstill, standstills, standstillText, type TimedStep, toTell } from "./standstill.ts";
+import { longestMinutes } from "./templates.ts";
 
 const LAST_LINES = 10;
 const LINE_CHARACTERS = 300;
 
-const seenFile = path.join(logs, "standstills.json");
-
 const read = (file: string) => (fs.existsSync(file) ? fs.readFileSync(file, "utf8") : "");
-const writtenAt = (file: string) => fs.statSync(file, { throwIfNoEntry: false })?.mtimeMs;
 
 const newestRound = () => fs.readdirSync(logs).filter((name) => /^refine-\d+\.log$/.test(name)).sort().at(-1) ?? "refine.log";
 
@@ -106,24 +104,8 @@ async function giveBriefs(overdue: Standstill[], { tickets, pullRequest }: LineF
 }
 
 async function look(): Promise<void> {
-	const [waiting, tickets] = await Promise.all([waitingTickets(), openTickets()]);
-	const said: Said[] = read(saidLog).split("\n").filter(Boolean).map((line) => JSON.parse(line));
-	const facts: LineFacts = {
-		tickets,
-		waiting,
-		us: project.agent,
-		progressOf,
-		writtenAt: (number) => writtenAt(path.join(logs, `${number}.json`)) ?? 0,
-		isAlive,
-		chainRuns: isTaken(lock),
-		queue: readQueue(queueFile),
-		pullRequest: readPullRequest(pullRequestFile),
-		said,
-		longestMinutes: longestMinutes(root),
-		briefAfterMinutes: briefAfterMinutes(root),
-		now: Date.now(),
-	};
-	const before: Seen = JSON.parse(read(seenFile) || "{}");
+	const facts = await gatherFacts();
+	const before = readSeen();
 	const { tell: due, seen } = toTell(before, standstills(facts), facts.now, facts.briefAfterMinutes);
 	if (due.length) await checkAccount();
 	const left: Standstill[] = [];
@@ -135,9 +117,11 @@ async function look(): Promise<void> {
 	await giveBriefs(due.filter(({ why }) => why === "no brief"), facts);
 	fs.writeFileSync(seenFile, JSON.stringify(seen));
 	const lines = changedLines(facts);
-	if (!lines.length) return;
-	if (!due.length) await checkAccount();
-	await writeLines(lines);
+	if (lines.length) {
+		if (!due.length) await checkAccount();
+		await writeLines(lines);
+	}
+	await writeLiveList(facts, seen);
 }
 
 // Another window of pi looks right now.
