@@ -1,6 +1,6 @@
 use std::{
     collections::HashSet,
-    ops::Deref,
+    ops::DerefMut,
     sync::Arc,
     time::{Duration, Instant},
 };
@@ -178,7 +178,7 @@ impl Camera {
     }
 }
 
-pub fn capture(vt: impl Deref<Target = Vt>, wait: Duration) -> Result<Capture> {
+pub fn capture(mut vt: impl DerefMut<Target = Vt>, wait: Duration) -> Result<Capture> {
     let camera = Arc::clone(&vt.camera);
     let mut camera = camera.lock();
     if let Some(hold) = &camera.hold
@@ -188,6 +188,9 @@ pub fn capture(vt: impl Deref<Target = Vt>, wait: Duration) -> Result<Capture> {
             frame: hold.frame.clone(),
             busy: Some(left),
         });
+    }
+    if let Some(finder) = &mut camera.finder {
+        finder.update(&mut vt.terminal)?;
     }
     let matches = camera.matches(&vt.terminal)?;
     let Camera {
