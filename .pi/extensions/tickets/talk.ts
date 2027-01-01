@@ -1,8 +1,9 @@
 // Sorts the comments that a window of pi took, and lets the refiner do what is for it. Runs on its own.
 import * as fs from "node:fs";
-import { agent } from "./agent.ts";
+import { roundAgent } from "./agent.ts";
 import { kindIn, readComments, refineComments, refinerTask, sortComments, sortPrompt, type Taken, toRefineFor } from "./comments.ts";
-import { checkAccount, command, commentsFile, project, readTicket, refineLock, root, sortLock, take, tell } from "./github.ts";
+import { checkAccount, command, commentsFile, keepLock, project, readTicket, refineLock, root, sortLock, take, tell } from "./github.ts";
+import { readProfile } from "./profiles.ts";
 import { isAnswered, type News } from "./rules.ts";
 import { sortModel } from "./templates.ts";
 
@@ -31,13 +32,20 @@ async function sort(comment: Taken) {
 }
 
 async function refine(comment: Taken): Promise<boolean> {
-	await agent("refine", `comment-${comment.id}`, refinerTask(comment)).catch(console.error);
+	try {
+		await roundAgent(readProfile(root, "refine"), "refine", `comment-${comment.id}`, refinerTask(comment));
+	} catch (error) {
+		console.error(error);
+	}
 	return isAnswered((await readTicket(comment.number)).comments, comment.createdAt, project.agent);
 }
 
 await whenFree(sortLock, () => sortComments(commentsFile, { statusOf, sort, toHost }));
 if (toRefineFor(readComments(commentsFile)).length)
-	await whenFree(refineLock, async () => {
-		await checkAccount();
-		await refineComments(commentsFile, { statusOf, refine, toHost });
-	});
+	// A round and the keeper write texts too, and would put an older one back.
+	await whenFree(refineLock, () =>
+		whenFree(keepLock, async () => {
+			await checkAccount();
+			await refineComments(commentsFile, { statusOf, refine, toHost });
+		}),
+	);

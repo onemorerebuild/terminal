@@ -1,8 +1,9 @@
 // One round: a refiner gets all of Next at once, then the planner orders. Runs on its own, the quiet in Next starts it.
 import * as fs from "node:fs";
 import { setTimeout as wait } from "node:timers/promises";
-import { agent } from "./agent.ts";
-import { checkAccount, openTickets, refineLock, take, tell } from "./github.ts";
+import { roundAgent } from "./agent.ts";
+import { checkAccount, openTickets, refineLock, root, take, tell } from "./github.ts";
+import { readProfile } from "./profiles.ts";
 import { runRound } from "./schedule.ts";
 
 // The queue gives a round once, so it waits while the refiner works on a comment.
@@ -13,9 +14,9 @@ try {
 	await runRound(numbers, {
 		refine: async () => {
 			await checkAccount();
-			await agent("refine", `refine-${started}`, `Refine all of Next: ${numbers.map((number) => `#${number}`).join(", ")}.`);
+			await roundAgent(readProfile(root, "refine"), "refine", `refine-${started}`, `Refine all of Next: ${numbers.map((number) => `#${number}`).join(", ")}.`);
 		},
-		plan: () => agent("plan", `plan-${started}`, "Plan the order of all tickets that are not done."),
+		plan: async () => roundAgent(readProfile(root, "plan"), "plan", `plan-${started}`, "Plan the order of all tickets that are not done."),
 		tickets: openTickets,
 		tell,
 		refineLog: `refine-${started}.log`,
