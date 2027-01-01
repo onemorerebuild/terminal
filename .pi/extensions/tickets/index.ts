@@ -1,11 +1,11 @@
-import { type ChildProcess, spawn } from "node:child_process";
+import type { ChildProcess } from "node:child_process";
 import * as fs from "node:fs";
 import type { Socket } from "node:net";
 import * as path from "node:path";
 import { StringEnum } from "@earendil-works/pi-ai";
 import { SessionManager, type ExtensionAPI, type ExtensionContext, type ExtensionCommandContext } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
-import { checkAccount, closeAsSame, commentsFile, fetchOrigin, giveEyes, isAlive, isTaken, keepLock, lock, logs, move, newBug, newTicket, nextMilestone, openTickets, placeInColumn, progressLog, progressOf, project, putUnder, queueFile, readTicket, refineLock, root, saidLog, say, sendBack, setDifficulty, setWaits, signal, sortLock, tell, tidy, trees, waitingTickets, writeTicket, writeBody, writtenSince, moveRefused, addComment, addReason, saveProgress, sessions } from "./github.ts";
+import { checkAccount, closeAsSame, commentsFile, fetchOrigin, giveEyes, isAlive, isTaken, keepLock, lock, logs, move, newBug, newTicket, nextMilestone, openTickets, placeInColumn, progressLog, progressOf, project, putUnder, queueFile, readTicket, refineLock, root, saidLog, say, sendBack, setDifficulty, setWaits, signal, sortLock, startScript, tell, tidy, trees, waitingTickets, writeTicket, writeBody, writtenSince, moveRefused, addComment, addReason, saveProgress, sessions } from "./github.ts";
 import { addFindings, addLine, addProposal, closedQuestions, decisions, giveAtStart, gitStatus, LINE_KINDS, linesOf, openQuestions, readLog, showLines } from "./progress.ts";
 import { addAgain, changeQueue, finish, listQueue, offer, put, putRefused, questionAnswered, readQueue, rememberLookedAt, settle, startKeeping, startRound, takeFirst, withTickets, type Item } from "./queue.ts";
 import { approvedFeatures, commentsText, explain, fill, FOR_LATER, hasQuestion, isAnswered, LABELS, line, list, type News, outsiderNote, PLACES_TO_PROPOSE, proposalText, readNews, refused, STATUSES, toApprove, hasWorkForChain, toRefine, wrongBack, wrongClose, wrongFound, wrongKeptText, wrongNew, wrongOrder, wrongParts, wrongPlace, wrongReply, wrongToKeep, wrongText, wrongToPlan, wrongToRewrite, wrongUpdate, wrongWaits, WEIGHTS, findingsText, isSerious, wrongResult, withAnswer, wrongAnswer } from "./rules.ts";
@@ -32,17 +32,6 @@ function refuse(reason: string | undefined): void {
 	if (reason) throw new Error(reason);
 }
 
-/** Starts a script that goes on without this window of pi. */
-function start(script: "chain" | "refine" | "talk" | "keep" | "keep-log" | "watch" | "to-main", args: (string | number | boolean)[] = [], stdin: "ignore" | "pipe" = "ignore"): ChildProcess {
-	fs.mkdirSync(logs, { recursive: true });
-	const log = fs.openSync(path.join(logs, `${script}.log`), "a");
-	const file = path.join(import.meta.dirname, `${script}.ts`);
-	const child = spawn("node", [file, ...args.map(String)], { detached: true, stdio: [stdin, log, log] });
-	fs.closeSync(log);
-	child.unref();
-	return child;
-}
-
 const entriesOf = (ctx: ExtensionContext) => ctx.sessionManager.getEntries() as Entry[];
 const ownProfile = () => process.env.TICKET_PROFILE ?? "host";
 
@@ -52,7 +41,7 @@ function followSession(pi: ExtensionAPI): void {
 	pi.on("session_start", async (_event, ctx) => {
 		const file = ctx.sessionManager.getSessionFile();
 		if (!file) return;
-		follower = start("keep-log", [file, ctx.hasUI, entriesOf(ctx).at(-1)?.id ?? ""], "pipe");
+		follower = startScript("keep-log", [file, ctx.hasUI, entriesOf(ctx).at(-1)?.id ?? ""], "pipe");
 		// pi does not wait for it.
 		(follower.stdin as Socket).unref();
 	});
@@ -488,7 +477,7 @@ function tidyTool(pi: ExtensionAPI): void {
 			const tickets = await openTickets();
 			const when = { isRunning: isTaken(keepLock), isAsked: true };
 			if (!changeQueue(queueFile, (queue) => startKeeping(queue, tickets, keeperLimits(root), when))) throw new Error("The keeper can not start now: it has a round already, or the refiner works on a comment.");
-			start("keep");
+			startScript("keep");
 			return answer("The keeper looks through Ideas and Backlog. Its proposals come by themselves.");
 		},
 	});
@@ -629,9 +618,9 @@ function messages(pi: ExtensionAPI, reloadIfNewer: (ctx: ExtensionContext) => Pr
 				putRefused(queue, refused(tickets, project.agent), Date.now());
 				return startRound(queue, toRefine(tickets), Date.now(), refineAfterMinutes(root), isTaken(refineLock));
 			});
-			if (round) start("refine", round);
+			if (round) startScript("refine", round);
 			const when = { isRunning: isTaken(keepLock), isAsked: false };
-			if (changeQueue(queueFile, (queue) => startKeeping(queue, all, keeperLimits(root), when))) start("keep");
+			if (changeQueue(queueFile, (queue) => startKeeping(queue, all, keeperLimits(root), when))) startScript("keep");
 			for (const number of toApprove(all)) await move(number, "Approved");
 			// The feature leaves Approved, so what is refined later is not approved with it.
 			for (const number of approvedFeatures(all)) await move(number, "Building");
@@ -639,7 +628,7 @@ function messages(pi: ExtensionAPI, reloadIfNewer: (ctx: ExtensionContext) => Pr
 			if (!hasWorkForChain(tickets, all, project.agent)) return;
 			await checkAccount();
 			await fetchOrigin();
-			start("chain");
+			startScript("chain");
 		};
 		const lookForComments = async () => {
 			const openNumbers = async () => {
@@ -649,7 +638,7 @@ function messages(pi: ExtensionAPI, reloadIfNewer: (ctx: ExtensionContext) => Pr
 			await takeComments(commentsFile, project.agent, new Date().toISOString(), { writtenSince, openNumbers, see: giveEyes });
 			if (!watcher) return;
 			const comments = readComments(commentsFile);
-			if ((toSort(comments).length && !isTaken(sortLock)) || (toRefineFor(comments).length && !isTaken(refineLock) && !isTaken(keepLock))) start("talk");
+			if ((toSort(comments).length && !isTaken(sortLock)) || (toRefineFor(comments).length && !isTaken(refineLock) && !isTaken(keepLock))) startScript("talk");
 		};
 		/** The same problem is told once. */
 		const tellProblem = (work: () => Promise<void>) => {
@@ -669,7 +658,7 @@ function messages(pi: ExtensionAPI, reloadIfNewer: (ctx: ExtensionContext) => Pr
 			tellProblem(
 				() =>
 					new Promise((done, failed) => {
-						start(script).on("exit", (code) => (code ? failed(new Error(`${problem} failed, see ${script}.log.`)) : done()));
+						startScript(script).on("exit", (code) => (code ? failed(new Error(`${problem} failed, see ${script}.log.`)) : done()));
 					}),
 			);
 		const watch = ended("watch", "The look for what stands still");
