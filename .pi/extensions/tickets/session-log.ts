@@ -1,13 +1,14 @@
 // Makes lines for the progress log from the new part of a session.
 import * as fs from "node:fs";
 import * as path from "node:path";
+import type { Asked } from "./approve.ts";
 import { take } from "./github.ts";
 import { addLine, type Draft, FROM_LOG, type Message, openQuestions, readLog, showLines, type Source } from "./progress.ts";
 
 type Part = { type: string; text?: string; id?: string; name?: string; arguments?: Record<string, unknown> };
 type Content = string | Part[];
 /** An entry of a session of pi, with only what is used here. */
-export type Entry = { type: string; id: string; customType?: string; content?: Content; message?: { role: string; content?: Content } };
+export type Entry = { type: string; id: string; customType?: string; details?: Asked; content?: Content; message?: { role: string; content?: Content } };
 
 const textOf = (content: Content) => (typeof content === "string" ? content : content.flatMap((part) => (part.type === "text" ? part.text : [])).join("\n"));
 

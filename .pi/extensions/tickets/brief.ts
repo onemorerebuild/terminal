@@ -1,9 +1,10 @@
 // What waits for the user as a short brief in Dutch: one subject, what to do, and the link. No model is asked.
+import type { Asked } from "./approve.ts";
 import { boardLink, linkOf } from "./github.ts";
 import { type Item, withTickets } from "./queue.ts";
 import { countWords, cutTo, questionIn } from "./rules.ts";
 
-export type Brief = { text: string; items: Item[]; /** What did not have to fit in the brief. */ forHost?: string };
+export type Brief = { text: string; items: Item[]; /** What did not have to fit in the brief. */ forHost?: string; asked?: Asked };
 /** The link does not count for the limit. */
 type Content = { /** What it is about, the longest first. */ ways: string[]; toDo: string; link: string };
 export type Facts = { tickets: { number: number; title: string; body: string }[]; questionOf: (number: number) => string | undefined; words: number };
@@ -54,6 +55,7 @@ export function briefsOf(items: Item[], facts: Facts): Brief[] {
 		// A question that is not in the ticket any more has its answer.
 		if (!content) return [];
 		const forHost = about![0].kind === "proposal" ? about!.map(withTickets).join("\n") : undefined;
-		return [{ text: fitted(content, facts.words), items: about!, ...(forHost && { forHost }) }];
+		const asked = about![0].kind === "approve" ? { toApprove: joined(about!) } : undefined;
+		return [{ text: fitted(content, facts.words), items: about!, ...(forHost && { forHost }), ...(asked && { asked }) }];
 	});
 }

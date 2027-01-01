@@ -7,15 +7,16 @@ import {
 	readTicket, addComment, fetchOrigin, root, runAgain, runOf, saveProgress, sessions, take, tell, startStep, treeOf, waitingTickets, writeBody, withOrigin, stopLeftAgent, TookTooLong, type FullTicket,
 } from "./github.ts";
 import { changedBy, DEV, hasDev, mergeWithDev, wrongWork } from "./branches.ts";
-import { isSerious, nextJobs, resultWithoutReview, withRepair, ticketOfFinding, type Finding, type Job, type Status, type Ticket } from "./rules.ts";
+import { isSerious, mayStart, nextJobs, resultWithoutReview, withRepair, ticketOfFinding, type Finding, type Job, type Status, type Ticket } from "./rules.ts";
 import { buildAndReview, builderPrompt, buildUntilRight, newLoop, reviewPrompt, unreliableTests, useAnswer, type AfterCi, type Loop } from "./loop.ts";
 import { answerOf, type Answer, type RedAnswer, type Waiting } from "./ci.ts";
 import { anotherBuilder, built, inDev, orderWasWrong, reviewedGood, sentBack, started, stoppedAt, testFailed } from "./steps.ts";
 import { agentArgs, readProfile, toolProblemIn, type Profile, type Step } from "./profiles.ts";
 import { triedAgain, wentOnByItself } from "./progress.ts";
+import { roomForAgent } from "./computer.ts";
 import { keepBusy, oneAtATime, startAgainOnce } from "./schedule.ts";
 import { overTimeText } from "./standstill.ts";
-import { agentsAtOnce, difficultyModels, longestMinutes, oneHigher, redBeforeNewBuilder, ticketTemplate } from "./templates.ts";
+import { difficultyModels, longestMinutes, oneHigher, redBeforeNewBuilder, ticketTemplate } from "./templates.ts";
 import { noteUnreliable } from "./unreliable.ts";
 
 const AGENT_MINUTES = 60;
@@ -77,14 +78,21 @@ async function agent(tree: string, number: number, role: "build" | "review", pro
 	await attempt(stopped, `the ${name} was started again once, and stopped again, see ${path.basename(log)}`);
 }
 
+/** While it waits, the step is not over its time. */
+async function roomFor(number: number, step: "build" | "review"): Promise<void> {
+	saveProgress(number, { running: { step, since: Date.now(), pid: process.pid, waits: true } });
+	await roomForAgent();
+	startStep(number, step);
+}
+
 async function builder(ticket: FullTicket, { harder }: Loop, prompt: string): Promise<void> {
 	const { number } = ticket;
+	await roomFor(number, "build");
 	await move(number, "Building");
 	const difficulty = harder ? fromTeam(() => oneHigher(root, ticket.difficulty!)) : ticket.difficulty;
 	const model = modelsOf({ ...ticket, difficulty }).build;
 	const session = harder ? `${number}-build-2` : `${number}-build`;
 	saveProgress(number, { build: session, question: undefined, problem: undefined });
-	startStep(number, "build");
 	const by = sessions({ build: session });
 	if (harder) {
 		const why = `CI was red ${fromTeam(() => redBeforeNewBuilder(root))} times in a row.`;
@@ -246,7 +254,6 @@ async function judge(tree: string, number: number, model: string, prompt: string
 	await allCommitted(tree);
 	const session = `${number}-review-${Date.now()}`;
 	saveProgress(number, { review: session, problem: undefined, said: undefined, result: undefined, found: undefined });
-	startStep(number, "review");
 	const reviewer = { ...profileOf("review"), model };
 	const changed = await changedBy(tree, () => agent(tree, number, "review", reviewer, prompt, session));
 	if (changed) throw new Problem("the reviewer changed files or commits, so its review does not count");
@@ -267,6 +274,7 @@ const lesserToIdeas = async (found: Finding[], label: string, number: number) =>
 };
 
 async function review(ticket: FullTicket, start: string, model: string): Promise<Finding[]> {
+	await roomFor(ticket.number, "review");
 	await move(ticket.number, "Checking");
 	const found = await judge(treeOf(ticket), ticket.number, model, reviewPrompt(start));
 	await lesserToIdeas(found, ticket.label, ticket.number);
@@ -322,7 +330,7 @@ async function due(busy: number[]): Promise<Job[]> {
 	await moveRefused().catch(console.error);
 	try {
 		const all = await openTickets();
-		const jobs = nextJobs(await waitingTickets(), all, project.agent, busy, agentsAtOnce(root), await answers(all, busy));
+		const jobs = nextJobs(await waitingTickets(), all, project.agent, busy, await answers(all, busy));
 		if (jobs.length) await fetchOrigin();
 		return jobs;
 	} catch (error) {
@@ -333,11 +341,17 @@ async function due(busy: number[]): Promise<Job[]> {
 	}
 }
 
+/** It stays in Approved until there is room, and the board can have changed by then. */
+async function buildApproved(number: number): Promise<void> {
+	await roomFor(number, "build");
+	const all = await openTickets();
+	const ticket = all.find((other) => other.number === number);
+	if (ticket && mayStart(ticket, all, project.agent)) await build(await readTicket(number));
+}
+
 async function run({ number, answer }: Job): Promise<void> {
-	// Said at once, so that the work before the agent is not seen as a standstill.
-	if (!answer) startStep(number, "build");
 	try {
-		await (answer ? answered(number, answer) : build(await readTicket(number)));
+		await (answer ? answered(number, answer) : buildApproved(number));
 	} catch (error) {
 		await stop(error, number);
 	} finally {

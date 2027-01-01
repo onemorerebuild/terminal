@@ -12,6 +12,8 @@ export type Round = {
 	sayOpen: (open: Checked) => Promise<void>;
 	/** `fresh` are the tickets that are new in Refined, each needs its place. */
 	plan: (fresh: number[]) => Promise<void>;
+	/** The tickets of this round, also what the refiner made itself. */
+	workedOn: () => number[];
 	tickets: () => Promise<RoundTicket[]>;
 	tell: (kind: News["kind"], text: string, tickets?: number[]) => void;
 	askApproval: (heading: string, numbers: number[]) => Promise<string>;
@@ -55,13 +57,14 @@ async function checkAndRepair(toRead: () => Promise<RoundTicket[]>, round: Round
 
 /** The refiner, the checker, then the planner, and only then the user hears that there is something to read. */
 export async function runRound(numbers: number[], round: Round): Promise<void> {
-	const { refine, plan, sayOpen, tickets, tell, askApproval, refineLog } = round;
+	const { refine, plan, sayOpen, workedOn, tickets, tell, askApproval, refineLog } = round;
 	const inColumn = async (column: string) => (await tickets()).filter(({ status }) => status === column);
 	const before = await inColumn("Refined");
-	const toRead = async () => (await inColumn("Refined")).filter(({ number }) => !numbersOf(before).includes(number));
+	const ownRefined = async () => (await inColumn("Refined")).filter(({ number }) => workedOn().includes(number));
+	const toRead = async () => (await ownRefined()).filter(({ number }) => !numbersOf(before).includes(number));
 	const tellQuestions = async () => {
 		const isOld = ({ number, body }: RoundTicket) => before.some((old) => old.number === number && old.body === body);
-		const asking = (await inColumn("Refined")).filter((ticket) => hasQuestion(ticket.body) && !isOld(ticket));
+		const asking = (await ownRefined()).filter((ticket) => hasQuestion(ticket.body) && !isOld(ticket));
 		for (const { number } of asking) tell("refining", questionText(number), [number]);
 	};
 	let stopped = false;
@@ -73,7 +76,7 @@ export async function runRound(numbers: number[], round: Round): Promise<void> {
 		stopped = true;
 		console.error(error);
 		// No tickets, so that it stays in the queue until the user heard it.
-		tell("stopped", `The refiner stopped: ${(error as Error).message}. The rest goes along with the next round, see ${refineLog}.`);
+		tell("stopped", `The refiner stopped: ${(error as Error).message}. See ${refineLog}.`);
 	}
 	if (stopped && !(await toRead()).length) return tellQuestions();
 	const open = await checkAndRepair(toRead, round);

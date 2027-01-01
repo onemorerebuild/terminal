@@ -1,9 +1,9 @@
 {
 	"sort_model": "anthropic/claude-haiku-5-5:low",
-	"agents_at_once": 3,
+	"too_much_cpu_percent": 90,
+	"too_much_memory_percent": 80,
 	"skill_triggers": "~/private/pi-stack/extensions/skill-triggers",
 	"red_before_new_builder": 3,
-	"refine_after_minutes": 1,
 	"quiet_minutes": 3,
 	"interrupt_after_minutes": 15,
 	"brief_words": 60,
