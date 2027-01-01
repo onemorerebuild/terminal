@@ -2390,6 +2390,32 @@ describe("the columns of the board while the chain runs", { concurrency: true },
 	});
 });
 
+describe("with more than 100 open tickets", { concurrency: true }, () => {
+	const numbers = Array.from({ length: 150 }, (_, index) => index + 1);
+	const many = (others: Played[] = []) => numbers.map((number) => others.find((other) => other.number === number) ?? played(number));
+
+	test("all tickets, bugs and cards on the board are read", async (context) => {
+		const board = await playBoard(newFolder(context), many().map((ticket) => ({ ...ticket, type: "Bug" })), {}, STATUSES);
+		for (const call of ["openTickets()", "openBugs()"])
+			assert.deepEqual((await board.ask(call)).map(({ number }: { number: number }) => number), numbers, call);
+		await board.ask("placeInColumn([150])");
+	});
+
+	test("the newest that is approved is built", async (context) => {
+		const board = await playBoard(newFolder(context), many(), { 150: "Approved" }, STATUSES);
+		await board.run();
+		assert.equal(await board.builds(150), 1);
+	});
+
+	test("a feature waits for a serious finding that is the newest", async (context) => {
+		const issues = many([played(1, { isFeature: true }), played(2, { feature: 1 }), played(150, { feature: 1 })]);
+		const board = await playBoard(newFolder(context), issues, { 1: "Building", 2: "Approved", 150: "Refined" }, STATUSES);
+		await board.run();
+		assert.equal(board.columnOf(2), "Checking");
+		assert.deepEqual(board.movesOf(1), []);
+	});
+});
+
 /** A board in memory. What is in `broken` fails. */
 function smallBoard(column: string) {
 	const state = { column, broken: [] as ("read" | "put")[], refused: undefined as Refused | undefined };
