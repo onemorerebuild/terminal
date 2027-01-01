@@ -1,4 +1,4 @@
-At most 800 words.
+At most 300 words.
 
 ## Why (never None)
 
@@ -7,6 +7,10 @@ What is wrong or missing now, for someone who does not read code.
 ## Do (never None)
 
 The result, not the steps to get there. Someone who knows nothing about it can start.
+
+## Changes (a list)
+
+The files or parts that this will probably change, as read in the code. The planner keeps work on the same parts apart.
 
 ## Not included
 

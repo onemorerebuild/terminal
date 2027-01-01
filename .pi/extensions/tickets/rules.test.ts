@@ -10,8 +10,8 @@ import { playBoard, startsRun, stepsThatRun, type Played } from "./chain-in-test
 import { columnNow, moveAgain, moveOrLater, type Board, type Refused } from "./columns.ts";
 import { changedBy, DEV, featureTree, mergeWithDev, keep, putIn, startOfTicket, takeOut, wrongWork } from "./branches.ts";
 import { command } from "./github.ts";
-import { anotherBuilder, built as builtStep, commentOf, goesOn, inDev, pullRequestOpen, reviewedGood, sentBack, started, stoppedAt, tellStep, testFailed, wentOn, wrongComment, type Step } from "./steps.ts";
-import { ALL_CHANGES, approvalText, firstSentence, reviewText, BEING_BUILT, handoverText, STATUSES, type Status, wrongHandover, columnId, commentsText, ticketFile, deliveryOf, nextJobs, explain, featureText, fill, folderName, line, list, mayStart, orderChanges, readNews, readTemplate, section, toApprove, toBuild, toDeliver, toRefine, wrongClose, hasQuestion, type Ticket, wrongBody, wrongDelivery, wrongFound, wrongNew, wrongOrder, wrongParts, wrongTitle, wrongToBuild, wrongUpdate, hasText, refused, resultWithoutReview, wrongBack, wrongPlace, wrongToPlan, wrongWaits, ticketOfFinding, wrongResult, isSerious, type Finding, withAnswer, wrongAnswer, hasWorkForChain, wrongCommit, type Commit, asSaid, isAnswered, wrongReply, wrongText, wrongToRewrite, wrongKeptText, wrongToKeep } from "./rules.ts";
+import { anotherBuilder, built as builtStep, commentOf, goesOn, inDev, pullRequestOpen, reviewedGood, sentBack, started, stoppedAt, tellStep, testFailed, waits, wentOn, wrongComment, type Step } from "./steps.ts";
+import { ALL_CHANGES, countWords, approvalText, firstSentence, reviewText, BEING_BUILT, handoverText, STATUSES, type Status, wrongHandover, columnId, commentsText, ticketFile, deliveryOf, nextJobs, explain, featureText, fill, folderName, line, list, mayStart, orderChanges, readNews, readTemplate, section, toApprove, toBuild, toDeliver, toRefine, wrongClose, hasQuestion, type Ticket, wrongBody, wrongDelivery, wrongFound, wrongNew, wrongOrder, wrongParts, wrongTitle, wrongToBuild, wrongUpdate, hasText, refused, resultWithoutReview, wrongBack, wrongPlace, wrongToPlan, wrongWaits, ticketOfFinding, wrongResult, isSerious, type Finding, withAnswer, wrongAnswer, hasWorkForChain, wrongCommit, type Commit, asSaid, isAnswered, wrongReply, wrongText, wrongToRewrite, wrongKeptText, wrongToKeep } from "./rules.ts";
 import { startHost } from "./host.ts";
 import { reloadWhenNewer } from "./reload.ts";
 import { isNewComment, kindIn, newsForHost, readComments, refineComments, rewrite, sortComments, takeComments, toRefineFor, toSort, whoAnswers, type CommentKind, type Taken, type Written } from "./comments.ts";
@@ -91,12 +91,12 @@ test("a new ticket has a title and a text", () => {
 });
 
 const parts = (texts: Record<string, string>) => Object.entries(texts).map(([part, text]) => ({ part, text }));
-const ticketParts = { Why: "It is slow.", Do: "Make it fast.", "Not included": "None", Settings: "None", "Feel first": "None", Expected: "- It is fast." };
-const bugParts = { "What goes wrong": "It stops.", Steps: "None", "Should happen": "It goes on.", Measured: "None", Do: "Solve it.", "Feel first": "None", Expected: "- It goes on." };
+const ticketParts = { Why: "It is slow.", Do: "Make it fast.", Changes: "- `rules.ts`", "Not included": "None", Settings: "None", "Feel first": "None", Expected: "- It is fast." };
+const bugParts = { "What goes wrong": "It stops.", Steps: "None", "Should happen": "It goes on.", Measured: "None", Do: "Solve it.", Changes: "None", "Feel first": "None", Expected: "- It goes on." };
 const resultParts = { "What works now": "It is fast.", "To try": "1. Start it.\n2. See that it is fast.", "Not solved": "None" };
 
 test("each kind of text is made from its template", () => {
-	assert.equal(fill(ticketTemplate("Feature"), parts(ticketParts)), "## Why\n\nIt is slow.\n\n## Do\n\nMake it fast.\n\n## Not included\n\nNone\n\n## Settings\n\nNone\n\n## Feel first\n\nNone\n\n## Expected\n\n- It is fast.");
+	assert.equal(fill(ticketTemplate("Feature"), parts(ticketParts)), "## Why\n\nIt is slow.\n\n## Do\n\nMake it fast.\n\n## Changes\n\n- `rules.ts`\n\n## Not included\n\nNone\n\n## Settings\n\nNone\n\n## Feel first\n\nNone\n\n## Expected\n\n- It is fast.");
 	assert.deepEqual(ticketTemplate("Task"), ticketTemplate("Feature"));
 	assert.match(fill(ticketTemplate("Bug"), parts(bugParts)), /^## What goes wrong\n\nIt stops\.\n\n## Steps\n\nNone\n\n## Should happen\n/);
 	const pullRequest = fill(pullRequestTemplate(), parts({ ...resultParts, Tickets: "Closes #1." }));
@@ -120,6 +120,28 @@ test("every part of a template is required", () => {
 	assert.match(refused({ Steps: "None" }), /"Steps" is not a part/);
 	assert.match(refused({ Why: ["see ", "home", "someone"].join("/") }), /home folder/);
 	assert.match(wrongParts(pullRequestTemplate(), parts({ ...resultParts, Tickets: "#1" }))!, /"Tickets" is not a part/);
+});
+
+/** The parts of `ticketParts` and `bugParts`, with this many words together. */
+const ofWords = (filled: Record<string, string>, first: string, count: number) =>
+	parts({ ...filled, [first]: "word ".repeat(count - countWords(Object.values({ ...filled, [first]: "" }).join("\n"))) });
+
+test("a ticket of more than 300 words is refused, with the advice to split it", () => {
+	for (const [type, filled, first] of [["Task", ticketParts, "Why"], ["Bug", bugParts, "What goes wrong"]] as const) {
+		assert.equal(wrongParts(ticketTemplate(type), ofWords(filled, first, 300)), undefined);
+		assert.match(wrongParts(ticketTemplate(type), ofWords(filled, first, 301))!, /301 words, at most 300.*Split it/);
+	}
+	assert.match(wrongNew("Title", "word ".repeat(301))!, /301 words, at most 300.*Split it/);
+});
+
+test("a feature with tickets under it can be longer than a ticket", () => {
+	const filled = { Why: "It is slow.", Choices: "None", "Not included": "None", "To try": "1. Start it." };
+	assert.equal(wrongParts(featureTemplate(), ofWords(filled, "Why", 301)), undefined);
+});
+
+test("an answer of the user under a full ticket does not count for its limit", () => {
+	const ticket = { number: 1, status: "Stopped", isFeature: false };
+	assert.equal(wrongAnswer(ticket, true, "word ".repeat(301)), undefined);
 });
 
 test("only words count for the limit of a template", () => {
@@ -165,6 +187,10 @@ test("a ticket waits for one that is not approved or in dev", () => {
 	assert.deepEqual(toBuild([approved(1, [9]), approved(2, [1]), approved(3)], "me"), [3]);
 	assert.deepEqual(toBuild([approved(1, [2]), approved(2, [], { status: "Refined" })], "me"), []);
 	assert.deepEqual(toBuild([approved(1, [2]), approved(2, [1])], "me"), []);
+});
+
+test("the reason of a wait is a comment with which ticket and which part", () => {
+	assert.match(commentOf(waits(189, "both change `github.ts`", "`plan-1`")), /^\*\*Waits\*\*\n\nFor #189: both change `github\.ts`\n\nSession: `plan-1`\./);
 });
 
 test("a ticket for our own tools is built like every other", () => {
@@ -964,7 +990,7 @@ many parts it touches, not at how long the text is.
 
 # What happens around you
 
-You start by yourself when nothing was added to Next for 15 minutes. The tool
+You start by yourself when nothing was added to Next for 1 minute. The tool
 checks the form of a ticket and refuses what is missing. After you the planner
 looks at the order, and then the user reads everything in one go. So you do not
 set the order, and you do not ask the questions one by one: they are in the
@@ -996,6 +1022,11 @@ can only try them together. What stands alone stays alone.
 
 You check if the difficulty is right. You do not change what a ticket asks. When
 it is not clear or too big, it goes back to the refiner, with the reason.
+
+A ticket does one thing and has at most 300 words. One in Refined that does more
+than one thing goes back too. A ticket that is refined again gets no more work in
+it: what is new becomes its own ticket. A feature with tickets under it can be
+longer, the plan is there.
 
 # What happens around you
 
@@ -1468,7 +1499,7 @@ test("a round starts after 15 minutes without something new, not before, and onl
 });
 
 test("how long Next is quiet before a round is a setting", () => {
-	assert.equal(refineAfterMinutes(path.resolve(import.meta.dirname, "../../..")), 15);
+	assert.equal(refineAfterMinutes(path.resolve(import.meta.dirname, "../../..")), 1);
 });
 
 test("a question for the user is found in a ticket", () => {

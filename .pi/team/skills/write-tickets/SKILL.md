@@ -35,7 +35,7 @@ Read the rules of a step before you do it.
    - [rules/check-it-fits.md](rules/check-it-fits.md)
 5. **Research** What nobody knows goes to researchers on Haiku, several at the same time. The answer goes in the ticket.
    - [rules/research-first.md](rules/research-first.md)
-6. **Split** One result for each ticket. Too small alone goes together.
+6. **Split** One result for each ticket, in at most 300 words. Too small alone goes together. Refining again adds no work.
    - [rules/one-result.md](rules/one-result.md)
 7. **Write** In the template, with a difficulty.
    - [rules/write-in-the-template.md](rules/write-in-the-template.md)
