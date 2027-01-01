@@ -34,13 +34,6 @@ let
     grep -qs check-code devenv.nix || exit 0
     exec devenv --quiet shell -- prek run
   '';
-  # Only here the commit is made, so its signature can be seen. --no-verify does not skip it.
-  referenceTransaction = pkgs.writeShellScript "reference-transaction" ''
-    [ "$1" = prepared ] || exit 0
-    check="$(git rev-parse --show-toplevel 2>/dev/null)/.pi/extensions/tickets/commit-hook.ts"
-    [ -f "$check" ] || exit 0
-    exec ${pkgs.nodejs}/bin/node "$check"
-  '';
 in
 {
   # https://devenv.sh/basics/
@@ -121,7 +114,7 @@ in
   tasks."devenv:git-hooks:install".exec = lib.mkForce ''
     hooks="$(git rev-parse --path-format=absolute --git-path hooks)"
     install ${preCommit} "$hooks/pre-commit"
-    install ${referenceTransaction} "$hooks/reference-transaction"
+    bash "${config.devenv.root}/.pi/extensions/tickets/install-commit-check.sh" ${pkgs.nodejs}/bin/node
   '';
 
   # See full reference at https://devenv.sh/reference/options/

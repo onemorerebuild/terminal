@@ -377,6 +377,59 @@ test("two tickets that change the same line collide, and the branch of the featu
 	assert.equal(await git(tree, "branch", "--show-current"), start);
 });
 
+/** A feature where the next ticket collides in a file of the commit check, with the hook of this folder installed. */
+async function collidingInCheck(context: TestContext) {
+	const { folder, repo, git, ticketBranch } = await repository(context);
+	const rules = ".pi/extensions/tickets/rules.ts";
+	fs.cpSync(import.meta.dirname, path.join(repo, path.dirname(rules)), { recursive: true });
+	// The user can have .pi/ in the git ignore of their own.
+	await git(repo, "config", "core.excludesFile", "/dev/null");
+	await git(repo, "add", ".pi");
+	await git(repo, "commit", "-q", "-m", "tools");
+	await git(repo, "update-ref", "refs/remotes/origin/main", "HEAD");
+	const start = await startOfTicket(repo, inFeature);
+	const text = fs.readFileSync(path.join(repo, rules), "utf8");
+	await ticketBranch("one", start, rules, `${text}export const one = 1;\n`);
+	await ticketBranch("two", start, rules, `${text}export const two = 2;\n`);
+	const tree = await featureTree(repo, folder, start);
+	await putIn(tree, start, "one", "Put in one");
+	await keep(tree, start);
+	const install = () => command("bash", [path.join(import.meta.dirname, "install-commit-check.sh"), process.execPath], repo);
+	await install();
+	const collides = async () => {
+		assert.deepEqual(await putIn(tree, start, "two", "Put in two"), [rules]);
+		assert.equal(await git(tree, "status", "--porcelain"), "");
+		assert.equal(await git(tree, "branch", "--show-current"), start);
+	};
+	const refuses = () => assert.rejects(git(tree, "commit", "-q", "--allow-empty", "-m", "wrong"), /The commit "wrong" is refused/);
+	return { repo, git, collides, refuses };
+}
+
+test("a merge that collides in a file of the commit check gives the files, and leaves nothing behind", async (context) => {
+	const { collides } = await collidingInCheck(context);
+	await collides();
+});
+
+test("with the commit check installed a wrong commit is refused", async (context) => {
+	const { refuses } = await collidingInCheck(context);
+	await refuses();
+});
+
+test("an older worktree that puts its hook back does not undo the commit check", async (context) => {
+	const { repo, git, collides, refuses } = await collidingInCheck(context);
+	const old = path.join(repo, "..", "old-hook");
+	// As the devenv.nix of before writes and installs it.
+	fs.writeFileSync(old, `#!/usr/bin/env bash
+[ "$1" = prepared ] || exit 0
+check="$(git rev-parse --show-toplevel 2>/dev/null)/.pi/extensions/tickets/commit-hook.ts"
+[ -f "$check" ] || exit 0
+exec ${process.execPath} "$check"
+`);
+	await command("install", [old, path.join(await git(repo, "rev-parse", "--path-format=absolute", "--git-path", "hooks"), "reference-transaction")], repo);
+	await collides();
+	await refuses();
+});
+
 test("a ticket that starts during the full test does not get what is still tested", async (context) => {
 	const { folder, repo, git, ticketBranch } = await repository(context);
 	const start = await startOfTicket(repo, inFeature);
