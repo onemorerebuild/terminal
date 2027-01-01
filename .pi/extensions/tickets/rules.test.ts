@@ -22,7 +22,7 @@ import { agentArgs, BUILD_PROMPT, readNamedProfile, readProfile, toolProblemIn, 
 import { addAgain, changeQueue, finish, offer, passedOver, put, putRefused, questionAnswered, readQueue, rememberLookedAt, settle, startKeeping, startRound, takeFirst, withTickets, type Moment, type Queue } from "./queue.ts";
 import { keepBusy, oneAtATime, runRound, startAgainOnce } from "./schedule.ts";
 import { logNewPart, messageWithCall, startAfter, type Entry, type Followed } from "./session-log.ts";
-import { difficultyModels, difficultyNames, featureTemplate, pullRequestTemplate, ticketTemplate, oneHigher } from "./templates.ts";
+import { difficultyModels, difficultyNames, featureTemplate, logModel, pullRequestTemplate, ticketTemplate, oneHigher } from "./templates.ts";
 import { comeBack, lessonsText, mistakesOf, readPitfalls, unusedRules, wrongLesson } from "./lessons.ts";
 import { noteUnreliable, type Bug } from "./unreliable.ts";
 import { standstills, standstillText, toTell, type Facts, type Running, type Seen } from "./standstill.ts";
@@ -598,8 +598,9 @@ function team(context: TestContext, files: Record<string, string> = {}) {
 }
 
 test("a profile is read, and the text for everyone comes first", (context) => {
-	assert.deepEqual(readProfile(team(context), "build"), {
-		name: "builder", tools: ["read", "bash"], skills: [], startsWith: [], text: "For everyone.\n\nI am the builder.",
+	const root = team(context, { "profiles/builder.md": profileText("builder").replace("starts_with:", "starts_with: decided, chosen") });
+	assert.deepEqual(readProfile(root, "build"), {
+		name: "builder", tools: ["read", "bash"], skills: [], startsWith: ["decided", "chosen"], text: "For everyone.\n\nI am the builder.",
 	});
 });
 
@@ -636,9 +637,8 @@ test("an agent is started with only the tools and skills of its profile", (conte
 });
 
 test("the prompt of an agent names the skills of its profile", () => {
-	const root = path.resolve(import.meta.dirname, "../../..");
-	assert.equal(withSkills(readNamedProfile(root, "researcher"), "Your question: which port?"), "/skill:research Your question: which port?");
-	assert.equal(withSkills(readNamedProfile(root, "host"), "Hello"), "Hello");
+	assert.equal(withSkills({ skills: ["research", "tmux"] }, "Which port?"), "/skill:research /skill:tmux Which port?");
+	assert.equal(withSkills({ skills: [] }, "Hello"), "Hello");
 });
 
 test("the reviewer can not edit or write", () => {
@@ -829,7 +829,7 @@ function startedHost(argv: string[]) {
 		setModel: async (model: string) => !!(seen.model = model),
 		setThinkingLevel: (level: string) => (seen.model += `:${level}`),
 	};
-	startHost(pi as any, readNamedProfile(root, "host"), argv, () => (seen.added = true));
+	startHost(pi as any, { ...readNamedProfile(root, "host"), model: "some/model:low" }, argv, () => (seen.added = true));
 	return seen;
 }
 
@@ -856,7 +856,7 @@ test("the host starts with the model of its profile, a session that goes on keep
 	await host.on.get("session_start")!({}, sessionWith("message"));
 	assert.equal(host.model, "of the user");
 	await host.on.get("session_start")!({}, sessionWith("model_change"));
-	assert.equal(host.model, "anthropic/claude-opus-5-6:medium");
+	assert.equal(host.model, "some/model:low");
 });
 
 test("with --plain the tools and the model of the user stay, and nothing takes from the queue", () => {
@@ -1503,10 +1503,9 @@ test("a rule that did not come up for 90 days is given, and a newer one is not",
 	assert.deepEqual(unusedRules(readLog(log), added, [], 90, now + 90 * day), ["unwrap", "taste", "number-cast"]);
 });
 
-test("every pitfall in the list has a name and its skills", () => {
-	const pitfalls = readPitfalls(path.resolve(import.meta.dirname, "../../.."));
-	assert.deepEqual(pitfalls.get("give-it-back"), ["plan-the-order", "think-out-the-work"]);
-	assert.ok(!pitfalls.has("Name"));
+test("every pitfall in the list has a name and its skills", (context) => {
+	const root = team(context, { "skills/pitfalls.md": "# Names\n\n| Name | Skills |\n| --- | --- |\n| unwrap | writing-rust |\n| give-it-back | plan-the-order, think-out-the-work |\n" });
+	assert.deepEqual([...readPitfalls(root)], [["unwrap", ["writing-rust"]], ["give-it-back", ["plan-the-order", "think-out-the-work"]]]);
 });
 
 test("a program that does not read its input is no problem", async () => {
@@ -1533,7 +1532,7 @@ test("the last part is done when pi is gone, also when it was killed", async (co
 	assert.ok(!fs.existsSync(log));
 	pi.kill("SIGKILL");
 	await until(() => readLog(log).length > 0);
-	assert.deepEqual(readLog(log).map(({ profile, words }) => [profile, words]), [["builder", "anthropic/claude-haiku-5-5:low"]]);
+	assert.deepEqual(readLog(log).map(({ profile, words }) => [profile, words]), [["builder", logModel(project)]]);
 });
 
 test("the session of every agent is followed for the log", async (context) => {
@@ -1543,10 +1542,9 @@ test("the session of every agent is followed for the log", async (context) => {
 	}
 });
 
-/** What an agent with this profile gets with its first turn, in a session that has these entries. */
-async function givenAtStart(log: string, profile: string, ticket?: number, ...entries: string[]): Promise<string | undefined> {
+/** What an agent that starts with these kinds gets with its first turn, in a session that has these entries. */
+async function givenAtStart(log: string, startsWith: Draft["kind"][], ticket?: number, ...entries: string[]): Promise<string | undefined> {
 	let start!: (event: object, ctx: object) => Promise<{ message: { content: string } } | undefined>;
-	const { startsWith } = readNamedProfile(path.resolve(import.meta.dirname, "../../.."), profile);
 	giveAtStart({ on: (_event: string, handler: typeof start) => (start = handler) } as any, log, () => startsWith, ticket);
 	const given = await start({}, { sessionManager: { getEntries: () => entries.map((type) => ({ type })) } });
 	return given?.message.content;
@@ -1564,9 +1562,8 @@ const linesGiven = (text?: string) => text!.split("\n").slice(1);
 
 test("an agent gets only the kinds of its profile, and with a ticket only the lines of that ticket", async (context) => {
 	const log = logOfTwoTickets(context);
-	for (const profile of ["builder", "reviewer"])
-		assert.deepEqual(linesGiven(await givenAtStart(log, profile, 2)), ["5. #2 decided: decided of 2", "6. #2 chosen: chosen of 2"]);
-	assert.deepEqual(linesGiven(await givenAtStart(log, "host")), ["4. #1 question: question of 1", "8. #2 question: question of 2"]);
+	assert.deepEqual(linesGiven(await givenAtStart(log, ["decided", "chosen"], 2)), ["5. #2 decided: decided of 2", "6. #2 chosen: chosen of 2"]);
+	assert.deepEqual(linesGiven(await givenAtStart(log, ["question"])), ["4. #1 question: question of 1", "8. #2 question: question of 2"]);
 });
 
 test("what an agent gets from the log at its start does not go in the log again", async (context) => {
@@ -1584,15 +1581,15 @@ test("what an agent gets from the log at its start does not go in the log again"
 test("what is closed is not given", async (context) => {
 	const log = logOfTwoTickets(context);
 	addLine(log, { ...draft, ticket: 2, closes: 4 }, source);
-	assert.deepEqual(linesGiven(await givenAtStart(log, "host")), ["8. #2 question: question of 2"]);
+	assert.deepEqual(linesGiven(await givenAtStart(log, ["question"])), ["8. #2 question: question of 2"]);
 });
 
 test("without open lines nothing is added, and a session that goes on gets nothing again", async (context) => {
-	assert.equal(await givenAtStart(newLog(context), "host"), undefined);
+	assert.equal(await givenAtStart(newLog(context), ["question"]), undefined);
 	const log = logOfTwoTickets(context);
-	assert.equal(await givenAtStart(log, "builder", 3), undefined);
-	assert.equal(await givenAtStart(log, "planner"), undefined);
-	assert.equal(await givenAtStart(log, "host", undefined, "message"), undefined);
+	assert.equal(await givenAtStart(log, ["decided", "chosen"], 3), undefined);
+	assert.equal(await givenAtStart(log, []), undefined);
+	assert.equal(await givenAtStart(log, ["question"], undefined, "message"), undefined);
 });
 
 test("git is asked where a ticket is, at that moment", async (context) => {
@@ -2208,10 +2205,11 @@ test("a ticket that stopped during the review goes on with the review", async ()
 	assert.deepEqual((await looped([[]], { ...newLoop(), atReview: true })).steps, ["review"]);
 });
 
-test("after Heavy comes a new builder on Heavy", () => {
-	assert.equal(oneHigher(project, "Light"), "Normal");
-	assert.equal(oneHigher(project, "Normal"), "Heavy");
-	assert.equal(oneHigher(project, "Heavy"), "Heavy");
+test("a harder builder is one difficulty higher, and after the highest it stays there", (context) => {
+	const root = team(context, { "settings.json": JSON.stringify({ difficulties: { Small: {}, Middle: {}, Large: {} } }) });
+	assert.equal(oneHigher(root, "Small"), "Middle");
+	assert.equal(oneHigher(root, "Middle"), "Large");
+	assert.equal(oneHigher(root, "Large"), "Large");
 });
 
 test("medium and low do not go back, and each becomes a ticket", async () => {
@@ -2581,32 +2579,14 @@ test("each step has its own comment, with what it tells and the session", () => 
 	}
 });
 
-test("a ticket that goes back once and stops after that has all its steps, in order", async () => {
-	const posted: string[] = [];
-	const tell = async (step: Step) => void (await tellStep(step, [], async (body) => posted.push(body)));
-	const loop = newLoop();
-	const serious: Finding = { weight: "high", wrong: "It jumps.", where: "a", seen: "b", should: "c", pitfall: "new" };
-	const steps = {
-		build: () => tell(builtStep("It scrolls.", "")),
-		review: async () => [serious],
-		reviewed: () => tell(sentBack(loop.failed, "It jumps.", "")),
-		save: async () => {},
-	};
-	await tell(started("some/model", ""));
-	await buildAndReview(loop, steps);
-	loop.atReview = true;
-	await buildAndReview(loop, steps);
-	await tell(stoppedAt("the push was refused", "Say what has to change.", ""));
-	assert.deepEqual(posted.map((body) => body.split("\n")[0]), ["**Started**", "**Built**", "**Reviewed, sent back**", "**Built**", "**Stopped**"]);
-	assert.match(posted[2], /Round 1\./);
-});
-
 test("a comment that is too long or has the path of a home folder is refused, and not posted", async () => {
 	const long = goesOn("word ".repeat(80), "");
 	const personal = goesOn(`It is in ${homePath}/file.`, "");
 	assert.match(wrongComment(long)!, /at most 80/);
 	assert.match(wrongComment(personal)!, /home folder/);
-	for (const step of [long, personal]) await assert.rejects(tellStep(step, [], async () => assert.fail("posted")));
+	const posted: string[] = [];
+	for (const step of [long, personal]) await assert.rejects(tellStep(step, [], async (body) => posted.push(body)));
+	assert.deepEqual(posted, []);
 	assert.equal(wrongComment(reviewedGood("word ".repeat(200), "")), undefined);
 });
 
@@ -2641,6 +2621,14 @@ describe("the columns of the board while the chain runs", { concurrency: true },
 		const red = ["Building", "Checking"];
 		const sentBack = ["Building", "Checking"];
 		assert.deepEqual(board.movesOf(1), [...red, ...sentBack, "Building", "Checking", "Review"]);
+	});
+
+	test("a ticket that goes back once and stops after that has all its steps under it, in order", async (context) => {
+		const board = await playBoard(newFolder(context), [played(1)], { 1: "Approved" }, STATUSES, { "review-1": ["high", "stops", "stops"] });
+		await board.run();
+		const comments = board.commentsOf(1);
+		assert.deepEqual(comments.map((body) => body.split("\n")[0]), ["**Started**", "**Built**", "**Reviewed, sent back**", "**Built**", "**Went on by itself**", "**Stopped**"]);
+		assert.match(comments[2], /Round 1\./);
 	});
 
 	test("a ticket that stops stays in Stopped, and goes on when the user drags it to Approved", async (context) => {

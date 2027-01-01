@@ -92,6 +92,11 @@ function playGitHub(folder: string, args: string[]): string {
 	});
 	const command = args.slice(0, 2).join(" ");
 	if (command === "api user") return NAME;
+	const commented = args[1]?.match(/issues\/(\d+)\/comments$/)?.[1];
+	if (commented) {
+		fs.appendFileSync(file("comments"), `${JSON.stringify([Number(commented), after("-f").replace(/^body=/, "")])}\n`);
+		return "";
+	}
 	if (command === "api graphql") {
 		const query = args.join("\n");
 		if (query.includes("field(name:")) return JSON.stringify({ data: { organization: { projectV2: { id: "board", field: { id: "status", options: read("columns").split("\n").map((name) => ({ id: name, name })) } } } } });
@@ -196,6 +201,10 @@ export async function playBoard(folder: string, issues: Played[], columns: Recor
 
 	fs.cpSync(path.resolve(import.meta.dirname, "../../team"), path.join(repo, ".pi/team"), { recursive: true });
 	fs.cpSync(import.meta.dirname, path.join(repo, ".pi/extensions/tickets"), { recursive: true });
+	// The ways that are played count on these, whatever the user has chosen.
+	const settingsFile = path.join(repo, ".pi/team/settings.json");
+	const settings = { ...JSON.parse(fs.readFileSync(settingsFile, "utf8")), agents_at_once: 3, red_before_new_builder: 3, longest_minutes: { build: 45, review: 30, CI: 30, refine: 45 } };
+	fs.writeFileSync(settingsFile, JSON.stringify(settings));
 	fs.writeFileSync(path.join(repo, ".gitignore"), "TICKET.md\n");
 	const git = (...args: string[]) => command("git", args, repo);
 	await git("init", "-q", "-b", "main");
@@ -293,6 +302,8 @@ export async function playBoard(folder: string, issues: Played[], columns: Recor
 		/** The runs that `test.yml` started, as `event branch`. */
 		runs: () => read("started").split("\n").map((run) => run.split(" ").slice(0, 2).join(" ")),
 		tested: () => read("started").split("\n").map((run) => run.split(" ")[2]),
+		/** The comments that the scripts put under a ticket, oldest first. */
+		commentsOf: (number: number) => read("comments").split("\n").filter(Boolean).map((line): [number, string] => JSON.parse(line)).filter(([of]) => of === number).map(([, body]) => body),
 		reviews: (number: number) => read("reviews").split("\n").filter((of) => of === String(number)).length,
 		branchesOnOrigin: () => command("git", ["branch", "--format=%(refname:short)"], file("origin")).then((names) => names.split("\n")),
 		builds: (number: number) => command("git", ["log", "--all", "--format=%s", `--grep=^Ticket ${number}: more work`], repo).then((log) => log.split("\n").filter(Boolean).length),

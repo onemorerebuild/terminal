@@ -120,13 +120,11 @@ fn font_does_not_shrink_to_nothing() {
 
     window
         .update(&mut cx, |view, window, cx| {
-            let press = KeyDownEvent {
-                keystroke: gpui::Keystroke::parse("ctrl--").unwrap(),
-                is_held: false,
-                prefer_character_input: false,
-            };
-            view.key_down(&press, window, cx);
-            assert_eq!(view.text.font_size, px(14.));
+            view.font_step = px(4.);
+            for size in [10., 6., 2., 2.] {
+                view.key_down(&key_down("ctrl--"), window, cx);
+                assert_eq!(view.text.font_size, px(size));
+            }
         })
         .unwrap();
 }

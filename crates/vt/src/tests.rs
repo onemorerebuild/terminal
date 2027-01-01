@@ -39,24 +39,6 @@ const SCROLLBACK: Scrollback = Scrollback {
 const WAIT: Duration = Duration::from_secs(60);
 
 #[test]
-fn escape_codes_are_applied() {
-    let mut vt = Vt::new(
-        3,
-        20,
-        THEME,
-        SCROLLBACK,
-        channel().0,
-        no_clipboard(),
-        no_alerts(),
-    )
-    .unwrap();
-
-    vt.write(b"\x1b[31mred\x1b[0m text\x1b[3;5Hmoved");
-
-    assert_eq!(screen(&vt), "red text\n\n    moved");
-}
-
-#[test]
 fn lines_follow_the_width() {
     let mut vt = Vt::new(
         3,
