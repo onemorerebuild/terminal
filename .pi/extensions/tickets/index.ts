@@ -4,10 +4,11 @@ import * as path from "node:path";
 import { StringEnum } from "@earendil-works/pi-ai";
 import { SessionManager, type ExtensionAPI, type ExtensionCommandContext, type SessionEntry } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
-import { checkAccount, closeAsSame, git, isAlive, isTaken, lock, logs, move, newBug, newTicket, nextMilestone, openTickets, placeInColumn, progressLog, progressOf, project, putUnder, readTicket, refineLock, report, root, sendBack, setDifficulty, setWaits, signal, tell, tidy, trees, waitingTickets, writeTicket, writeBody } from "./github.ts";
+import { checkAccount, closeAsSame, git, isAlive, isTaken, lock, logs, move, newBug, newTicket, nextMilestone, openTickets, placeInColumn, progressLog, progressOf, project, putUnder, readTicket, refineLock, addComment, root, saveProgress, sessions, sendBack, setDifficulty, setWaits, signal, tell, tidy, trees, waitingTickets, writeTicket, writeBody } from "./github.ts";
 import { addLine, closedQuestions, gitStatus, LINE_KINDS, linesOf, type Message, openQuestions, readLog, showLines } from "./progress.ts";
 import { addAgain, changeQueue, finish, listQueue, offer, put, putRefused, readQueue, settle, startRound, takeFirst, withTickets, type Item } from "./queue.ts";
 import { approvedFeatures, commentsText, explain, fill, FOR_LATER, hasQuestion, LABELS, line, list, type News, outsiderNote, readNews, refused, STATUSES, toApprove, hasWorkForChain, toRefine, wrongBack, wrongClose, wrongDelivery, wrongFound, wrongNew, wrongOrder, wrongParts, wrongPlace, wrongToPlan, wrongUpdate, wrongWaits, WEIGHTS, findingsText, isSerious, wrongResult, withAnswer, wrongAnswer } from "./rules.ts";
+import { built, goesOn, wrongComment } from "./steps.ts";
 import { wrongTools, readNamedProfile } from "./profiles.ts";
 import { startHost } from "./host.ts";
 import { stopCommands } from "./commands.ts";
@@ -93,8 +94,8 @@ function resultTool(pi: ExtensionAPI, number: number): void {
 		async execute(_id, { found, parts }) {
 			refuse(wrongResult(pullRequestTemplate(), found, parts));
 			const result = found.some(isSerious) ? undefined : parts;
-			const last = result ? fill(pullRequestTemplate(), [...result, { part: "Tickets", text: `#${number}` }]) : findingsText(found);
-			await report(number, { found, result, last });
+			const said = result ? fill(pullRequestTemplate(), [...result, { part: "Tickets", text: `#${number}` }]) : findingsText(found);
+			saveProgress(number, { found, result, said });
 			return answer(`The result of #${number} is saved.`);
 		},
 	});
@@ -109,7 +110,7 @@ function questionTool(pi: ExtensionAPI, number: number): void {
 		parameters: Type.Object({ question: Type.String() }),
 		async execute(_id, { question }) {
 			refuse(wrongUpdate(question));
-			await report(number, { question: question.trim() });
+			saveProgress(number, { question: question.trim() });
 			return { ...answer("The question goes to the user. Stop now."), terminate: true };
 		},
 	});
@@ -123,9 +124,9 @@ function updateTool(pi: ExtensionAPI, number: number): void {
 		promptSnippet: "Tell how it goes with your ticket",
 		parameters: Type.Object({ text: Type.String() }),
 		async execute(_id, { text }) {
-			refuse(wrongUpdate(text));
-			await report(number, { last: text.trim() });
-			return answer(`Posted on #${number}.`);
+			refuse(wrongUpdate(text) ?? wrongComment(built(text.trim(), sessions({ build: progressOf(number).build }))));
+			saveProgress(number, { last: text.trim() });
+			return answer(`The update of #${number} is saved.`);
 		},
 	});
 }
@@ -322,10 +323,12 @@ function answerTool(pi: ExtensionAPI): void {
 		parameters: Type.Object({ number: Type.Integer(), answer: Type.String() }),
 		async execute(_id, { number, answer: said }) {
 			const ticket = await readTicket(number);
-			refuse(wrongAnswer(ticket, !!progressOf(number).problem, said));
+			const step = goesOn(said, sessions(progressOf(number)));
+			refuse(wrongAnswer(ticket, !!progressOf(number).problem, said) ?? wrongComment(step));
 			await checkAccount();
 			await writeBody(number, withAnswer(ticket.body, said));
 			await move(number, "Approved");
+			await addComment(number, step);
 			return answer(`The answer is in #${number}, the work goes on by itself.`);
 		},
 	});
@@ -357,7 +360,9 @@ function deliverTool(pi: ExtensionAPI): void {
 		async execute(_id, { number }) {
 			refuse(wrongDelivery(number, await openTickets()));
 			await checkAccount();
-			await report(number, { deliver: true, problem: undefined });
+			const progress = progressOf(number);
+			if (progress.problem) await addComment(number, goesOn("The pull request is tried again.", sessions(progress)));
+			saveProgress(number, { deliver: true, problem: undefined });
 			return answer(`The review of #${number} starts by itself, then its pull request opens.`);
 		},
 	});

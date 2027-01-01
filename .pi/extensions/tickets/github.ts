@@ -3,8 +3,9 @@ import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 import { promisify } from "node:util";
-import { AGENT_MARK, type Comment, columnId, type Delivery, type Filled, type Finding, folderName, hasText, type News, orderChanges, section, type Status, type Ticket, ticketFile } from "./rules.ts";
+import { type Comment, columnId, type Delivery, type Filled, type Finding, folderName, hasText, type News, orderChanges, section, type Status, type Ticket, ticketFile } from "./rules.ts";
 import { ticketTemplate } from "./templates.ts";
+import { type Step, tellStep } from "./steps.ts";
 import type { Loop } from "./loop.ts";
 import type { Run, Waiting } from "./ci.ts";
 import type { Bug } from "./unreliable.ts";
@@ -367,7 +368,7 @@ export async function writeTicket(number: number, body: string, label: string, d
 	await move(number, "Refined");
 }
 
-export type Progress = { comment?: number; branch?: string; build?: string; review?: string; built?: boolean; order?: string; problem?: string; last?: string; result?: Filled[]; found?: Finding[]; question?: string; loop?: Loop; ci?: Waiting; deliver?: boolean; holds?: number[]; delivery?: Delivery; byItself?: string[] };
+export type Progress = { told?: string[]; branch?: string; build?: string; review?: string; built?: boolean; problem?: string; last?: string; said?: string; result?: Filled[]; found?: Finding[]; question?: string; loop?: Loop; ci?: Waiting; deliver?: boolean; holds?: number[]; delivery?: Delivery };
 
 export const progressOf = (number: number): Progress => {
 	const file = path.join(logs, `${number}.json`);
@@ -376,29 +377,15 @@ export const progressOf = (number: number): Progress => {
 
 export const sessions = ({ build, review }: Progress) => [build, review].filter(Boolean).map((name) => `\`${name}\``).join(" and ");
 
-export function commentOf(progress: Progress): string {
-	const lines = [
-		progress.last,
-		progress.order && `**The order was wrong:** ${progress.order}`,
-		progress.byItself && `**Went on by itself:**\n\n${progress.byItself.map((words) => `- ${words}`).join("\n")}`,
-		progress.problem && `**Stopped:** ${progress.problem}`,
-		progress.branch ? `Branch \`${progress.branch}\`, sessions ${sessions(progress)}` : "No session yet.",
-	];
-	return [...lines.filter(Boolean), AGENT_MARK].join("\n\n");
+export function saveProgress(number: number, news: Progress): void {
+	fs.mkdirSync(logs, { recursive: true });
+	fs.writeFileSync(path.join(logs, `${number}.json`), JSON.stringify({ ...progressOf(number), ...news }));
 }
 
-/** A ticket has one comment of the agents, which is edited. */
-export async function report(number: number, news: Progress): Promise<void> {
-	const progress = { ...progressOf(number), ...news };
-	const body = commentOf(progress);
-	if (progress.comment) {
-		await gh("api", "-X", "PATCH", `repos/${REPO}/issues/comments/${progress.comment}`, "-f", `body=${body}`);
-	} else {
-		const id = await gh("api", `repos/${REPO}/issues/${number}/comments`, "-f", `body=${body}`, "--jq", ".id");
-		progress.comment = Number(id);
-	}
-	fs.mkdirSync(logs, { recursive: true });
-	fs.writeFileSync(path.join(logs, `${number}.json`), JSON.stringify(progress));
+export async function addComment(number: number, step: Step, once?: string): Promise<void> {
+	const post = (body: string) => gh("api", `repos/${REPO}/issues/${number}/comments`, "-f", `body=${body}`);
+	const told = await tellStep(step, progressOf(number).told ?? [], post, once);
+	saveProgress(number, { told });
 }
 
 export async function openPullRequest(title: string, branch: string, body: string): Promise<string> {
@@ -435,7 +422,7 @@ export async function tidyFeature(folder: string): Promise<number[]> {
 	if (request?.state !== "MERGED" || !(await isOnMain(request.headRefOid))) return [];
 	const done = [...delivery.tickets, ...(delivery.closesFeature ? [number] : [])];
 	for (const ticket of done) await move(ticket, "Done");
-	await report(number, { delivery: undefined });
+	saveProgress(number, { delivery: undefined });
 	if (delivery.closesFeature && request.headRefOid === (await git("rev-parse", branch))) {
 		await git("worktree", "remove", path.join(trees, folder));
 		await git("branch", "-D", branch);
