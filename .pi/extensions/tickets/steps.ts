@@ -1,5 +1,5 @@
 // The comments under a ticket: one for each step, which is never changed.
-import { AGENT_MARK, countWords, personal } from "./rules.ts";
+import { AGENT_MARK, countWords, cutTo, personal } from "./rules.ts";
 
 export type Step = { name: string; text: string; anyLength?: boolean };
 
@@ -11,9 +11,7 @@ const inSession = (sessions: string) => (sessions ? `Session: ${sessions}.` : ""
 /** What a script puts together can be long, then the part that varies is cut. */
 function fitted(name: string, text: string, ...after: string[]): Step {
 	const room = COMMENT_WORDS - countWords([name, ...after].join(" "));
-	const words = text.split(" ");
-	const short = countWords(text) > room ? `${words.slice(0, room).join(" ")} …` : text;
-	return { name, text: paragraphs(short, ...after) };
+	return { name, text: paragraphs(cutTo(text, room), ...after) };
 }
 
 export const started = (model: string, sessions: string): Step => ({ name: "Started", text: paragraphs(`The builder, with \`${model}\`.`, inSession(sessions)) });

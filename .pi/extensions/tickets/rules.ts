@@ -20,6 +20,9 @@ export type Ticket = { number: number; title: string; status: string; label: str
 export const KINDS = ["standstill", "stopped", "refused", "question", "refining", "approve", "test", "proposal"] as const;
 export type WaitingKind = (typeof KINDS)[number];
 
+export const PLACES_TO_PROPOSE = ["Next", "away"] as const;
+export type Proposal = { to: (typeof PLACES_TO_PROPOSE)[number]; reason: string };
+
 /** What is merged needs nothing from the user, the rest waits in the queue. */
 export type News = {
 	kind: WaitingKind | "merged";
@@ -27,6 +30,10 @@ export type News = {
 	tickets?: number[];
 	/** When the user wrote the comment that needs an answer under its ticket. */
 	comment?: string;
+	/** Of a pull request that can be merged. */
+	link?: string;
+	/** What the keeper wants to do with its ticket. */
+	proposes?: Proposal;
 };
 
 /** A line that we do not know may be a problem, so it is not thrown away. */
@@ -71,6 +78,9 @@ const LIST_NUMBER_OR_FENCE = /^\s*(\d+\. |```.*$)/gm;
 
 /** Markup, such as a dash, the number of a step or the line of a table, is not a word. */
 export const countWords = (text: string) => text.replace(LIST_NUMBER_OR_FENCE, "\n").split(/\s+/).filter((word) => /[\p{L}\p{N}]/u.test(word)).length;
+
+/** At most this many words of a text. */
+export const cutTo = (text: string, words: number) => (countWords(text) > words ? `${text.split(/\s+/).slice(0, words).join(" ")} …` : text);
 
 function wrongLength(what: string, text: string, advice = ""): string | undefined {
 	const words = countWords(text);
@@ -334,6 +344,12 @@ export type Checked = { number: number; points: string[] };
 
 export const pointsText = (points: string[]) => points.map((point) => `- ${point.trim()}`).join("\n");
 
+/** A question goes on until an empty line. */
+export function questionIn(body: string): string | undefined {
+	const questions = body.split(QUESTION).slice(1).map((after) => after.trim().split(/\n\s*\n/)[0]);
+	return questions.join(" ").replace(/\s+/g, " ") || undefined;
+}
+
 const CAN_CLOSE: string[] = ["Ideas", "Backlog", "Next", "Refined"];
 
 /** Of two tickets that are the same, one is closed. */
@@ -494,11 +510,9 @@ export function wrongToKeep(numbers: number[], tickets: Pick<Ticket, "number" | 
 /** Without a limit, because two tickets that become one keep everything that was asked. */
 export const wrongKeptText = (text: string) => (text.trim() ? personal(text) : "The text is empty.");
 
-export const PLACES_TO_PROPOSE = ["Next", "away"] as const;
-
 /** The host has no tool for it either, so it says who does it. */
-export const proposalText = (number: number, title: string, to: (typeof PLACES_TO_PROPOSE)[number], reason: string) =>
-	`The keeper proposes: #${number} "${title}" ${to === "Next" ? "to Next" : "away"}. ${reason.trim()} Ask the user, who moves or closes it on the board.`;
+export const proposalText = (number: number, title: string, { to, reason }: Proposal) =>
+	`The keeper proposes: #${number} "${title}" ${to === "Next" ? "to Next" : "away"}. ${reason} The user moves or closes it on the board.`;
 
 export function wrongWaits(number: number, waitsFor: number[], tickets: (Placed & Pick<Ticket, "status">)[]): string | undefined {
 	const feature = tickets.find((ticket) => ticket.number === number)?.feature;

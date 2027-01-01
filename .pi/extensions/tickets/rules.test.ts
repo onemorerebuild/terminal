@@ -19,7 +19,7 @@ import { buildAndReview, builderPrompt, buildUntilRight, newLoop, reviewPrompt, 
 import { answerOf, mistakesIn, testsIn, type Answer, type RedAnswer, type Waiting } from "./ci.ts";
 import { addFindings, addLine, addProposal, addScriptLine, closedQuestions, decisions, giveAtStart, gitStatus, linesOf, openQuestions, readLog, showLines, type Draft, type Source } from "./progress.ts";
 import { agentArgs, BUILD_PROMPT, readNamedProfile, readProfile, toolProblemIn, withSkills, wrongTools } from "./profiles.ts";
-import { addAgain, changeQueue, finish, offer, passedOver, put, putRefused, questionAnswered, readQueue, rememberLookedAt, settle, startKeeping, startRound, takeFirst, withTickets, type Moment, type Queue } from "./queue.ts";
+import { addAgain, changeQueue, finish, isForBrief, offer, passedOver, put, putRefused, questionAnswered, readQueue, rememberLookedAt, settle, startKeeping, startRound, takeFirst, takeForBriefs, withTickets, type BriefMoment, type Moment, type Queue } from "./queue.ts";
 import { keepBusy, oneAtATime, runRound, startAgainOnce } from "./schedule.ts";
 import { logNewPart, messageWithCall, startAfter, type Entry, type Followed } from "./session-log.ts";
 import { difficultyModels, difficultyNames, featureTemplate, pullRequestTemplate, ticketTemplate, oneHigher } from "./templates.ts";
@@ -27,6 +27,7 @@ import { comeBack, lessonsText, mistakesOf, readPitfalls, unusedRules, wrongLess
 import { noteUnreliable, type Bug } from "./unreliable.ts";
 import { answerOfChecks, type Check, runsOf } from "./pull-request.ts";
 import { boardLine, changedLines, type CardTicket, type LineFacts } from "./board-line.ts";
+import { briefsOf } from "./brief.ts";
 import { standstills, standstillText, toTell, type Facts, type Running, type Seen } from "./standstill.ts";
 
 test("a good text is not refused", () => {
@@ -1072,10 +1073,10 @@ test("what is solved is gone from the queue", () => {
 });
 
 test("what is open stays until the agent finishes it, also when it is solved", () => {
-	const queue = queueWith(["approve", "approved", 0, [1]]);
+	const queue = queueWith(["stopped", "went on", 0, [1]]);
 	offer(queue, moment(5));
 	settle(queue, [approved(1)], () => false, 6 * MINUTE);
-	assert.equal(queue.open?.text, "approved");
+	assert.equal(queue.open?.text, "went on");
 	finish(queue, "a", true, 7 * MINUTE);
 	settle(queue, [approved(1)], () => false, 8 * MINUTE);
 	assert.equal(queue.items.length, 0);
@@ -1267,6 +1268,104 @@ test("a proposal waits until its ticket is moved or closed", () => {
 	const queue = queueWith(["proposal", "waits", 0, [1]], ["proposal", "moved", 0, [2]], ["proposal", "closed", 0, [3]]);
 	settle(queue, [approved(1, [], { status: "Ideas" }), approved(2, [], { status: "Next" })], () => false, MINUTE);
 	assert.deepEqual(queue.items.map(({ text }) => text), ["waits"]);
+});
+
+type PutNews = Parameters<typeof put>[1];
+const waitingFor = (...news: PutNews[]) => {
+	const queue = queueWith();
+	for (const one of news) put(queue, one, 0);
+	return queue;
+};
+const isStopped = () => true;
+const briefMoment = (other: Partial<BriefMoment> = {}): BriefMoment => ({ window: 1, idle: true, isAlive: () => true, asked: MINUTE, keeperRuns: false, ...other });
+const refined = (number: number, other: object = {}) => ({ ...approved(number, [], { status: "Refined", title: `Work ${number}` }), body: "", ...other });
+type Shown = ReturnType<typeof refined>[];
+const showNow = (queue: Queue, all: Shown, other: Partial<BriefMoment> = {}, questionOf = (_number: number): string | undefined => "Which one?") =>
+	briefsOf(takeForBriefs(queue, all, isStopped, briefMoment(other)), { tickets: all, questionOf, words: 60 }).map(({ text }) => text);
+const toRead = (...tickets: number[]): PutNews => ({ kind: "approve", text: `Ready: ${tickets}`, tickets });
+const proposed = (number: number, to: "Next" | "away", reason = "It is slow."): PutNews => ({ kind: "proposal", text: `#${number} ${to}. ${reason}`, tickets: [number], proposes: { to, reason } });
+const issue = (number: number) => `https://github.com/onemorerebuild/terminal/issues/${number}`;
+const BOARD = "https://github.com/orgs/onemorerebuild/projects/1";
+
+test("each of what waits for the user is a brief with what to do and its link", () => {
+	const all = [refined(1), refined(2, { status: "Stopped" }), refined(3, { body: "## Do\n\n**Question for you:** Which\nkey? I propose F11.\n\nMore." }), refined(4, { status: "Review" })];
+	const queue = waitingFor(
+		{ kind: "test", text: "Ready to review", tickets: [4], link: "https://example.com/pull/4" },
+		toRead(1),
+		{ kind: "refining", text: "#3 has a question", tickets: [3] },
+		{ kind: "question", text: "#2 waits for you", tickets: [2] },
+	);
+	assert.deepEqual(showNow(queue, all), [
+		`De bouwer van "Work 2" vraagt: Which one?\nAntwoord gewoon hier in de chat.\n${issue(2)}`,
+		`Vraag bij "Work 3": Which key? I propose F11.\nAntwoord gewoon hier in de chat.\n${issue(3)}`,
+		`Ticket klaar om te lezen in Refined: "Work 1".\nZet op Approved wat goed is.\n${issue(1)}`,
+		`Pull request klaar om te mergen: "Work 4".\nWat je kunt proberen staat achter de link.\nhttps://example.com/pull/4`,
+	]);
+	assert.deepEqual(showNow(queue, all), []);
+});
+
+test("many long titles and a long question stay within the limit, and the question is whole when it can be", () => {
+	const title = "word ".repeat(12).trim();
+	const all = Array.from({ length: 10 }, (_none, index) => refined(index + 1, { title }));
+	const [many, ...others] = showNow(waitingFor(toRead(1, 2, 3, 4, 5), toRead(6, 7, 8, 9, 10)), all);
+	assert.deepEqual(others, []);
+	assert.match(many, /^10 tickets .* en nog 7\.\n/);
+	assert.ok(many.endsWith(BOARD));
+	const asks = (words: number) => showNow(waitingFor({ kind: "question", text: "asks", tickets: [1] }), [refined(1, { title, status: "Stopped" })], {}, () => `${"why ".repeat(words)}end?`)[0];
+	assert.match(asks(40), /^De bouwer van #1 vraagt: (why ){40}end\?\n/);
+	assert.match(asks(70), /^De bouwer van #1 vraagt: (why )+…\nAntwoord gewoon/);
+	for (const brief of [many, asks(40), asks(70)]) assert.ok(countWords(brief.slice(0, brief.lastIndexOf("\n"))) <= 60, brief);
+});
+
+test("only what still waits is in a brief, also when the builder did not take the ticket yet", () => {
+	const all = [refined(1, { status: "Approved" }), refined(2), refined(3, { status: "Approved" })];
+	assert.match(showNow(waitingFor(toRead(1, 2)), all)[0], /^Ticket klaar om te lezen in Refined: "Work 2"/);
+	const solved = [toRead(1), { kind: "question", text: "asks", tickets: [3] }, { kind: "refining", text: "answered in its text", tickets: [2] }] as PutNews[];
+	for (const news of solved) {
+		const queue = waitingFor(news);
+		assert.deepEqual(showNow(queue, all), [], news.text);
+		assert.equal(queue.items.length, 0);
+	}
+});
+
+test("a brief waits for the answer of the host, for its window and for a look at the board", () => {
+	const queue = waitingFor(toRead(1));
+	queue.talked = { at: 0, window: 2 };
+	assert.deepEqual(showNow(queue, [refined(1)]), []);
+	assert.deepEqual(showNow(queue, [refined(1)], { window: 2, idle: false }), []);
+	assert.deepEqual(showNow(queue, [refined(1)], { window: 2, asked: -1 }), []);
+	assert.equal(showNow(queue, [refined(1)], { window: 2 }).length, 1);
+});
+
+test("the proposals of the keeper come together, when it is ready and nothing else waits", () => {
+	const all = [refined(1, { status: "Ideas" }), refined(2, { status: "Backlog" }), refined(3)];
+	const queue = waitingFor(proposed(1, "Next"), proposed(2, "away"), toRead(3));
+	assert.equal(offer(queue, moment(100)), undefined);
+	assert.deepEqual(showNow(queue, all).map((text) => text.split(" ")[0]), ["Ticket"]);
+	// Their briefs were shown, and the user did nothing yet.
+	const waits: [string, BriefMoment["pullRequest"]?][] = [["Refined"], ["Stopped"], ["Review", { state: "ready" }], ["Review", { state: "failed" }]];
+	for (const [status, pullRequest] of waits) assert.deepEqual(showNow(queue, [all[0], all[1], refined(3, { status })], { pullRequest }), [], `${status} ${pullRequest?.state}`);
+	all[2].status = "Review";
+	const pullRequest = { state: "checks" } as const;
+	assert.deepEqual(showNow(queue, all, { pullRequest, keeperRuns: true }), []);
+	put(queue, { kind: "stopped", text: "broke", tickets: [3] }, 0);
+	offer(queue, moment(100));
+	assert.deepEqual(showNow(queue, all, { pullRequest }), []);
+	finish(queue, "a", false, 100 * MINUTE);
+	const toDo = `Verplaats of sluit op het bord wat je wilt.\n${BOARD}`;
+	assert.deepEqual(showNow(queue, all, { pullRequest }), [`De keeper stelt voor:\n"Work 1" naar Next: It is slow.\n"Work 2" weg: It is slow.\n${toDo}`]);
+
+	const long = "why ".repeat(40).trim();
+	const [brief] = briefsOf(takeForBriefs(waitingFor(proposed(1, "Next", long), proposed(2, "away", long)), all, isStopped, briefMoment({ pullRequest })), { tickets: all, questionOf: () => undefined, words: 60 });
+	assert.equal(brief.text, `De keeper stelt voor: "Work 1" naar Next, "Work 2" weg.\n${toDo}`);
+	assert.match(brief.forHost!, new RegExp(`#1 Next. ${long}\n#2 away. ${long}`));
+});
+
+test("a comment, a failed pull request and what stopped still go to the host", () => {
+	const queue = waitingFor({ kind: "question", text: "comment", tickets: [1], comment: "2027" }, { kind: "test", text: "failed", tickets: [1] }, { kind: "stopped", text: "broke", tickets: [1] });
+	assert.deepEqual(showNow(queue, [refined(1)]), []);
+	assert.deepEqual(queue.items.map(isForBrief), [false, false, false]);
+	assert.deepEqual(tellAll(queue), ["broke", "comment", "failed"]);
 });
 
 const source: Source = {
@@ -3032,12 +3131,14 @@ describe("the whole way from approved to main", { concurrency: true }, () => {
 		assert.deepEqual([board.told(), board.reruns()], [[], 1]);
 		await board.toMain();
 		assert.deepEqual([board.told().map(isReady), board.reruns()], [[true], 1]);
+		assert.equal(JSON.parse(board.logged("signal")).link, "https://example.com/pull/to-main");
 	});
 
 	test("a check that fails twice is told once with its name, and not as ready", async (context) => {
 		const board = await withOpenPullRequest(context);
 		board.checks("devenv test: fail, lint: pass", "devenv test: fail, lint: pass");
 		for (const _look of [1, 2, 3]) await board.toMain();
+		assert.equal(JSON.parse(board.logged("signal")).link, undefined);
 		assert.deepEqual(board.told(), ['The pull request to main can not be merged: "devenv test" failed, also when it was run again.\nhttps://example.com/pull/to-main']);
 		assert.equal(board.reruns(), 1);
 	});
