@@ -2011,6 +2011,32 @@ test("a ticket is compared with dev and a pull request with main, and before the
 	assert.equal(await looked(await git(repo, "rev-parse", "tools")), "");
 });
 
+test("a feature is closed when no ticket under it is open, as not planned when all of them were", async (context) => {
+	const folder = fs.mkdtempSync(path.join(os.tmpdir(), "close-feature-"));
+	context.after(() => fs.rmSync(folder, { recursive: true }));
+	const workflow = fs.readFileSync(path.resolve(import.meta.dirname, "../../../.github/workflows/close-feature.yml"), "utf8");
+	const script = workflow.match(/^        run: \|\n((?: {10}.*\n|\n)+)/m)![1].replace(/^ {10}/gm, "");
+	// Only with --paginate gh asks for more than the first page.
+	const gh = `gh() {
+		if [[ $1 == issue ]]; then echo "$3 $5" >> closed; return; fi
+		pages=1; [[ " $* " == *" --paginate "* ]] && pages='$'
+		while [[ $1 != --jq ]]; do shift; done
+		sed -n "1,\${pages}p" answer | jq -r "$2"
+	}`;
+	const closed = async (...pages: string[][] | [null]) => {
+		const parentOf = (page: string[] | null) => page && { number: 7, state: "OPEN", subIssues: { nodes: page.map((ticket) => ({ state: ticket === "OPEN" ? "OPEN" : "CLOSED", stateReason: ticket === "OPEN" ? null : ticket })) } };
+		fs.writeFileSync(path.join(folder, "answer"), pages.map((page) => `${JSON.stringify({ data: { repository: { issue: { parent: parentOf(page) } } } })}\n`).join(""));
+		fs.writeFileSync(path.join(folder, "closed"), "");
+		await command("bash", ["-eo", "pipefail", "-c", `${gh}\n${script}`], folder);
+		return fs.readFileSync(path.join(folder, "closed"), "utf8").trim();
+	};
+	assert.equal(await closed(["COMPLETED", "NOT_PLANNED"]), "7 completed");
+	assert.equal(await closed(["NOT_PLANNED", "NOT_PLANNED"]), "7 not planned");
+	assert.equal(await closed(["COMPLETED", "OPEN"]), "");
+	assert.equal(await closed(Array(100).fill("COMPLETED"), ["OPEN"]), "");
+	assert.equal(await closed(null), "");
+});
+
 const LOOK = "Look what to test";
 const TOOLS = "Test the ticket tools";
 const FULL = "devenv test";
