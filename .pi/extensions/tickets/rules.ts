@@ -514,6 +514,13 @@ export const wrongKeptText = (text: string) => (text.trim() ? personal(text) : "
 export const proposalText = (number: number, title: string, { to, reason }: Proposal) =>
 	`The keeper proposes: #${number} "${title}" ${to === "Next" ? "to Next" : "away"}. ${reason} The user moves or closes it on the board.`;
 
+export type Wait = { number: number; part: string };
+
+export function wrongReasons(waitsFor: Wait[]): string | undefined {
+	const without = waitsFor.find(({ part }) => !part.trim());
+	if (without) return `The wait for #${without.number} has no reason.`;
+}
+
 export function wrongWaits(number: number, waitsFor: number[], tickets: (Placed & Pick<Ticket, "status">)[]): string | undefined {
 	const feature = tickets.find((ticket) => ticket.number === number)?.feature;
 	return wrongToPlan(number, tickets) ?? wrongOrder(number, waitsFor, feature, tickets);

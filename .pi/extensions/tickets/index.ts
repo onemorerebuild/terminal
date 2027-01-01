@@ -8,7 +8,7 @@ import { Type } from "typebox";
 import { checkAccount, closeAsSame, commentsFile, fetchOrigin, giveEyes, isAlive, isTaken, keepLock, lock, logs, move, newBug, newTicket, nextMilestone, openTickets, placeInColumn, progressLog, progressOf, project, pullRequestFile, putUnder, queueFile, readTicket, refineLock, root, saidLog, say, putInNext, setDifficulty, setWaits, signal, sortLock, startScript, tell, tidy, trees, waitingTickets, writeTicket, writeBody, writtenSince, moveRefused, addComment, addReason, saveProgress, sessions } from "./github.ts";
 import { addFindings, addLine, addProposal, closedQuestions, decisions, giveAtStart, gitStatus, LINE_KINDS, linesOf, openQuestions, readLog, showLines } from "./progress.ts";
 import { addAgain, changeQueue, finish, isForBrief, listQueue, offer, put, putRefused, questionAnswered, readQueue, rememberLookedAt, settle, startKeeping, startRound, takeFirst, takeForBriefs, withTickets, type Item } from "./queue.ts";
-import { approvedFeatures, commentsText, explain, fill, FOR_LATER, hasQuestion, isAnswered, LABELS, line, list, type News, outsiderNote, pointsText, questionText, PLACES_TO_PROPOSE, proposalText, readNews, refused, STATUSES, toApprove, hasWorkForChain, toRefine, wrongBack, wrongToNext, neededText, wrongClose, wrongFound, wrongKeptText, wrongNew, wrongOrder, wrongParts, wrongPlace, wrongReply, wrongToKeep, wrongText, wrongToPlan, wrongToRewrite, wrongUpdate, wrongWaits, WEIGHTS, findingsText, isSerious, wrongResult, withAnswer, wrongAnswer } from "./rules.ts";
+import { approvedFeatures, commentsText, explain, fill, FOR_LATER, hasQuestion, isAnswered, LABELS, line, list, type News, outsiderNote, pointsText, questionText, PLACES_TO_PROPOSE, proposalText, readNews, refused, STATUSES, toApprove, hasWorkForChain, toRefine, wrongBack, wrongToNext, neededText, wrongClose, wrongFound, wrongKeptText, wrongNew, wrongOrder, wrongParts, wrongPlace, wrongReply, wrongToKeep, wrongText, wrongToPlan, wrongToRewrite, wrongUpdate, wrongWaits, WEIGHTS, findingsText, isSerious, wrongResult, withAnswer, wrongAnswer, wrongReasons, type Wait } from "./rules.ts";
 import { briefsOf } from "./brief.ts";
 import { readPullRequest } from "./pull-request.ts";
 import { built, goesOn, waits, wrongComment } from "./steps.ts";
@@ -227,6 +227,19 @@ function passOnQuestion(number: number, body: string): void {
 	else if (isRefiner() && !process.env.TICKET_ROUND) tell("refining", questionText(number), [number]);
 }
 
+const Waits = Type.Array(Type.Object({ number: Type.Integer(), part: Type.String({ minLength: 1 }) }));
+
+/** Refuses before anything changes. Gives what writes the reasons under the ticket, after it waits. */
+function reasonsFor(number: number, waitsFor: Wait[], ctx: ExtensionContext): () => Promise<void> {
+	refuse(wrongReasons(waitsFor));
+	const session = `\`${ctx.sessionManager.getSessionId()}\``;
+	const reasons = waitsFor.map((other) => ({ step: waits(other.number, other.part, session), once: `waits for #${other.number}` }));
+	refuse(reasons.map(({ step }) => wrongComment(step)).find(Boolean));
+	return async () => {
+		for (const { step, once } of reasons) await addReason(number, step, once);
+	};
+}
+
 function refiningTools(pi: ExtensionAPI): void {
 	readingTools(pi);
 	placingTools(pi);
@@ -247,17 +260,20 @@ function refiningTools(pi: ExtensionAPI): void {
 	pi.registerTool({
 		name: "ticket_refine",
 		label: "Refine a ticket",
-		description: `Write the text of a ticket and move it to Refined, where the user reads it. Every part is required. Write None when there is nothing to say, but not where it says never None. The parts of a Feature or a Task: ${explain(ticketTemplate("Task"))} The parts of a Bug: ${explain(ticketTemplate("Bug"))} The parts of a ticket that has tickets under it, of any type: ${explain(featureTemplate())} Put the tickets under it before you write it. The text replaces the old one, so keep what was measured. Read the ticket first and put what matters in its comments in the text, builders and reviewers only get the text. waits_for has the tickets that must be built first, empty when there are none. part_of is the number of the feature that the ticket belongs to, leaving it out takes the ticket out of its feature. The label tools is for .pi and WORKFLOW.md. difficulty chooses who builds it. ${DIFFICULTIES}`,
+		description: `Write the text of a ticket and move it to Refined, where the user reads it. Every part is required. Write None when there is nothing to say, but not where it says never None. The parts of a Feature or a Task: ${explain(ticketTemplate("Task"))} The parts of a Bug: ${explain(ticketTemplate("Bug"))} The parts of a ticket that has tickets under it, of any type: ${explain(featureTemplate())} Put the tickets under it before you write it. The text replaces the old one, so keep what was measured. Read the ticket first and put what matters in its comments in the text, builders and reviewers only get the text. waits_for has every ticket that must be built first, empty when there are none. Each one has a part: what is needed from it. It is written under the ticket, once for each. part_of is the number of the feature that the ticket belongs to, leaving it out takes the ticket out of its feature. The label tools is for .pi and WORKFLOW.md. difficulty chooses who builds it. ${DIFFICULTIES}`,
 		promptSnippet: "Write a ticket for the user to read",
-		parameters: Type.Object({ number: Type.Integer(), label: StringEnum(LABELS), difficulty: difficultyType(), parts: Parts, waits_for: Type.Array(Type.Integer()), part_of: Type.Optional(Type.Integer()) }),
-		async execute(_id, { number, label, difficulty, parts, waits_for, part_of }) {
+		parameters: Type.Object({ number: Type.Integer(), label: StringEnum(LABELS), difficulty: difficultyType(), parts: Parts, waits_for: Waits, part_of: Type.Optional(Type.Integer()) }),
+		async execute(_id, { number, label, difficulty, parts, waits_for, part_of }, _signal, _onUpdate, ctx) {
 			const { type, isFeature, status } = await readTicket(number);
 			refuse(wrongToRewrite(number, status));
 			const template = isFeature ? featureTemplate() : ticketTemplate(type);
-			refuse(wrongParts(template, parts) ?? wrongOrder(number, waits_for, part_of, await openTickets()));
+			const others = waits_for.map((other) => other.number);
+			refuse(wrongParts(template, parts) ?? wrongOrder(number, others, part_of, await openTickets()));
+			const writeReasons = reasonsFor(number, waits_for, ctx);
 			await checkAccount();
 			const body = fill(template, parts);
-			await writeTicket(number, body, label, difficulty, waits_for, part_of);
+			await writeTicket(number, body, label, difficulty, others, part_of);
+			await writeReasons();
 			passOnQuestion(number, body);
 			return answer(`#${number} is in Refined.`);
 		},
@@ -360,15 +376,14 @@ function planningTools(pi: ExtensionAPI): void {
 		label: "Change what a ticket waits for",
 		description: "Change only what a ticket waits for. waits_for is the full list of the tickets that must be built first: what you leave out is removed, empty removes all. part is why: the file or part that both change, or what is needed from that ticket. It is written under the ticket, once for each ticket that it waits for. The text and the column stay.",
 		promptSnippet: "Change what a ticket waits for",
-		parameters: Type.Object({ number: Type.Integer(), waits_for: Type.Array(Type.Object({ number: Type.Integer(), part: Type.String({ minLength: 1 }) })) }),
+		parameters: Type.Object({ number: Type.Integer(), waits_for: Waits }),
 		async execute(_id, { number, waits_for }, _signal, _onUpdate, ctx) {
 			const others = waits_for.map((other) => other.number);
-			const session = `\`${ctx.sessionManager.getSessionId()}\``;
-			const reasons = waits_for.map((other) => ({ step: waits(other.number, other.part, session), once: `waits for #${other.number}` }));
-			refuse(wrongWaits(number, others, await openTickets()) ?? reasons.map(({ step }) => wrongComment(step)).find(Boolean));
+			refuse(wrongWaits(number, others, await openTickets()));
+			const writeReasons = reasonsFor(number, waits_for, ctx);
 			await checkAccount();
 			await setWaits(number, others);
-			for (const { step, once } of reasons) await addReason(number, step, once);
+			await writeReasons();
 			return answer(`The waits of #${number} are changed.`);
 		},
 	});
