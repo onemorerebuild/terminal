@@ -11,7 +11,7 @@
 
 ## Where they are, and how to run them
 
-Rust tests are in `crates/<crate>/src/tests.rs`, included from `lib.rs` with `mod tests;`. They start with `use super::*;`. A test is a plain `#[test]` with a name that is a sentence about what the user gets: `lines_follow_the_width`, `bell_runs_the_command`. The `terminal` crate only starts and connects the parts and has no tests: logic that needs one belongs in another crate.
+Rust tests are in `crates/<crate>/src/tests.rs`, included from `lib.rs` with `mod tests;`. They start with `use super::*;`. A test is a plain `#[test]` with a name that is a sentence about what the user gets: `lines_follow_the_width`, `bell_runs_the_command`. The `terminal` crate only starts and connects the parts and has one test, `tests/real_terminal`, that runs the real program from start to close: logic that needs a test belongs in another crate.
 
 The tests of the ticket tools are in `.pi/extensions/tickets/rules.test.ts`, with `node:test` and `node:assert/strict`.
 

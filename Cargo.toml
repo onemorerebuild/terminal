@@ -18,6 +18,8 @@ serde = { version = "=1.0.230", features = ["derive"] }
 settings = { path = "crates/settings" }
 toml = "=0.9.8"
 vt = { path = "crates/vt" }
+wayland-client = "=0.31.15"
+wayland-protocols-wlr = { version = "=0.3.12", features = ["client"] }
 window = { path = "crates/window" }
 
 [workspace.lints.clippy]
