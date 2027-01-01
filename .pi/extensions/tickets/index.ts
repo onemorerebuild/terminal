@@ -5,10 +5,12 @@ import * as path from "node:path";
 import { StringEnum } from "@earendil-works/pi-ai";
 import { SessionManager, type ExtensionAPI, type ExtensionContext, type ExtensionCommandContext } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
-import { checkAccount, closeAsSame, commentsFile, fetchOrigin, giveEyes, isAlive, isTaken, keepLock, lock, logs, move, newBug, newTicket, nextMilestone, openTickets, placeInColumn, progressLog, progressOf, project, putUnder, queueFile, readTicket, refineLock, root, saidLog, say, putInNext, setDifficulty, setWaits, signal, sortLock, startScript, tell, tidy, trees, waitingTickets, writeTicket, writeBody, writtenSince, moveRefused, addComment, addReason, saveProgress, sessions } from "./github.ts";
+import { checkAccount, closeAsSame, commentsFile, fetchOrigin, giveEyes, isAlive, isTaken, keepLock, lock, logs, move, newBug, newTicket, nextMilestone, openTickets, placeInColumn, progressLog, progressOf, project, pullRequestFile, putUnder, queueFile, readTicket, refineLock, root, saidLog, say, putInNext, setDifficulty, setWaits, signal, sortLock, startScript, tell, tidy, trees, waitingTickets, writeTicket, writeBody, writtenSince, moveRefused, addComment, addReason, saveProgress, sessions } from "./github.ts";
 import { addFindings, addLine, addProposal, closedQuestions, decisions, giveAtStart, gitStatus, LINE_KINDS, linesOf, openQuestions, readLog, showLines } from "./progress.ts";
-import { addAgain, changeQueue, finish, listQueue, offer, put, putRefused, questionAnswered, readQueue, rememberLookedAt, settle, startKeeping, startRound, takeFirst, withTickets, type Item } from "./queue.ts";
+import { addAgain, changeQueue, finish, isForBrief, listQueue, offer, put, putRefused, questionAnswered, readQueue, rememberLookedAt, settle, startKeeping, startRound, takeFirst, takeForBriefs, withTickets, type Item } from "./queue.ts";
 import { approvedFeatures, commentsText, explain, fill, FOR_LATER, hasQuestion, isAnswered, LABELS, line, list, type News, outsiderNote, PLACES_TO_PROPOSE, proposalText, readNews, refused, STATUSES, toApprove, hasWorkForChain, toRefine, wrongBack, wrongToNext, neededText, wrongClose, wrongFound, wrongKeptText, wrongNew, wrongOrder, wrongParts, wrongPlace, wrongReply, wrongToKeep, wrongText, wrongToPlan, wrongToRewrite, wrongUpdate, wrongWaits, WEIGHTS, findingsText, isSerious, wrongResult, withAnswer, wrongAnswer } from "./rules.ts";
+import { briefsOf } from "./brief.ts";
+import { readPullRequest } from "./pull-request.ts";
 import { built, goesOn, waits, wrongComment } from "./steps.ts";
 import { readComments, rewrite, takeComments, toRefineFor, toSort } from "./comments.ts";
 import { mistakesOf, mistakeText, readPitfalls, wrongLesson } from "./lessons.ts";
@@ -18,7 +20,7 @@ import { stopCommands } from "./commands.ts";
 import { handoverTool, researchTool } from "./research.ts";
 import { reloadWhenNewer } from "./reload.ts";
 import { type Entry, messagesOf, messageWithCall } from "./session-log.ts";
-import { difficultyNames, featureTemplate, keeperLimits, lessonLimits, pullRequestTemplate, queueTimes, refineAfterMinutes, ticketTemplate } from "./templates.ts";
+import { briefWords, difficultyNames, featureTemplate, keeperLimits, lessonLimits, pullRequestTemplate, queueTimes, refineAfterMinutes, ticketTemplate } from "./templates.ts";
 
 const LOOK_AT_BOARD = 60_000;
 
@@ -480,7 +482,8 @@ function keepingTools(pi: ExtensionAPI): void {
 			const tickets = await openTickets();
 			refuse(wrongToKeep([number], tickets) ?? wrongUpdate(reason));
 			const { title } = tickets.find((ticket) => ticket.number === number)!;
-			tell("proposal", proposalText(number, title, to, reason), [number]);
+			const proposes = { to, reason: reason.trim() };
+			tell("proposal", proposalText(number, title, proposes), [number], { proposes });
 			return answer(`The proposal for #${number} waits for the user.`);
 		},
 	});
@@ -507,6 +510,9 @@ const toTell = (item: Item) =>
 	item.kind === "standstill"
 		? withTickets(item)
 		: `From the queue, ${item.id}: ${withTickets(item)}\nThis is the only thing now. When it is finished, or has to wait, say so with ticket_finish.`;
+
+const logSaid = ({ id, kind, text, tickets }: Item, said: string, back: boolean) =>
+	fs.appendFileSync(saidLog, `${JSON.stringify({ at: new Date().toISOString(), id, kind, tickets, text, said, back })}\n`);
 
 function queueTools(pi: ExtensionAPI): void {
 	pi.registerTool({
@@ -539,9 +545,8 @@ function queueTools(pi: ExtensionAPI): void {
 			}
 			const item = changeQueue(queueFile, (queue) => finish(queue, ctx.sessionManager.getSessionId(), back, Date.now()));
 			if (!item) throw new Error("Nothing is open in this session.");
-			const { id, kind, text, tickets } = item;
-			fs.appendFileSync(saidLog, `${JSON.stringify({ at: new Date().toISOString(), id, kind, tickets, text, said, back })}\n`);
-			return answer(back ? `${id} is back in the queue.` : `${id} is finished.`);
+			logSaid(item, said, back);
+			return answer(back ? `${item.id} is back in the queue.` : `${item.id} is finished.`);
 		},
 	});
 }
@@ -583,6 +588,7 @@ function userCommand(pi: ExtensionAPI): void {
 function messages(pi: ExtensionAPI, reloadIfNewer: (ctx: ExtensionContext) => Promise<void>): void {
 	let watcher: fs.FSWatcher | undefined;
 	let clock: NodeJS.Timeout | undefined;
+	let lookForBriefs = () => {};
 	let untold: News[] = [];
 	let written = 0;
 	const textOf = (news: News[]) => news.map(({ text }) => text).join("\n");
@@ -628,16 +634,28 @@ function messages(pi: ExtensionAPI, reloadIfNewer: (ctx: ExtensionContext) => Pr
 			const item = changeQueue(queueFile, (queue) => offer(queue, moment));
 			if (item) pi.sendMessage({ customType: "tickets", content: toTell(item), display: true }, { triggerTurn: true, deliverAs: "followUp" });
 		};
+		const hasProblem = (number: number) => !!progressOf(number).problem;
+		const showBriefs = (tickets: Awaited<ReturnType<typeof openTickets>>, asked: number) => {
+			const facts = { tickets, questionOf: (number: number) => progressOf(number).question, words: briefWords(root) };
+			const moment = { window: process.pid, idle: ctx.isIdle(), isAlive, asked, keeperRuns: isTaken(keepLock), pullRequest: readPullRequest(pullRequestFile) };
+			for (const { text, items, forHost } of briefsOf(changeQueue(queueFile, (queue) => takeForBriefs(queue, tickets, hasProblem, moment)), facts)) {
+				// Without a turn, so that the host knows it and does not answer.
+				pi.sendMessage({ customType: "tickets", content: text, display: true });
+				if (forHost) pi.sendMessage({ customType: "tickets", content: forHost, display: false });
+				for (const item of items) logSaid(item, "Shown to the user in a brief.", false);
+			}
+		};
 		const look = async () => {
 			const asked = Date.now();
 			const tickets = await waitingTickets();
 			const all = await openTickets();
 			if (!watcher) return;
 			const round = changeQueue(queueFile, (queue) => {
-				settle(queue, all, (number) => !!progressOf(number).problem, asked);
+				settle(queue, all, hasProblem, asked);
 				putRefused(queue, refused(tickets, project.agent), Date.now());
 				return startRound(queue, toRefine(tickets), Date.now(), refineAfterMinutes(root), isTaken(refineLock));
 			});
+			showBriefs(all, asked);
 			if (round) startScript("refine", round);
 			const when = { isRunning: isTaken(keepLock), isAsked: false };
 			if (changeQueue(queueFile, (queue) => startKeeping(queue, all, keeperLimits(root), when))) startScript("keep");
@@ -672,6 +690,10 @@ function messages(pi: ExtensionAPI, reloadIfNewer: (ctx: ExtensionContext) => Pr
 					});
 		};
 		const lookAtBoard = tellProblem(() => look().finally(offerNext).then(moveRefused));
+		// A fresh look, so that what is solved by now is not shown.
+		lookForBriefs = () => {
+			if (readQueue(queueFile).items.some(isForBrief)) lookAtBoard();
+		};
 		const lookAtComments = tellProblem(lookForComments);
 		const lookAtTools = tellProblem(() => reloadIfNewer(ctx));
 		const ended = (script: "watch" | "to-main", problem: string) =>
@@ -691,7 +713,10 @@ function messages(pi: ExtensionAPI, reloadIfNewer: (ctx: ExtensionContext) => Pr
 			bringToMain();
 		};
 		watcher = fs.watch(logs, (_kind, name) => {
-			if (name === path.basename(signal)) passOn(takeNews());
+			if (name !== path.basename(signal)) return;
+			const news = takeNews();
+			passOn(news);
+			if (news.length) lookForBriefs();
 		});
 		ctx.ui.onTerminalInput(() => {
 			talked();
@@ -707,6 +732,7 @@ function messages(pi: ExtensionAPI, reloadIfNewer: (ctx: ExtensionContext) => Pr
 	pi.on("input", async (event, ctx) => {
 		if (ctx.hasUI && event.source !== "extension") talked();
 	});
+	pi.on("agent_settled", async () => lookForBriefs());
 	pi.on("before_agent_start", async () => {
 		if (!untold.length) return;
 		const content = `Tickets: ${textOf(untold)}`;

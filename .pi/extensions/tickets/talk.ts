@@ -20,7 +20,7 @@ async function whenFree(lock: string, work: () => Promise<void>): Promise<void> 
 }
 
 const statusOf = async (number: number) => (await readTicket(number)).status;
-const toHost = ({ kind, text, tickets, comment }: News) => tell(kind, text, tickets, comment);
+const toHost = ({ kind, text, tickets, comment }: News) => tell(kind, text, tickets, { comment });
 
 async function sort(comment: Taken) {
 	const prompt = sortPrompt(await readTicket(comment.number), comment, project.agent);

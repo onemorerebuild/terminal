@@ -59,7 +59,7 @@ export const pullRequestFile = path.join(logs, "to-main.json");
 /** What the user said about each message, written when it is finished. */
 export const saidLog = path.join(logs, "queue.log");
 
-export const tell = (kind: News["kind"], text: string, tickets: number[] = [], comment?: string) => fs.appendFileSync(signal, `${JSON.stringify({ kind, text, tickets, comment })}\n`);
+export const tell = (kind: News["kind"], text: string, tickets: number[] = [], more: Pick<News, "comment" | "link" | "proposes"> = {}) => fs.appendFileSync(signal, `${JSON.stringify({ kind, text, tickets, ...more })}\n`);
 
 const run = promisify(execFile);
 
@@ -327,7 +327,9 @@ export async function readTicket(number: number): Promise<FullTicket> {
 	};
 }
 
-const linkOf = (number: number) => `https://github.com/${REPO}/issues/${number}`;
+export const linkOf = (number: number) => `https://github.com/${REPO}/issues/${number}`;
+
+export const boardLink = `https://github.com/orgs/${project.owner}/projects/${project.board}`;
 
 /** The message that asks the user to approve these tickets. */
 export async function askApproval(heading: string, numbers: number[]): Promise<string> {
