@@ -14,7 +14,7 @@ export const isForLater = ({ status }: Pick<Ticket, "status">) => FOR_LATER.some
 export const LABELS = ["pty", "vt", "window", "settings", "core", "tools", "docs"] as const;
 
 /** `built` is in `dev`, and not in `main` yet. With `bringsMain` its builder brings `main` into `dev`. */
-export type Ticket = { number: number; title: string; status: string; label: string; type: string; author: string; difficulty?: string; hasText: boolean; blockers: number[]; feature?: number; featureBlockers?: number[]; isFeature?: boolean; built?: boolean; bringsMain?: boolean; atCi?: boolean };
+export type Ticket = { number: number; title: string; status: string; label: string; type: string; author: string; difficulty?: string; hasText: boolean; blockers: number[]; feature?: number; featureBlockers?: number[]; isFeature?: boolean; built?: boolean; bringsMain?: boolean; atCi?: boolean; hasOtherRefiner?: boolean };
 
 /** What needs the user, the most important first. */
 export const KINDS = ["standstill", "stopped", "refused", "question", "refining", "approve", "test", "proposal"] as const;
@@ -331,7 +331,7 @@ export function toBuild(tickets: Ticket[], us: string, all = tickets): number[] 
 }
 
 /** The tickets come in the order of the board. */
-export const toRefine = (tickets: Ticket[]) => tickets.filter(({ status }) => status === "Next").map(({ number }) => number);
+export const toRefine = <T extends Ticket>(tickets: T[]) => tickets.filter(({ status }) => status === "Next");
 
 const QUESTION = "**Question for you:**";
 
@@ -382,12 +382,12 @@ export const withAnswer = (body: string, answer: string) => `${body.trim()}\n\n#
 
 export type Job = { number: number; answer?: Answer };
 
-/** What starts now: a place is for one agent, builder or reviewer. What is further goes before a new build. */
-export function nextJobs(waiting: Ticket[], all: Ticket[], us: string, busy: number[], atOnce: number, answered: Job[] = []): Job[] {
+/** What starts now: everything that nothing holds. */
+export function nextJobs(waiting: Ticket[], all: Ticket[], us: string, busy: number[], answered: Job[] = []): Job[] {
 	const builds = toBuild(waiting, us, all)
 		.filter((number) => mayStart(waiting.find((ticket) => ticket.number === number)!, all, us))
 		.map((number) => ({ number }));
-	return [...answered, ...builds].filter(({ number }) => !busy.includes(number)).slice(0, Math.max(0, atOnce - busy.length));
+	return [...answered, ...builds].filter(({ number }) => !busy.includes(number));
 }
 
 /** Also what waited when pi was closed. */
@@ -514,6 +514,13 @@ export const wrongKeptText = (text: string) => (text.trim() ? personal(text) : "
 export const proposalText = (number: number, title: string, { to, reason }: Proposal) =>
 	`The keeper proposes: #${number} "${title}" ${to === "Next" ? "to Next" : "away"}. ${reason} The user moves or closes it on the board.`;
 
+export type Wait = { number: number; part: string };
+
+export function wrongReasons(waitsFor: Wait[]): string | undefined {
+	const without = waitsFor.find(({ part }) => !part.trim());
+	if (without) return `The wait for #${without.number} has no reason.`;
+}
+
 export function wrongWaits(number: number, waitsFor: number[], tickets: (Placed & Pick<Ticket, "status">)[]): string | undefined {
 	const feature = tickets.find((ticket) => ticket.number === number)?.feature;
 	return wrongToPlan(number, tickets) ?? wrongOrder(number, waitsFor, feature, tickets);
@@ -574,8 +581,9 @@ export function line(ticket: Ticket, us: string): string {
 	const outsider = ticket.author === us ? "" : ` (by ${ticket.author})`;
 	const order = ticket.blockers.length ? ` (waits for ${ticket.blockers.map((other) => `#${other}`).join(", ")})` : "";
 	const built = ticket.built ? " (built)" : "";
+	const refining = ticket.hasOtherRefiner ? " (another refiner works on it)" : "";
 	const difficulty = ticket.difficulty ? ` ${ticket.difficulty}` : "";
-	return `#${ticket.number} ${ticket.status} ${ticket.type} ${ticket.label}${difficulty} ${ticket.title}${built}${order}${outsider}`;
+	return `#${ticket.number} ${ticket.status} ${ticket.type} ${ticket.label}${difficulty} ${ticket.title}${built}${refining}${order}${outsider}`;
 }
 
 /** A feature is also shown when only a ticket under it is. */
@@ -594,6 +602,9 @@ export function list(tickets: Ticket[], us: string, status?: string): string {
 	const count = FOR_LATER.map((column) => `${column}: ${tickets.filter((ticket) => ticket.status === column).length}`).join(", ");
 	return [...tree(tickets, us, (ticket) => !isForLater(ticket)), count].join("\n");
 }
+
+/** If a text has the number of this ticket. */
+export const names = (text: string, number: number) => new RegExp(`#${number}\\b`).test(text);
 
 /** What a researcher gives back, each part with its heading. */
 const PARTS = { question: "Question", answer: "Answer", proof: "How it was seen", not_looked_at: "Not looked at" };

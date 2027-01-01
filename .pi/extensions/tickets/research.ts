@@ -5,6 +5,7 @@ import * as path from "node:path";
 import { StringEnum } from "@earendil-works/pi-ai";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
+import { roomForAgent } from "./computer.ts";
 import { logs, longCommand, root } from "./github.ts";
 import { handoverText, wrongHandover } from "./rules.ts";
 import { agentArgs, readNamedProfile, withSkills } from "./profiles.ts";
@@ -37,6 +38,7 @@ async function research(question: string, difficulty: string, folder: string): P
 	const env = ["TICKET_ROLE=research", `TICKET_PROFILE=${profile.name}`, `TICKET_TOOLS=${profile.tools.join(",")}`, `RESEARCH_HANDOVER=${handover}`];
 	const args = ["-p", "-na", "-nc", "-e", path.join(import.meta.dirname, "index.ts"), ...agentArgs(root, profile), withSkills(profile, `Your question: ${question}`)];
 	fs.mkdirSync(logs, { recursive: true });
+	await roomForAgent();
 	// What it left behind tells whether there is an answer, not how it ended.
 	await longCommand("env", [...env, "pi", ...args], folder, log, RESEARCH_MINUTES).catch(() => {});
 	if (!fs.existsSync(handover)) return `The researcher stopped without an answer to: ${question}\nWhat it did is in ${log}.`;

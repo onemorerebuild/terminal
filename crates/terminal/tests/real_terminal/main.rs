@@ -1,12 +1,16 @@
 mod desktop;
 mod screen;
 
-use std::error::Error;
+use std::{error::Error, fs::File};
 
 use desktop::Desktop;
 use screen::Screen;
 
 type Result<T = ()> = std::result::Result<T, Box<dyn Error>>;
+
+// The tests of the whole way of the ticket tools wait for the same file, in
+// `.pi/extensions/tickets/chain-in-test.ts`. It is free again when this process ends.
+const TURN_FILE: &str = "/tmp/terminal-whole-way.lock";
 
 const SHOWN: &str = "echo pasted > pasted";
 
@@ -22,6 +26,7 @@ mv reply shown
 
 #[test]
 fn text_is_typed_shown_copied_and_pasted_until_the_shell_exits() {
+    let _turn = take_turn().expect("no turn");
     let mut screen = Screen::open(&[("show", SHOW)]).expect("start failed");
     let mut desktop = start(&mut screen).expect("start failed");
     type_command(&mut screen).expect("typing failed");
@@ -29,6 +34,12 @@ fn text_is_typed_shown_copied_and_pasted_until_the_shell_exits() {
     copy(&mut screen, &mut desktop).expect("copy failed");
     paste(&mut screen).expect("paste failed");
     close(screen).expect("close failed");
+}
+
+fn take_turn() -> Result<File> {
+    let file = File::create(TURN_FILE)?;
+    file.lock()?;
+    Ok(file)
 }
 
 fn start(screen: &mut Screen) -> Result<Desktop> {

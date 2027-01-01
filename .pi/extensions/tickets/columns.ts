@@ -16,6 +16,13 @@ const counts = (onBoard: string, { from }: Refused) => !from || from.includes(on
 /** Where a ticket is for the work, also when the board is behind. */
 export const columnNow = (onBoard: string, refused: Refused | undefined) => (refused && counts(onBoard, refused) ? refused.to : onBoard);
 
+/** An agent has the first, what it runs from bash has the second. */
+const OF_AN_AGENT = ["TICKET_ROLE", "PI_SESSION_ID"];
+
+export function wrongMove(to: Status, env: NodeJS.ProcessEnv): string | undefined {
+	if (to === "Approved" && OF_AN_AGENT.some((name) => env[name])) return "Only the user approves: an agent and its scripts can not move a ticket to Approved.";
+}
+
 /** A refused move does not throw, `moveAgain` tells what is wrong. */
 export async function moveOrLater(board: Board, number: number, to: Status): Promise<void> {
 	const before = board.refusedOf(number);

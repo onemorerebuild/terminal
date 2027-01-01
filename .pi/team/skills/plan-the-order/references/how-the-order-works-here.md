@@ -2,7 +2,7 @@
 
 ## What starts
 
-- Only Approved tickets are built, several at the same time (`agents_at_once` in `.pi/team/settings.json`).
+- Only Approved tickets are built, all that nothing holds at the same time. When the computer has too much to do, new ones wait for that (`too_much_cpu_percent` and `too_much_memory_percent` in `.pi/team/settings.json`).
 - From top to bottom on the board, but what others wait for goes first.
 - A ticket can start when what it waits for is in `dev`: built, tested and reviewed. It does not matter in which feature that is, and no ticket waits for the merge of the user.
 - A feature that waits for something makes every ticket under it wait for it. What waits for a feature waits until everything under it is in `dev`.
@@ -25,7 +25,7 @@ The planner has tools that only change the order, the text and the column stay:
 - A ticket in Building, Checking, Review or Stopped is not touched. Change the other ticket, the one that has not started.
 - A ticket in Ideas, Backlog or Next is not worked out yet, so it holds no wait: put its wait in your list. Another ticket can wait for it.
 
-Without those tools, a wait is written with `waits_for` in `ticket_refine`. That tool writes the whole ticket:
+Without those tools, a wait is written with `waits_for` in `ticket_refine`, each one with its `part`. That tool writes the whole ticket:
 
 - `parts`, `label`, `difficulty` and `part_of` are needed again. Read the ticket with `ticket_read` and copy them **word for word**. Leaving out `part_of` takes the ticket out of its feature.
 - The ticket lands in Refined. An Approved one has to be approved again: tell the user which.

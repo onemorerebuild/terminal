@@ -33,6 +33,7 @@ Read the rules of a step before you do it.
    - [rules/keep-the-users-words.md](rules/keep-the-users-words.md)
 4. **Does it fit?** With the code as it is now, with what was decided before, and with the other tickets.
    - [rules/check-it-fits.md](rules/check-it-fits.md)
+   - [../plan-the-order/rules/real-waits.md](../plan-the-order/rules/real-waits.md)
    - [rules/who-else-uses-it.md](rules/who-else-uses-it.md)
 5. **Research** What nobody knows goes to researchers on Haiku, several at the same time. The answer goes in the ticket.
    - [rules/research-first.md](rules/research-first.md)
