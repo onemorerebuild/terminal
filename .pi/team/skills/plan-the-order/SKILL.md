@@ -40,6 +40,8 @@ Read the rule of a step before you do it. Finish a step for all tickets before t
 
 A real wait (step 3) and a collision (step 4) are written down with `waits_for`. The order of step 6 is not a wait, it is the place on the board. A ticket that is not worked out yet can not hold a wait: put that one in your list.
 
+When a ticket in Refined or Approved waits for one in Ideas or Backlog, put that one in Next with `ticket_next`. When something is needed that has no ticket at all, give the ticket that needs it back to the refiner with `ticket_back`, and say what is missing.
+
 At the end, tell the user in a list: the waits you added and took away, each with why, the order, what can start right away, and what goes back to the refiner.
 
 ## Where you go wrong by yourself
