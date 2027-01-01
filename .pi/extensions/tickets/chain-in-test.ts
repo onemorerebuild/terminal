@@ -421,7 +421,7 @@ export async function playBoard(folder: string, issues: Played[], columns: Recor
 		drag: (number: number, column: string) => write(`column-${number}`, column),
 		git,
 		/** The user merges the pull request. GitHub makes the merge, so it does not have our signature. */
-		async merge(): Promise<void> {
+		async merge({ closesTickets = false } = {}): Promise<void> {
 			const [request, ...before] = pullRequestsIn(folder, "to-main");
 			const inOrigin = (...args: string[]) => command("git", args, file("origin"));
 			const head = await inOrigin("rev-parse", request.headRefName);
@@ -430,6 +430,7 @@ export async function playBoard(folder: string, issues: Played[], columns: Recor
 			const merge = await inOrigin(...github, "commit-tree", tree, "-p", "main", "-p", head, "-m", `Merge pull request #${before.length + 1} from onemorerebuild/${request.headRefName}`);
 			await inOrigin("update-ref", "refs/heads/main", merge);
 			write("pr-to-main", JSON.stringify([{ ...request, state: "MERGED", headRefOid: head }, ...before]));
+			if (closesTickets) for (const [, number] of request.body.matchAll(/\bCloses #(\d+)/g)) fs.appendFileSync(file("closed"), `${number}\n`);
 		},
 		columnOf: (number: number) => read(`column-${number}`),
 		/** What is written under a ticket. */

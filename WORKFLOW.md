@@ -73,7 +73,8 @@ A ticket moves when the step starts. When GitHub refuses that, the work goes on,
 - When it collides, you hear nothing. The builder of a ticket in `dev` brings `main` into `dev`, and CI tests that, without a new review. Then the open pull request goes to that commit of `dev`. Only then does it change while it is open.
 - The next one opens by itself after the merge, with what came in `dev` meanwhile.
 - When the user closes it without a merge, the next one opens when there is something new in `dev`. What was in the closed one is in there too.
-- Every minute a script looks in git what is on `main`. Those tickets go to Done, and a feature when nothing under it is left.
+- Each ticket in it has `Closes` before its number, so GitHub links them and closes them at the merge. A ticket whose builder still brings `main` into `dev` has none.
+- Every minute a script looks in git what is on `main`. Those tickets go to Done, and a feature when nothing under it is left. It also closes what GitHub left open.
 
 ## What reaches the user
 
