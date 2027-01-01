@@ -48,6 +48,12 @@ export const logMinutes = (root: string): number => settings(root).log_minutes;
 
 export const logModel = (root: string): string => settings(root).log_model;
 
+/** When a mistake is proposed as a lesson, and a rule as not needed any more. */
+export const lessonLimits = (root: string): { after: number; days: number } => {
+	const { propose_after, rule_unused_days } = settings(root);
+	return { after: propose_after, days: rule_unused_days };
+};
+
 /** When a round of the keeper starts by itself. */
 export const keeperLimits = (root: string): KeeperLimits => {
 	const { nearly_empty, not_looked_at } = settings(root);

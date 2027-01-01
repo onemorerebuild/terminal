@@ -13,12 +13,13 @@ import { startHost } from "./host.ts";
 import { isNewComment, kindIn, newsForHost, readComments, refineComments, rewrite, sortComments, takeComments, toRefineFor, toSort, whoAnswers, type CommentKind, type Taken, type Written } from "./comments.ts";
 import { buildAndReview, builderPrompt, buildUntilRight, featureReviewPrompt, newLoop, reviewPrompt, unreliableTests, useAnswer, waitFor, type Loop } from "./loop.ts";
 import { answerOf, mistakesIn, testsIn, type Answer, type RedAnswer, type Waiting } from "./ci.ts";
-import { addFindings, addLine, addScriptLine, closedQuestions, giveAtStart, gitStatus, linesOf, openQuestions, readLog, showLines, type Draft, type Source } from "./progress.ts";
+import { addFindings, addLine, addProposal, addScriptLine, closedQuestions, giveAtStart, gitStatus, linesOf, openQuestions, readLog, showLines, type Draft, type Source } from "./progress.ts";
 import { agentArgs, BUILD_PROMPT, readNamedProfile, readProfile, toolProblemIn, withSkills, wrongTools } from "./profiles.ts";
 import { addAgain, changeQueue, finish, offer, passedOver, put, putRefused, questionAnswered, readQueue, rememberLookedAt, settle, startKeeping, startRound, takeFirst, withTickets, type Moment, type Queue } from "./queue.ts";
 import { keepBusy, oneAtATime, runRound, startAgainOnce } from "./schedule.ts";
 import { logNewPart, messageWithCall, startAfter, type Entry, type Followed } from "./session-log.ts";
 import { agentsAtOnce, difficultyModels, difficultyNames, featureReviewModel, featureTemplate, keeperLimits, logMinutes, logModel, pullRequestTemplate, redBeforeNewBuilder, queueTimes, refineAfterMinutes, sortModel, ticketTemplate, oneHigher } from "./templates.ts";
+import { comeBack, lessonsText, mistakesOf, readPitfalls, unusedRules, wrongLesson } from "./lessons.ts";
 import { noteUnreliable, type Bug } from "./unreliable.ts";
 
 test("a good text is not refused", () => {
@@ -1470,7 +1471,7 @@ test("the keeper is a profile with the text of its ticket, after the part for ev
 test("the keeper has no tool that moves a ticket to Next, it can only propose that", async (context) => {
 	const keeper = await toolsOfRole(context, { TICKET_ROLE: "keep" });
 	const { tools } = readNamedProfile(path.resolve(import.meta.dirname, "../../.."), "keeper");
-	assert.deepEqual([...keeper].sort(), ["ticket_close", "ticket_list", "ticket_place", "ticket_propose", "ticket_read", "ticket_text"]);
+	assert.deepEqual([...keeper].sort(), ["ticket_close", "ticket_lesson", "ticket_list", "ticket_place", "ticket_propose", "ticket_read", "ticket_text"]);
 	assert.deepEqual([...tools].sort(), ["read", "grep", "find", "ls", ...keeper].sort());
 });
 
@@ -1791,6 +1792,69 @@ test("what a reviewer found has the name of its pitfall in the log, or new", (co
 	const lines = readLog(log);
 	assert.deepEqual(lines.map(({ ticket, kind, words, pitfall, message }) => [ticket, kind, words, pitfall, message?.id]), [[7, "found", "It stops", "no-half-fix", "b"], [7, "found", "It is slow", "new", "b"]]);
 	assert.match(showLines(lines), /It stops \(pitfall: no-half-fix\).*\n.*It is slow \(pitfall: new\)/);
+});
+
+const review = (session: string) => ({ session, id: "m" });
+const mistake = (pitfall: string, where = "a.rs:1") => ({ wrong: "It stops", pitfall, where });
+
+test("a pitfall comes to the keeper the second time, with both places", (context) => {
+	const log = newLog(context);
+	addFindings(log, 7, "reviewer", review("7-review"), [mistake("no-half-fix"), mistake("unwrap")]);
+	assert.deepEqual(comeBack(readLog(log), [], 2), []);
+	addFindings(log, 8, "reviewer", review("8-review"), [mistake("no-half-fix", "b.rs:2")]);
+	const [back, ...others] = comeBack(readLog(log), [], 2);
+	assert.equal(others.length, 0);
+	assert.deepEqual([back.pitfall, back.mistakes.map(({ ticket, where }) => [ticket, where])], ["no-half-fix", [[7, "a.rs:1"], [8, "b.rs:2"]]]);
+});
+
+test("what a later review of a ticket tells again is not a second time", (context) => {
+	const log = newLog(context);
+	for (const session of ["first", "second"]) addFindings(log, 7, "reviewer", review(session), [mistake("unwrap")]);
+	assert.deepEqual(comeBack(readLog(log), [], 2), []);
+	addFindings(log, 7, "reviewer", review("third"), [mistake("unwrap"), mistake("unwrap", "b.rs:2")]);
+	assert.deepEqual(comeBack(readLog(log), [], 2)[0].mistakes.map(({ where }) => where), ["a.rs:1", "b.rs:2"]);
+});
+
+test("a pitfall with an open proposal is not given again, and its mistakes not after it is closed", (context) => {
+	const log = newLog(context);
+	for (const ticket of [7, 8]) addFindings(log, ticket, "reviewer", review(`${ticket}`), [mistake("unwrap")]);
+	const pitfalls = new Map([["unwrap", ["writing-rust"]]]);
+	assert.equal(wrongLesson(readLog(log), pitfalls, [], { pitfall: "unwrap" }, 2), undefined);
+	addProposal(log, 30, "keeper", "A linter", "unwrap", mistakesOf(readLog(log), { pitfall: "unwrap" }).map(({ number }) => number));
+	for (const ticket of [9, 10]) addFindings(log, ticket, "reviewer", review(`${ticket}`), [mistake("unwrap")]);
+	assert.deepEqual(comeBack(readLog(log), [30], 2), []);
+	assert.match(wrongLesson(readLog(log), pitfalls, [30], { pitfall: "unwrap" }, 2)!, /#30 is open/);
+	assert.deepEqual(comeBack(readLog(log), [], 2)[0].mistakes.map(({ ticket }) => ticket), [9, 10]);
+});
+
+test("the keeper says which new mistakes are the same, and a builder who gave a ticket back is one of them", (context) => {
+	const log = newLog(context);
+	addFindings(log, 7, "reviewer", review("7"), [mistake("new")]);
+	addFindings(log, 8, "builder", review("8"), [{ wrong: "Which key?", pitfall: "new", skill: "write-tickets" }]);
+	const text = lessonsText(readLog(log), new Map(), new Map(), [], { after: 2, days: 90 }, Date.now());
+	assert.match(text, /line 1, #7 a\.rs:1: It stops\n- line 2, #8: Which key\? .*write-tickets/);
+	const check = (lines: number[]) => wrongLesson(readLog(log), new Map(), [], { pitfall: "new", lines }, 2);
+	assert.match(check([1])!, /2 times/);
+	assert.match(check([1, 5])!, /line 5/);
+	assert.equal(check([1, 2]), undefined);
+	addProposal(log, 30, "keeper", "A rule", "new", [1, 2]);
+	assert.deepEqual(comeBack(readLog(log), [30], 2), []);
+});
+
+test("a rule that did not come up for 90 days is given, and a newer one is not", (context) => {
+	const log = newLog(context);
+	const day = 24 * 60 * 60_000;
+	const now = Date.now();
+	const added = new Map([["unwrap", now - 90 * day], ["taste", now - 89 * day], ["number-cast", now - 200 * day]]);
+	addFindings(log, 7, "reviewer", review("7"), [mistake("number-cast")]);
+	assert.deepEqual(unusedRules(readLog(log), added, [], 90, now), ["unwrap"]);
+	assert.deepEqual(unusedRules(readLog(log), added, [], 90, now + 90 * day), ["unwrap", "taste", "number-cast"]);
+});
+
+test("every pitfall in the list has a name and its skills", () => {
+	const pitfalls = readPitfalls(path.resolve(import.meta.dirname, "../../.."));
+	assert.deepEqual(pitfalls.get("give-it-back"), ["plan-the-order", "think-out-the-work"]);
+	assert.ok(!pitfalls.has("Name"));
 });
 
 test("a program that does not read its input is no problem", async () => {
@@ -2446,7 +2510,7 @@ test("the reviewer of a feature hears what its result adds to those of the ticke
 });
 
 test("a result with something breaking needs no text for the pull request, one without needs it", () => {
-	const check = (found: Finding[], texts?: Record<string, string>) => wrongResult(pullRequestTemplate(), found, texts && parts(texts));
+	const check = (found: Finding[], texts?: Record<string, string>) => wrongResult(pullRequestTemplate(), found, texts && parts(texts), ["no-half-fix"]);
 	assert.equal(check([finding("breaking")]), undefined);
 	assert.equal(check([finding("high")]), undefined);
 	assert.match(check([finding("medium")])!, /"What works now" is missing/);
@@ -2454,6 +2518,8 @@ test("a result with something breaking needs no text for the pull request, one w
 	assert.equal(check([finding("low")], resultParts), undefined);
 	assert.match(check([{ ...finding("high"), seen: " " }])!, /"seen".*empty/);
 	assert.match(check([finding("high", "a".repeat(73))])!, /73 characters/);
+	assert.equal(check([{ ...finding("high"), pitfall: "no-half-fix" }]), undefined);
+	assert.match(check([{ ...finding("high"), pitfall: "half-a-fix" }])!, /no pitfall "half-a-fix"/);
 });
 
 test("a review in which a file or a commit was changed is refused, and put back", async (context) => {
