@@ -1,6 +1,6 @@
 # Write down real waits
 
-B waits for A when B uses what A makes: a function, a setting, a file, a tool, a column. Then B can not be built, or not be tried, before A is there. Nothing else is a wait: not the same subject, not "it feels logical first", not a higher priority.
+B waits for A when B uses what A makes, and it is not in the code yet: a function, a setting, a file, a tool, a column. Then B can not be built, or not be tried, before A is there. For what is in the code already, nobody waits. Nothing else is needed from another ticket: not the same subject, not "it feels logical first", not a higher priority.
 
 A wait that is only in your head or in the chat is lost. The one who starts builders reads `waits_for`.
 
@@ -12,7 +12,7 @@ Nothing is written. Both are approved and start together. The builder of #922 ma
 
 ## Right
 
-> #922 uses `[bell] sound`, which #921 makes: `ticket_waits` #922 with `waits_for: [921]`.
+> #922 waits for #921, with what it needs: the setting `[bell] sound`.
 
 ## Check yourself
 

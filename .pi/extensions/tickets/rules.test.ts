@@ -3216,6 +3216,27 @@ test("the reason of a wait does not make the monitor say that the user was not t
 	assert.deepEqual(board.told().map((text) => text.split("\n")[0].split(":")[0]), ["#3 stands still"]);
 });
 
+const refined = (waits_for: object[]) => ({
+	number: 1, label: "tools", difficulty: "Normal", waits_for,
+	parts: ["Why", "Do", "Changes", "Not included", "Settings", "Feel first", "Expected"].map((part) => ({ part, text: "- It works." })),
+});
+
+test("a wait that the refiner writes has its reason under the ticket, once", async (context) => {
+	const board = await playBoard(newFolder(context), [played(1), played(2)], { 1: "Next", 2: "Ideas" }, STATUSES);
+	const call = refined([{ number: 2, part: "the setting that it makes" }]);
+	await board.tool("refine", "ticket_refine", call);
+	await board.tool("refine", "ticket_refine", call);
+	assert.deepEqual(board.waitsOf(1), [2]);
+	assert.equal(board.columnOf(1), "Refined");
+	assert.deepEqual(board.commentsOf(1), [commentOf(waits(2, "the setting that it makes", "`refine-1`"))]);
+});
+
+test("a wait without a reason is refused, and nothing is written", async (context) => {
+	const board = await playBoard(newFolder(context), [played(1), played(2)], { 1: "Next", 2: "Ideas" }, STATUSES);
+	await assert.rejects(board.tool("refine", "ticket_refine", refined([{ number: 2, part: " " }])), /The wait for #2 has no reason/);
+	assert.deepEqual([board.waitsOf(1), board.columnOf(1), board.commentsOf(1)], [[], "Next", []]);
+});
+
 test("the standstill of a ticket that waits for a test that never ends is told once, also in a new process", async (context) => {
 	// Before the folder is made, so that the chain stops before the folder is removed.
 	let stopChain = async (): Promise<unknown> => undefined;

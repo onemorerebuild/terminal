@@ -2,7 +2,7 @@
 
 A title names a subject, not code. Two titles with the same word can have nothing to do with each other, and a wait you make up from them holds a builder for nothing. So read the text of every ticket, then the code it will touch, and write down three things: what it makes, what it needs, and which files and functions it changes.
 
-"Needs" is something that is not there yet. For what is in the code already, nobody has to wait.
+What counts as "needs" is in [real-waits](real-waits.md).
 
 ## Wrong
 
