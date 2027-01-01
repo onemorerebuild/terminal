@@ -19,7 +19,7 @@ export type Ticket = { number: number; title: string; status: string; label: str
 type FeatureState = { feel?: boolean; holds?: boolean; asked?: boolean; featureStopped?: boolean };
 
 /** What needs the user, the most important first. */
-export const KINDS = ["stopped", "refused", "question", "refining", "approve", "test", "proposal"] as const;
+export const KINDS = ["standstill", "stopped", "refused", "question", "refining", "approve", "test", "proposal"] as const;
 export type WaitingKind = (typeof KINDS)[number];
 
 /** What is merged needs nothing from the user, the rest waits in the queue. */

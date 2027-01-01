@@ -134,7 +134,14 @@ export function offer(queue: Queue, moment: Moment): Item | undefined {
 	const { window, session, now, opened, idle, isAlive, quietMinutes, interruptAfterMinutes } = moment;
 	release(queue, { window, session }, isAlive);
 	const { talked } = queue;
-	if (queue.open || (talked && talked.window !== window && isAlive(talked.window))) return;
+	if (talked && talked.window !== window && isAlive(talked.window)) return;
+	// The host solves this itself, so it does not wait for quiet or for what is open.
+	const standstill = inOrder(queue.items).find((item) => item.kind === "standstill");
+	if (standstill) {
+		queue.items = queue.items.filter((item) => item !== standstill);
+		return standstill;
+	}
+	if (queue.open) return;
 	const isQuiet = idle && now - Math.max(opened, talked?.at ?? 0) >= quietMinutes * 60_000;
 	const waiting = inOrder(queue.items).filter((item) => isQuiet || (item.kind === "stopped" && now - item.waitsSince > interruptAfterMinutes * 60_000));
 	const item = waiting.find((item) => item.id !== queue.putBack) ?? waiting[0];
