@@ -25,6 +25,7 @@ import { logNewPart, messageWithCall, startAfter, type Entry, type Followed } fr
 import { difficultyModels, difficultyNames, featureTemplate, pullRequestTemplate, ticketTemplate, oneHigher } from "./templates.ts";
 import { comeBack, lessonsText, mistakesOf, readPitfalls, unusedRules, wrongLesson } from "./lessons.ts";
 import { noteUnreliable, type Bug } from "./unreliable.ts";
+import { answerOfChecks, type Check, runsOf } from "./pull-request.ts";
 import { boardLine, changedLines, type CardTicket, type LineFacts } from "./board-line.ts";
 import { standstills, standstillText, toTell, type Facts, type Running, type Seen } from "./standstill.ts";
 
@@ -2845,6 +2846,7 @@ describe("the whole way from approved to main", { concurrency: true }, () => {
 		assert.deepEqual(board.pullRequests(), []);
 		await board.run();
 		await board.toMain();
+		await board.toMain();
 		const [opened] = board.pullRequests();
 		const commit = await board.commitOf("to-main");
 		assert.equal(opened.title, "To main: Work 1");
@@ -2885,6 +2887,132 @@ describe("the whole way from approved to main", { concurrency: true }, () => {
 		await board.toMain();
 		assert.deepEqual(ticketsToMain(board), [[1], [1, 2]]);
 		assert.deepEqual(board.closed(), []);
+	});
+
+	/** One ticket is in the open pull request. */
+	async function withOpenPullRequest(context: TestContext, script: Record<string, string[]> = {}, issues = [played(1)]) {
+		const board = await playBoard(newFolder(context), issues, { 1: "Approved", 2: "Ideas" }, STATUSES, script);
+		await board.run();
+		await board.toMain();
+		return board;
+	}
+	const seeTwice = async (board: PlayedBoard) => {
+		await board.look();
+		// Instead of waiting for the second look.
+		const seen: Record<string, { first: number }> = JSON.parse(board.logged("standstills.json"));
+		for (const one of Object.values(seen)) one.first -= MINUTE;
+		board.log("standstills.json", JSON.stringify(seen));
+		await board.look();
+	};
+
+	test("the pull request is told once, when its last check is done, and a neutral check is good", async (context) => {
+		const board = await withOpenPullRequest(context);
+		for (const checks of ["none", "devenv test: pending, lint: pass", "devenv test: pending, lint: fail"]) {
+			board.checks(checks);
+			await board.toMain();
+			await seeTwice(board);
+			assert.deepEqual(board.told(), [], checks);
+		}
+		assert.match(board.writtenLines().at(-1)!, /^1: CI tests it since/);
+		board.checks("devenv test: pass, lint: skipping");
+		await board.toMain();
+		await board.toMain();
+		// No window takes the message here, so the monitor sees that the user did not hear it.
+		await seeTwice(board);
+		assert.deepEqual(board.told().map((text) => text.split("\n")[0]), ["Ready to review: To main: Work 1", "#1 stands still: merge, 1 minutes, and the user was not told."]);
+		assert.equal(board.writtenLines().at(-1), "1: You: merge its pull request");
+		assert.equal(board.reruns(), 0);
+	});
+
+	test("a check that fails once is run again, and when it then passes the pull request is ready", async (context) => {
+		const board = await withOpenPullRequest(context);
+		board.checks("devenv test: fail, lint: pass", "devenv test: pass, lint: pass");
+		await board.toMain();
+		assert.deepEqual([board.told(), board.reruns()], [[], 1]);
+		await board.toMain();
+		assert.deepEqual([board.told().map(isReady), board.reruns()], [[true], 1]);
+	});
+
+	test("a check that fails twice is told once with its name, and not as ready", async (context) => {
+		const board = await withOpenPullRequest(context);
+		board.checks("devenv test: fail, lint: pass", "devenv test: fail, lint: pass");
+		for (const _look of [1, 2, 3]) await board.toMain();
+		assert.deepEqual(board.told(), ['The pull request to main can not be merged: "devenv test" failed, also when it was run again.\nhttps://example.com/pull/to-main']);
+		assert.equal(board.reruns(), 1);
+	});
+
+	test("a pull request that collides is not told, a builder brings main into dev, and then the same one is ready", async (context) => {
+		const board = await withOpenPullRequest(context);
+		await board.changeMain("work-1", "from main\n");
+		await board.toMain();
+		await board.toMain();
+		await seeTwice(board);
+		// Only that no builder started, and not that the user did not hear of the pull request.
+		assert.deepEqual(board.told().map((text) => text.split(",")[0]), ["#1 stands still: build"]);
+		assert.equal(board.columnOf(1), "Approved");
+		assert.equal(board.writtenLines().at(-1), "1: Waits for a free builder");
+
+		await board.run();
+		assert.deepEqual([await board.builds(1), board.reviews(1)], [2, 1]);
+		const before = board.told().length;
+		await board.toMain();
+		assert.equal(board.told().length, before);
+		await board.toMain();
+		assert.deepEqual(board.told().slice(before).map(isReady), [true]);
+		assert.deepEqual(board.pullRequests().map(({ state }) => state), ["OPEN"]);
+		assert.ok(board.tested().includes(await board.commitOf("to-main")));
+		assert.match(section(board.pullRequests()[0].body, "What works now")!, /^It works\./);
+
+		await board.merge();
+		await board.toMain();
+		assert.match(await on(board, "main", "work-1"), /from main/);
+		assert.match(await on(board, "main", "work-1"), /more/);
+		assert.equal(board.columnOf(1), "Done");
+	});
+
+	test("a message that it is ready is gone from the queue when the pull request collides after that", async (context) => {
+		const board = await withOpenPullRequest(context);
+		await board.toMain();
+		board.log("queue.json", JSON.stringify(queueWith(["test", board.told()[0], 0, [1]], ["approve", "read", 0, [2]])));
+		await board.toMain();
+		const waiting = () => JSON.parse(board.logged("queue.json")).items.map(({ kind }: { kind: string }) => kind);
+		assert.deepEqual(waiting(), ["test", "approve"]);
+		await board.changeMain("work-1", "from main\n");
+		await board.toMain();
+		assert.deepEqual(waiting(), ["approve"]);
+	});
+
+	test("a builder that stops while it brings main in goes on with that, and the text of its ticket stays", async (context) => {
+		const board = await withOpenPullRequest(context, { "build-1": ["works", "asks"] }, [played(1, { difficulty: "Simple" }), played(2, { waitsFor: [1] })]);
+		await board.changeMain("work-1", "from main\n");
+		await board.toMain();
+		board.drag(2, "Approved");
+		await board.run();
+		await board.toMain();
+		// What waits for it goes on, it is in dev already.
+		assert.deepEqual([1, 2].map(board.columnOf), ["Stopped", "Checking"]);
+		board.drag(1, "Approved");
+		await board.run();
+		await board.toMain();
+		await board.toMain();
+		assert.equal(board.columnOf(1), "Review");
+		assert.equal(section(board.pullRequests()[0].body, "What works now"), "Built 1-build.\n\nIt works.");
+		assert.equal(board.told().filter(isReady).length, 1);
+	});
+
+	test("the pull request goes to the commit that solves the collision, not to what came in dev after it", async (context) => {
+		const board = await withOpenPullRequest(context, {}, [played(1), played(2)]);
+		await board.changeMain("work-1", "from main\n");
+		await board.toMain();
+		await board.run();
+		const solved = await board.commitOf("dev");
+		board.drag(2, "Approved");
+		await board.run();
+		await board.toMain();
+		assert.equal(await board.commitOf("to-main"), solved);
+		assert.notEqual(await board.commitOf("dev"), solved);
+		assert.deepEqual(ticketsToMain(board), [[1]]);
+		assert.deepEqual([1, 2].map(board.columnOf), ["Review", "Checking"]);
 	});
 
 	test("what GitHub refuses after a merge is done at the next look", async (context) => {
@@ -2971,6 +3099,14 @@ test("what waits for the user is told when the user was not", () => {
 	assert.deepEqual(told(factsOf(tickets, { queue, said })), []);
 	// It stopped again after what the user heard.
 	assert.deepEqual(told(factsOf(tickets, { queue, said, writtenAt: (number) => (number === 3 ? 60 * MINUTE : 0) })), ["3 answer not told"]);
+});
+
+test("a pull request with running checks is told after the longest time of CI, and one that collides is not", () => {
+	const tickets = [standing(1, "Review", { built: true }), standing(2, "Review", { built: true })];
+	const pullRequest = (state: "checks" | "collides", minute: number) => told(factsOf(tickets, { pullRequest: { state, since: minute * MINUTE } }));
+	assert.deepEqual(pullRequest("checks", 71), []);
+	assert.deepEqual(pullRequest("checks", 69), ["1,2 CI over time"]);
+	assert.deepEqual(pullRequest("collides", 10), []);
 });
 
 test("the same standstill is told once, also after a restart", (context) => {
@@ -3097,6 +3233,27 @@ test("a feature with everything in dev names the pull request that the user has 
 	assert.equal(lineOfFeature(inDev), "In dev, waits for its pull request to main");
 	assert.equal(lineOfFeature({ ...inDev, status: "Review" }), "Waits for #1: You: merge its pull request");
 	assert.equal(lineOfFeature(inDev, onBoard(3, "Review", { built: true })), "Waits for #3: You: merge its pull request");
+});
+
+test("a pull request that can not be merged yet does not ask the user to merge it", () => {
+	const inReview = onBoard(1, "Review", { built: true });
+	const solver = onBoard(2, "Building", { built: true, bringsMain: true });
+	const lines = (pullRequest: Facts["pullRequest"], ...tickets: CardTicket[]) => linesOnBoard(lineFacts(tickets, { pullRequest }, { 2: { running: runs("build", 90) } }));
+	assert.deepEqual(lines({ state: "checks", since: 80 * MINUTE }, inReview), [`CI tests it since ${at(80)}`]);
+	assert.deepEqual(lines({ state: "failed", since: 80 * MINUTE }, inReview), ["You: say in the chat how it goes on"]);
+	assert.deepEqual(lines({ state: "ready", since: 80 * MINUTE }, inReview), ["You: merge its pull request"]);
+	assert.deepEqual(lines({ state: "collides", since: 80 * MINUTE }, inReview, solver), [`Waits for #2: Builder works on it since ${at(90)}`, `Builder works on it since ${at(90)}`]);
+});
+
+test("the answer from before a check was run again is not the second time that it failed", () => {
+	const failed = (job: number): Check => ({ name: "test", bucket: "fail", link: `https://github.com/a/b/actions/runs/7/job/${job}` });
+	assert.deepEqual(answerOfChecks([failed(1)], {}), { state: "run again", checks: [failed(1)] });
+	assert.deepEqual(runsOf([failed(1), failed(2)]), [7]);
+	const runAgain = { test: failed(1).link };
+	assert.deepEqual(answerOfChecks([failed(1)], runAgain), { state: "checks" });
+	assert.deepEqual(answerOfChecks([failed(2)], runAgain), { state: "failed", failed: ["test"] });
+	// Another check that fails now also gets its second time.
+	assert.deepEqual(answerOfChecks([{ ...failed(3), name: "lint", bucket: "cancel" }], runAgain), { state: "run again", checks: [{ ...failed(3), name: "lint", bucket: "cancel" }] });
 });
 
 test("two tickets that wait for each other still get a line", () => {

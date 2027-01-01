@@ -11,7 +11,7 @@ Tickets are issues on GitHub. Their status is the column on the [board](https://
 | Approved | user | Only these are built. Approve with `/ticket` or on the board |
 | Building | by itself | A builder works on it |
 | Checking | by itself | CI runs the full test, or a reviewer reads. A ticket in `dev` stays here until its pull request opens |
-| Review | user | The ticket is in the open pull request to `main`. That says what to try. Merge it with a merge commit |
+| Review | user | The ticket is in the open pull request to `main`. That says what to try. Merge it with a merge commit when you hear that it is ready |
 | Done | by itself | It is on `main`, and closed |
 | Stopped | user | It needs the user. It goes on after an answer in the chat, or when dragged to Approved |
 
@@ -59,7 +59,11 @@ A ticket moves when the step starts. When GitHub refuses that, the work goes on,
 
 ## The pull request to `main`
 
-- It goes from the branch `to-main`, and stays on one commit of `dev` while it is open. It says which tickets are in it, what works now and what to try.
+- It goes from the branch `to-main`, and stays on one commit of `dev`. It says which tickets are in it, what works now and what to try.
+- You hear that it is ready when every check is done, none failed, and it does not collide with `main`. A check that ends as "neutral" or "skipped" is good.
+- A check that fails is run once more. When it fails again, you hear which one.
+- Checks that run longer than the longest time of `CI` in `settings.json` stand still.
+- When it collides, you hear nothing. The builder of a ticket in `dev` brings `main` into `dev`, and CI tests that, without a new review. Then the open pull request goes to that commit of `dev`. Only then does it change while it is open.
 - The next one opens by itself after the merge, with what came in `dev` meanwhile.
 - When the user closes it without a merge, the next one opens when there is something new in `dev`. What was in the closed one is in there too.
 - Every minute a script looks in git what is on `main`. Those tickets go to Done, and a feature when nothing under it is left.

@@ -2,8 +2,9 @@
 import * as fs from "node:fs";
 import * as path from "node:path";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
-import { command } from "./github.ts";
+import { addComment, command, progressLog, progressOf, sessions } from "./github.ts";
 import { BEING_BUILT, type Finding } from "./rules.ts";
+import { wentOn } from "./steps.ts";
 
 export const LINE_KINDS = ["decided", "chosen", "found", "question"] as const;
 const APPROVED = ["Approved", ...BEING_BUILT, "Done"];
@@ -81,6 +82,12 @@ export function addLine(file: string, { ticket, kind, words, quote, approved_in,
 /** What a script did without asking anyone. */
 export const addScriptLine = (file: string, ticket: number, words: string) =>
 	append(file, { at: new Date().toISOString(), profile: "script", ticket, kind: "found", words });
+
+/** Told under the ticket and in the log, the user gets no message. */
+export async function wentOnByItself(number: number, words: string): Promise<void> {
+	await addComment(number, wentOn(words, sessions(progressOf(number))));
+	addScriptLine(progressLog, number, words);
+}
 
 type Mistake = Pick<Finding, "wrong" | "pitfall"> & Pick<Line, "where" | "skill">;
 

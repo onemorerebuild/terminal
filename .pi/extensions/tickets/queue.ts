@@ -192,6 +192,11 @@ export function questionAnswered(queue: Queue, number: number): void {
 	queue.items = queue.items.filter(({ kind, tickets, comment }) => kind !== "refining" || comment || !tickets.includes(number));
 }
 
+/** What waits to be told about the pull request to main is not true any more. */
+export function withdrawPullRequest(queue: Queue): void {
+	queue.items = queue.items.filter(({ kind }) => kind !== "test");
+}
+
 /** What happened to more tickets does not name them, they can still be added while it waits. */
 export function withTickets({ text, tickets }: Pick<Item, "text" | "tickets">): string {
 	const unnamed = tickets.filter((number) => !new RegExp(`#${number}\\b`).test(text));

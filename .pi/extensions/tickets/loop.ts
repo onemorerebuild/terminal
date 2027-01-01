@@ -1,5 +1,6 @@
 // Build, CI, the one review, and what comes after a red CI or a review that is not good.
 import type { Answer, RedAnswer, Waiting } from "./ci.ts";
+import { MAIN } from "./branches.ts";
 import { BUILD_PROMPT } from "./profiles.ts";
 import { findingsText, isSerious, type Finding } from "./rules.ts";
 
@@ -20,11 +21,21 @@ export type Loop = {
 	refused?: string[];
 	/** The ticket does not go together with the branch that it goes into. */
 	comeBack?: { why: string; branch: string; wanted: string };
+	/** The ticket is in `dev` already. Its builder only brings `main` into `dev`, for the pull request that collides. */
+	bringsMain?: boolean;
 	/** What CI said is green, it can go into `dev`. */
 	tested?: Waiting;
 };
 
 export const newLoop = (): Loop => ({ open: [] });
+
+/** It had its review already. */
+export const bringingMain = (collided: string[], main: string): Loop => ({
+	...newLoop(),
+	isReviewed: true,
+	bringsMain: true,
+	comeBack: { why: `The pull request of dev collides with main in ${collided.join(", ")}.`, branch: MAIN, wanted: main },
+});
 
 type Steps = { build(): Promise<void>; review(): Promise<Finding[]>; reviewed(found: Finding[]): Promise<void>; save(): Promise<void> };
 
