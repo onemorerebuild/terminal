@@ -7,7 +7,8 @@ import * as path from "node:path";
 import { test, type TestContext } from "node:test";
 import { stopCommands, stopped } from "./commands.ts";
 import { changedBy, featureTree, keep, putIn, startOfTicket, takeOut, wrongWork } from "./branches.ts";
-import { command, commentOf } from "./github.ts";
+import { command } from "./github.ts";
+import { anotherBuilder, built as builtStep, commentOf, goesOn, inFeature as inFeatureStep, pullRequestOpen, reviewedGood, sentBack, started, stoppedAt, tellStep, testFailed, wentOn, wrongComment, type Step } from "./steps.ts";
 import { ALL_CHANGES, handoverText, wrongHandover, columnId, commentsText, ticketFile, deliveryOf, nextJobs, explain, featureText, fill, folderName, line, list, mayStart, orderChanges, readNews, readTemplate, section, toApprove, toBuild, toDeliver, toRefine, wrongClose, hasQuestion, type Ticket, wrongBody, wrongDelivery, wrongFound, wrongNew, wrongOrder, wrongParts, wrongTitle, wrongToBuild, wrongUpdate, hasText, refused, resultWithoutReview, wrongBack, wrongPlace, wrongToPlan, wrongWaits, ticketOfFinding, wrongResult, isSerious, type Finding, withAnswer, wrongAnswer, hasWorkForChain, wrongCommit, type Commit } from "./rules.ts";
 import { startHost } from "./host.ts";
 import { buildAndReview, builderPrompt, buildUntilRight, featureReviewPrompt, newLoop, reviewPrompt, unreliableTests, useAnswer, waitFor, type Loop } from "./loop.ts";
@@ -516,17 +517,11 @@ test("what holds the pull request can start after a ticket that the user has to 
 	assert.equal(mayStart(read, [felt, read], "me"), false);
 });
 
-test("the comment of a feature that is asked for before its first review is not empty", () => {
-	assert.equal(commentOf({ deliver: true }), "No session yet.\n\n<!-- agent -->");
-	assert.equal(commentOf({ problem: "it broke" }), "**Stopped:** it broke\n\nNo session yet.\n\n<!-- agent -->");
-	assert.equal(commentOf({ branch: "feature/10-x", review: "10-review" }), "Branch `feature/10-x`, sessions `10-review`\n\n<!-- agent -->");
-});
-
 const comment = (body: string, author = "me", date = "2026-12-01T10:00:00Z") => ({ author, body, createdAt: date });
 
 test("a comment of the user is shown, an update of an agent is not", () => {
 	const updates = [
-		comment(commentOf({ last: "It works now." })),
+		comment(commentOf(builtStep("It works now.", "`1-build`"))),
 		comment("Done.\r\n\r\nBranch `ticket/1-x`, sessions `1-build`"),
 		comment("Branch `feature/10-x`, sessions `10-review`"),
 	];
@@ -545,7 +540,7 @@ test("a comment from another account has the warning", () => {
 
 test("a ticket without comments has no extra lines", () => {
 	assert.equal(commentsText([], "me"), "");
-	assert.equal(commentsText([comment(commentOf({}))], "me"), "");
+	assert.equal(commentsText([comment(commentOf(started("some/model", "")))], "me"), "");
 });
 
 test("TICKET.md of a builder has nothing of the comments", () => {
@@ -1605,6 +1600,7 @@ async function looped(reviews: Finding[][], loop: Loop = newLoop()) {
 				steps.push("review");
 				return reviews.shift()!;
 			},
+			reviewed: async () => {},
 			save: async () => {},
 		});
 	let outcome = await go();
@@ -1615,7 +1611,7 @@ async function looped(reviews: Finding[][], loop: Loop = newLoop()) {
 test("the reviewer does not start before CI is green", async () => {
 	const steps: string[] = [];
 	const loop = newLoop();
-	const work = { build: async () => void steps.push("builder"), review: async () => (steps.push("review"), []), save: async () => {} };
+	const work = { build: async () => void steps.push("builder"), review: async () => (steps.push("review"), []), reviewed: async () => {}, save: async () => {} };
 	assert.equal(await buildAndReview(loop, work), "ci");
 	assert.deepEqual(steps, ["builder"]);
 	assert.equal(useAnswer(loop, pushed, green, 3).next, "green");
@@ -1945,7 +1941,7 @@ test("an agent that stopped halfway is started again once", async () => {
 
 test("what went on by itself is under the ticket and in the log", (context) => {
 	const words = "The builder stopped halfway, and was started again.";
-	assert.match(commentOf({ byItself: ["One.", words] }), /by itself:\*\*\n\n- One\.\n- The builder stopped halfway/);
+	assert.match(commentOf(wentOn(words, "")), /^\*\*Went on by itself\*\*\n\nThe builder stopped halfway/);
 	const file = newLog(context);
 	addScriptLine(file, 1, words);
 	addLine(file, draft, source);
@@ -2170,4 +2166,70 @@ test("only the bash calls of an agent are stopped", async () => {
 	assert.deepEqual(await onCall!({ toolName: "bash", input: { command: "git push" }, parentToolCallId: "script" }), { block: true, reason: insteadOfPush });
 	assert.equal(await onCall!({ toolName: "bash", input: { command: "git status" } }), undefined);
 	assert.equal(await onCall!({ toolName: "grep", input: { pattern: "gh" } }), undefined);
+});
+
+test("each step has its own comment, with what it tells and the session", () => {
+	const by = "`1-build`";
+	const steps: [Step, string, RegExp[]][] = [
+		[started("some/model", by), "Started", [/builder, with `some\/model`/]],
+		[builtStep("The list scrolls.", by), "Built", [/The list scrolls\./]],
+		[testFailed(["it_scrolls"], by), "Test failed", [/`it_scrolls`/, /goes back to the builder/]],
+		[reviewedGood("It does what is asked.", by), "Reviewed, good", [/It does what is asked\./]],
+		[sentBack(2, "The list jumps.", by), "Reviewed, sent back", [/Round 2\./, /The list jumps\./]],
+		[anotherBuilder("Two reviews in a row were not good.", "Heavy", "some/model", by), "Another builder", [/Two reviews/, /as Heavy/]],
+		[stoppedAt("the push was refused", "Say what has to change.", by), "Stopped", [/push was refused/, /Say what has to change/]],
+		[goesOn("Try it again.", by), "Goes on", [/Try it again\./]],
+		[inFeatureStep("#10 Scrolling", by), "In the branch of its feature", [/#10 Scrolling/]],
+		[pullRequestOpen("https://example.com/pull/3", by), "Pull request open", [/example\.com\/pull\/3/]],
+	];
+	for (const [step, name, says] of steps) {
+		const body = commentOf(step);
+		assert.ok(body.startsWith(`**${name}**\n\n`), body);
+		for (const words of [...says, /Session: `1-build`\./]) assert.match(body, words);
+		assert.equal(wrongComment(step), undefined);
+		assert.equal(commentsText([comment(body)], "me"), "");
+	}
+});
+
+test("a ticket that goes back once and stops after that has all its steps, in order", async () => {
+	const posted: string[] = [];
+	const tell = async (step: Step) => void (await tellStep(step, [], async (body) => posted.push(body)));
+	const loop = newLoop();
+	const serious: Finding = { weight: "high", wrong: "It jumps.", where: "a", seen: "b", should: "c", pitfall: "new" };
+	const steps = {
+		build: () => tell(builtStep("It scrolls.", "")),
+		review: async () => [serious],
+		reviewed: () => tell(sentBack(loop.failed, "It jumps.", "")),
+		save: async () => {},
+	};
+	await tell(started("some/model", ""));
+	await buildAndReview(loop, steps);
+	loop.atReview = true;
+	await buildAndReview(loop, steps);
+	await tell(stoppedAt("the push was refused", "Say what has to change.", ""));
+	assert.deepEqual(posted.map((body) => body.split("\n")[0]), ["**Started**", "**Built**", "**Reviewed, sent back**", "**Built**", "**Stopped**"]);
+	assert.match(posted[2], /Round 1\./);
+});
+
+test("a comment that is too long or has the path of a home folder is refused, and not posted", async () => {
+	const long = goesOn("word ".repeat(80), "");
+	const personal = goesOn(`It is in ${homePath}/file.`, "");
+	assert.match(wrongComment(long)!, /at most 80/);
+	assert.match(wrongComment(personal)!, /home folder/);
+	for (const step of [long, personal]) await assert.rejects(tellStep(step, [], async () => assert.fail("posted")));
+	assert.equal(wrongComment(reviewedGood("word ".repeat(200), "")), undefined);
+});
+
+test("what a script puts together is cut to 80 words, what the user has to do stays", () => {
+	const step = stoppedAt("word ".repeat(200).trim(), "Say what has to change.", "`1-build`");
+	assert.equal(wrongComment(step), undefined);
+	assert.match(step.text, /word …\n\nSay what has to change\./);
+});
+
+test("a step is not told again after a restart", async () => {
+	const posted: string[] = [];
+	const post = async (body: string) => posted.push(body);
+	const saved = JSON.stringify(await tellStep(started("some/model", ""), [], post, "started"));
+	await tellStep(started("some/model", ""), JSON.parse(saved), post, "started");
+	assert.equal(posted.length, 1);
 });
