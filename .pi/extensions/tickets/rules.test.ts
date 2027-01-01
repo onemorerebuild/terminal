@@ -1841,6 +1841,15 @@ test("the keeper says which new mistakes are the same, and a builder who gave a 
 	assert.deepEqual(comeBack(readLog(log), [30], 2), []);
 });
 
+test("two new mistakes in two reviews of one ticket both reach the keeper", (context) => {
+	const log = newLog(context);
+	addFindings(log, 7, "reviewer", review("a"), [mistake("new")]);
+	addFindings(log, 7, "reviewer", review("b"), [mistake("new", "b.rs:2")]);
+	addFindings(log, 8, "reviewer", review("c"), [mistake("new")]);
+	assert.deepEqual(comeBack(readLog(log), [], 2)[0].mistakes.map(({ number }) => number), [1, 2, 3]);
+	assert.equal(wrongLesson(readLog(log), new Map(), [], { pitfall: "new", lines: [2, 3] }, 2), undefined);
+});
+
 test("a rule that did not come up for 90 days is given, and a newer one is not", (context) => {
 	const log = newLog(context);
 	const day = 24 * 60 * 60_000;

@@ -40,7 +40,9 @@ function times(findings: NumberedLine[]): NumberedLine[] {
 /** The mistakes of one pitfall that no proposal has yet. */
 function notProposed(lines: NumberedLine[], pitfall: string): NumberedLine[] {
 	const had = new Set(lines.flatMap((line) => line.proposes ?? []));
-	return times(lines.filter((line) => line.pitfall === pitfall && !line.proposes && !had.has(line.number)));
+	const mistakes = lines.filter((line) => line.pitfall === pitfall && !line.proposes && !had.has(line.number));
+	// Two without a name can be different mistakes, only the keeper sees that.
+	return pitfall === NEW ? mistakes : times(mistakes);
 }
 
 /** What the keeper gets: the mistakes of each pitfall that came back. Which of the new ones are the same, the keeper sees. */
@@ -65,7 +67,7 @@ export const mistakeText = ({ ticket, where, words }: NumberedLine) => `#${ticke
 export function lessonsText(lines: NumberedLine[], pitfalls: Pitfalls, added: Map<string, number>, open: number[], { after, days }: { after: number; days: number }, now: number): string {
 	const skillsOf = (pitfall: string) => pitfalls.get(pitfall)?.join(", ");
 	const back = comeBack(lines, open, after).map(({ pitfall, mistakes }) => {
-		const head = pitfall === NEW ? `Without a name. Propose only those of which you see that at least ${after} are the same mistake, when you doubt you leave them apart:` : `${pitfall} (${skillsOf(pitfall)}):`;
+		const head = pitfall === NEW ? `Without a name. Propose only those of which you see that at least ${after} are the same mistake, when you doubt you leave them apart. What a later review of a ticket only tells again is one time:` : `${pitfall} (${skillsOf(pitfall)}):`;
 		const show = (line: NumberedLine) => `- line ${line.number}, ${mistakeText(line)}${line.skill ? ` (given back by a builder, a mistake for the skill ${line.skill})` : ""}`;
 		return [head, ...mistakes.map(show)].join("\n");
 	});
