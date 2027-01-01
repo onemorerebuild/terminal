@@ -4,7 +4,8 @@ import * as fs from "node:fs";
 import * as path from "node:path";
 import { take } from "./github.ts";
 import type { OpenPullRequest } from "./pull-request.ts";
-import { isForLater, KINDS, type News, type Ticket, type WaitingKind } from "./rules.ts";
+import type { Refiner } from "./refiners.ts";
+import { isForLater, KINDS, names, type News, type Ticket, type WaitingKind } from "./rules.ts";
 import { waitsForUser } from "./standstill.ts";
 
 export type Item = News & { id: number; kind: WaitingKind; tickets: number[]; since: number; waitsSince: number };
@@ -16,11 +17,9 @@ export type Queue = {
 	/** Put back just now, so the next one goes first. */
 	putBack?: number;
 	talked?: { at: number; window: number };
-	inNext: number[];
-	/** When the last ticket was added to Next. */
-	addedAt: number;
 	/** The tickets in Next that a round of refining had. */
 	given: number[];
+	refiners: Refiner[];
 	/** The reasons why tickets are not built that are told already. */
 	refused: string[];
 	/** The text that the keeper saw of each ticket, as a mark. */
@@ -29,7 +28,7 @@ export type Queue = {
 	givenToKeeper: Record<number, string>;
 };
 
-const empty = (): Queue => ({ items: [], lastId: 0, inNext: [], addedAt: 0, given: [], refused: [], lookedAt: {}, givenToKeeper: {} });
+const empty = (): Queue => ({ items: [], lastId: 0, given: [], refiners: [], refused: [], lookedAt: {}, givenToKeeper: {} });
 
 export const inOrder = (items: Item[]) =>
 	[...items].sort((a, b) => KINDS.indexOf(a.kind) - KINDS.indexOf(b.kind) || a.since - b.since || a.id - b.id);
@@ -40,23 +39,6 @@ export function put(queue: Queue, { kind, text, tickets = [], ...more }: News, n
 	const same = queue.items.find((item) => item.kind === kind && item.text === text);
 	if (same) return void (same.tickets = [...new Set([...same.tickets, ...tickets])]);
 	queue.items.push({ id: ++queue.lastId, kind, text, tickets, since: now, waitsSince: now, ...more });
-}
-
-/** Gives all of Next when a round of refining has to start now. What no round had yet starts one, once. */
-export function startRound(queue: Queue, inNext: number[], now: number, afterMinutes: number, isRunning: boolean): number[] | undefined {
-	if (inNext.some((number) => !queue.inNext.includes(number))) queue.addedAt = now;
-	queue.inNext = inNext;
-	queue.given = queue.given.filter((number) => inNext.includes(number));
-	const hasNew = inNext.some((number) => !queue.given.includes(number));
-	if (isRunning || !hasNew || now - queue.addedAt < afterMinutes * 60_000) return;
-	queue.given = inNext;
-	return inNext;
-}
-
-/** A ticket that goes back to Next is new there, also when no window saw it leave. */
-export function addAgain(queue: Queue, number: number): void {
-	queue.inNext = queue.inNext.filter((other) => other !== number);
-	queue.given = queue.given.filter((other) => other !== number);
 }
 
 const markOf = (body: string) => createHash("sha256").update(body).digest("hex").slice(0, 16);
@@ -222,7 +204,7 @@ export function withdrawPullRequest(queue: Queue): void {
 
 /** What happened to more tickets does not name them, they can still be added while it waits. */
 export function withTickets({ text, tickets }: Pick<Item, "text" | "tickets">): string {
-	const unnamed = tickets.filter((number) => !new RegExp(`#${number}\\b`).test(text));
+	const unnamed = tickets.filter((number) => !names(text, number));
 	return unnamed.length ? `${text} It is about ${unnamed.map((number) => `#${number}`).join(", ")}.` : text;
 }
 
