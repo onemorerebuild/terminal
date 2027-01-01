@@ -13,7 +13,7 @@ import { sortModel } from "./templates.ts";
 const ONLY_A_MODEL = ["-p", "--no-session", "-na", "-nc", "-ne", "-ns", "-nt", "--no-mcp"];
 
 const statusOf = async (number: number) => (await readTicket(number)).status;
-const toHost = ({ kind, text, tickets, comment }: News) => tell(kind, text, tickets, comment);
+const toHost = ({ kind, text, tickets, comment }: News) => tell(kind, text, tickets, { comment });
 
 async function sort(comment: Taken) {
 	const prompt = sortPrompt(await readTicket(comment.number), comment, project.agent);

@@ -115,6 +115,12 @@ const FOR_THE_USER: Record<string, { step: Waits; kinds: WaitingKind[] }> = {
 	Stopped: { step: "answer", kinds: ["stopped", "question"] },
 };
 
+/** What is on the board for the user to do, if they heard it or not. */
+export function waitsForUser({ status }: Pick<Ticket, "status">, pullRequest?: Pick<OpenPullRequest, "state">): boolean {
+	const canNotMergeYet = status === "Review" && (pullRequest?.state === "checks" || pullRequest?.state === "collides");
+	return status in FOR_THE_USER && !canNotMergeYet;
+}
+
 function isTold({ queue, said, writtenAt }: Facts, number: number, kinds: string[]): boolean {
 	const about = ({ kind, tickets }: Pick<Said, "kind" | "tickets">) => kinds.includes(kind) && tickets.includes(number);
 	// What was said before the last change was about something else.
@@ -123,12 +129,11 @@ function isTold({ queue, said, writtenAt }: Facts, number: number, kinds: string
 }
 
 function notTold(facts: Facts): Standstill[] {
-	return facts.tickets.flatMap(({ number, status }) => {
+	return facts.tickets.filter((ticket) => waitsForUser(ticket, facts.pullRequest)).flatMap(({ number, status }) => {
 		const waits = FOR_THE_USER[status];
 		// The refiner tells what is Refined only at the end of its round.
 		const isStillComing = status === "Refined" && aliveRefiners(facts.queue, facts.isAlive).some(({ tickets }) => tickets.includes(number));
-		const canNotMergeYet = status === "Review" && (facts.pullRequest?.state === "checks" || facts.pullRequest?.state === "collides");
-		if (!waits || isStillComing || canNotMergeYet || runningOf(facts, number) || isTold(facts, number, waits.kinds)) return [];
+		if (isStillComing || runningOf(facts, number) || isTold(facts, number, waits.kinds)) return [];
 		return [{ key: `${number} ${status}`, tickets: [number], step: waits.step, why: "not told" as const }];
 	});
 }

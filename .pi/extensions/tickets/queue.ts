@@ -3,10 +3,12 @@ import { createHash } from "node:crypto";
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { take } from "./github.ts";
+import type { OpenPullRequest } from "./pull-request.ts";
 import type { Refiner } from "./refiners.ts";
 import { isForLater, KINDS, names, type News, type Ticket, type WaitingKind } from "./rules.ts";
+import { waitsForUser } from "./standstill.ts";
 
-export type Item = { id: number; kind: WaitingKind; text: string; tickets: number[]; since: number; waitsSince: number; comment?: string };
+export type Item = News & { id: number; kind: WaitingKind; tickets: number[]; since: number; waitsSince: number };
 export type Window = { window: number; session: string };
 export type Queue = {
 	items: Item[];
@@ -31,12 +33,12 @@ const empty = (): Queue => ({ items: [], lastId: 0, given: [], refiners: [], ref
 export const inOrder = (items: Item[]) =>
 	[...items].sort((a, b) => KINDS.indexOf(a.kind) - KINDS.indexOf(b.kind) || a.since - b.since || a.id - b.id);
 
-export function put(queue: Queue, { kind, text, tickets = [], comment }: News, now: number): void {
+export function put(queue: Queue, { kind, text, tickets = [], ...more }: News, now: number): void {
 	// What is open can happen again after it was talked about, so that one does not count.
 	if (kind === "merged") return;
 	const same = queue.items.find((item) => item.kind === kind && item.text === text);
 	if (same) return void (same.tickets = [...new Set([...same.tickets, ...tickets])]);
-	queue.items.push({ id: ++queue.lastId, kind, text, tickets, since: now, waitsSince: now, ...(comment && { comment }) });
+	queue.items.push({ id: ++queue.lastId, kind, text, tickets, since: now, waitsSince: now, ...more });
 }
 
 const markOf = (body: string) => createHash("sha256").update(body).digest("hex").slice(0, 16);
@@ -111,12 +113,31 @@ export type Moment = Window & {
 	interruptAfterMinutes: number;
 };
 
-/** Gives what this window has to tell now, and opens it. */
+/** What a script tells, without the host. */
+export const isForBrief = ({ kind, tickets, comment, link, proposes }: Item) =>
+	!!tickets.length && !comment && (kind === "question" || kind === "refining" || kind === "approve" || !!link || !!proposes);
+
+const talksElsewhere = ({ talked }: Queue, { window, isAlive }: Pick<Moment, "window" | "isAlive">) => !!talked && talked.window !== window && isAlive(talked.window);
+
+export type BriefMoment = Pick<Moment, "window" | "idle" | "isAlive"> & { /** When `all` was asked for. */ asked: number; keeperRuns: boolean; pullRequest?: Pick<OpenPullRequest, "state"> };
+
+/** Takes what the user reads in this window now, each with only the tickets that still wait. */
+export function takeForBriefs(queue: Queue, all: Ticket[], hasProblem: (number: number) => boolean, moment: BriefMoment): Item[] {
+	if (!moment.idle || talksElsewhere(queue, moment)) return [];
+	// What was shown still waits, until the user did it.
+	const nothingElseWaits = !queue.open && queue.items.every(({ proposes }) => proposes) && !all.some((ticket) => waitsForUser(ticket, moment.pullRequest));
+	const taken = queue.items.filter((item) => isForBrief(item) && item.since <= moment.asked && (!item.proposes || (nothingElseWaits && !moment.keeperRuns)));
+	queue.items = queue.items.filter((item) => !taken.includes(item));
+	const stillWaiting = ({ kind, tickets }: Item) => tickets.filter((number) => stillWaits(kind, all.find((ticket) => ticket.number === number), hasProblem));
+	return inOrder(taken).map((item) => ({ ...item, tickets: stillWaiting(item) })).filter(({ tickets }) => tickets.length);
+}
+
+/** Gives what this window has to tell the host now, and opens it. */
 export function offer(queue: Queue, moment: Moment): Item | undefined {
 	const { window, session, now, opened, idle, isAlive, quietMinutes, interruptAfterMinutes } = moment;
 	release(queue, { window, session }, isAlive);
 	const { talked } = queue;
-	if (talked && talked.window !== window && isAlive(talked.window)) return;
+	if (talksElsewhere(queue, moment)) return;
 	// The host solves this itself, so it does not wait for quiet or for what is open.
 	const standstill = inOrder(queue.items).find((item) => item.kind === "standstill");
 	if (standstill) {
@@ -125,7 +146,7 @@ export function offer(queue: Queue, moment: Moment): Item | undefined {
 	}
 	if (queue.open) return;
 	const isQuiet = idle && now - Math.max(opened, talked?.at ?? 0) >= quietMinutes * 60_000;
-	const waiting = inOrder(queue.items).filter((item) => isQuiet || (item.kind === "stopped" && now - item.waitsSince > interruptAfterMinutes * 60_000));
+	const waiting = inOrder(queue.items).filter((item) => !isForBrief(item)).filter((item) => isQuiet || (item.kind === "stopped" && now - item.waitsSince > interruptAfterMinutes * 60_000));
 	const item = waiting.find((item) => item.id !== queue.putBack) ?? waiting[0];
 	return item && openItem(queue, item, { window, session });
 }
@@ -148,20 +169,22 @@ export function takeFirst(queue: Queue, id: number, here: Window): Item | undefi
 	return openItem(queue, queue.items.find((item) => item.id === id)!, here);
 }
 
+function stillWaits(kind: WaitingKind, ticket: Ticket | undefined, hasProblem: (number: number) => boolean): boolean {
+	if (!ticket) return false;
+	const { number, status } = ticket;
+	if (kind === "stopped") return hasProblem(number);
+	// A builder stops to ask, a refiner asks in the text of a refined ticket.
+	if (kind === "question") return status === "Stopped" && hasProblem(number);
+	if (kind === "refining" || kind === "approve") return status === "Refined";
+	if (kind === "test") return status === "Review";
+	if (kind === "proposal") return isForLater({ status });
+	return true;
+}
+
 function isSolved({ kind, tickets, comment }: Item, all: Ticket[], hasProblem: (number: number) => boolean): boolean {
 	// A comment needs its answer, whatever happens with its ticket.
 	if (!tickets.length || comment) return false;
-	const still = (number: number) => {
-		const status = all.find((ticket) => ticket.number === number)?.status;
-		if (!status) return false;
-		// A builder stops to ask, a refiner asks in the text of a refined ticket.
-		if (kind === "stopped" || kind === "question") return hasProblem(number);
-		if (kind === "refining" || kind === "approve") return status === "Refined";
-		if (kind === "test") return status === "Review";
-		if (kind === "proposal") return isForLater({ status });
-		return true;
-	};
-	return !tickets.some(still);
+	return !tickets.some((number) => stillWaits(kind, all.find((ticket) => ticket.number === number), hasProblem));
 }
 
 /** `all` are the open tickets as they were at `asked`, what came later is not judged by them. What is open stays until the agent finishes it. */
