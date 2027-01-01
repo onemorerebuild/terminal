@@ -1,6 +1,6 @@
 // Sorts the comments that a window of pi took, and lets the refiner do what is for it. Runs on its own.
 import * as fs from "node:fs";
-import { roundAgent } from "./agent.ts";
+import { refiningAgent } from "./agent.ts";
 import { kindIn, readComments, refineComments, refinerTask, sortComments, sortPrompt, type Taken, toRefineFor } from "./comments.ts";
 import { checkAccount, command, commentsFile, keepLock, project, readTicket, refineLock, root, sortLock, take, tell } from "./github.ts";
 import { readProfile } from "./profiles.ts";
@@ -20,7 +20,7 @@ async function whenFree(lock: string, work: () => Promise<void>): Promise<void> 
 }
 
 const statusOf = async (number: number) => (await readTicket(number)).status;
-const toHost = ({ kind, text, tickets, comment }: News) => tell(kind, text, tickets, comment);
+const toHost = ({ kind, text, tickets, comment }: News) => tell(kind, text, tickets, { comment });
 
 async function sort(comment: Taken) {
 	const prompt = sortPrompt(await readTicket(comment.number), comment, project.agent);
@@ -33,7 +33,7 @@ async function sort(comment: Taken) {
 
 async function refine(comment: Taken): Promise<boolean> {
 	try {
-		await roundAgent(readProfile(root, "refine"), "refine", `comment-${comment.id}`, refinerTask(comment));
+		await refiningAgent(readProfile(root, "refine"), "refine", `comment-${comment.id}`, refinerTask(comment), [comment.number]);
 	} catch (error) {
 		console.error(error);
 	}

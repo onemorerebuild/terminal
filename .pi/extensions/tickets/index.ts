@@ -1,14 +1,16 @@
-import { type ChildProcess, spawn } from "node:child_process";
+import type { ChildProcess } from "node:child_process";
 import * as fs from "node:fs";
 import type { Socket } from "node:net";
 import * as path from "node:path";
 import { StringEnum } from "@earendil-works/pi-ai";
 import { SessionManager, type ExtensionAPI, type ExtensionContext, type ExtensionCommandContext } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
-import { checkAccount, closeAsSame, commentsFile, fetchOrigin, giveEyes, isAlive, isTaken, keepLock, lock, logs, move, newBug, newTicket, nextMilestone, openTickets, placeInColumn, progressLog, progressOf, project, putUnder, queueFile, readTicket, refineLock, root, saidLog, say, sendBack, setDifficulty, setWaits, signal, sortLock, tell, tidy, trees, waitingTickets, writeTicket, writeBody, writtenSince, moveRefused, addComment, addReason, saveProgress, sessions } from "./github.ts";
+import { checkAccount, closeAsSame, commentsFile, fetchOrigin, giveEyes, isAlive, isTaken, keepLock, lock, logs, move, newBug, newTicket, nextMilestone, openTickets, placeInColumn, progressLog, progressOf, project, pullRequestFile, putUnder, queueFile, readTicket, refineLock, root, saidLog, say, putInNext, setDifficulty, setWaits, signal, sortLock, startScript, tell, tidy, trees, waitingTickets, writeTicket, writeBody, writtenSince, moveRefused, addComment, addReason, saveProgress, sessions } from "./github.ts";
 import { addFindings, addLine, addProposal, closedQuestions, decisions, giveAtStart, gitStatus, LINE_KINDS, linesOf, openQuestions, readLog, showLines } from "./progress.ts";
-import { addAgain, changeQueue, finish, listQueue, offer, put, putRefused, questionAnswered, readQueue, rememberLookedAt, settle, startKeeping, startRound, takeFirst, withTickets, type Item } from "./queue.ts";
-import { approvedFeatures, commentsText, explain, fill, FOR_LATER, hasQuestion, isAnswered, LABELS, line, list, type News, outsiderNote, PLACES_TO_PROPOSE, proposalText, readNews, refused, STATUSES, toApprove, hasWorkForChain, toRefine, wrongBack, wrongClose, wrongFound, wrongKeptText, wrongNew, wrongOrder, wrongParts, wrongPlace, wrongReply, wrongToKeep, wrongText, wrongToPlan, wrongToRewrite, wrongUpdate, wrongWaits, WEIGHTS, findingsText, isSerious, wrongResult, withAnswer, wrongAnswer } from "./rules.ts";
+import { addAgain, changeQueue, finish, isForBrief, listQueue, offer, put, putRefused, questionAnswered, readQueue, rememberLookedAt, settle, startKeeping, startRound, takeFirst, takeForBriefs, withTickets, type Item } from "./queue.ts";
+import { approvedFeatures, commentsText, explain, fill, FOR_LATER, hasQuestion, isAnswered, LABELS, line, list, type News, outsiderNote, pointsText, questionText, PLACES_TO_PROPOSE, proposalText, readNews, refused, STATUSES, toApprove, hasWorkForChain, toRefine, wrongBack, wrongToNext, neededText, wrongClose, wrongFound, wrongKeptText, wrongNew, wrongOrder, wrongParts, wrongPlace, wrongReply, wrongToKeep, wrongText, wrongToPlan, wrongToRewrite, wrongUpdate, wrongWaits, WEIGHTS, findingsText, isSerious, wrongResult, withAnswer, wrongAnswer } from "./rules.ts";
+import { briefsOf } from "./brief.ts";
+import { readPullRequest } from "./pull-request.ts";
 import { built, goesOn, waits, wrongComment } from "./steps.ts";
 import { readComments, rewrite, takeComments, toRefineFor, toSort } from "./comments.ts";
 import { mistakesOf, mistakeText, readPitfalls, wrongLesson } from "./lessons.ts";
@@ -18,7 +20,7 @@ import { stopCommands } from "./commands.ts";
 import { handoverTool, researchTool } from "./research.ts";
 import { reloadWhenNewer } from "./reload.ts";
 import { type Entry, messagesOf, messageWithCall } from "./session-log.ts";
-import { difficultyNames, featureTemplate, keeperLimits, lessonLimits, pullRequestTemplate, queueTimes, refineAfterMinutes, ticketTemplate } from "./templates.ts";
+import { briefWords, difficultyNames, featureTemplate, keeperLimits, lessonLimits, pullRequestTemplate, queueTimes, refineAfterMinutes, ticketTemplate } from "./templates.ts";
 
 const LOOK_AT_BOARD = 60_000;
 
@@ -32,17 +34,6 @@ function refuse(reason: string | undefined): void {
 	if (reason) throw new Error(reason);
 }
 
-/** Starts a script that goes on without this window of pi. */
-function start(script: "chain" | "refine" | "talk" | "keep" | "keep-log" | "watch" | "to-main", args: (string | number | boolean)[] = [], stdin: "ignore" | "pipe" = "ignore"): ChildProcess {
-	fs.mkdirSync(logs, { recursive: true });
-	const log = fs.openSync(path.join(logs, `${script}.log`), "a");
-	const file = path.join(import.meta.dirname, `${script}.ts`);
-	const child = spawn("node", [file, ...args.map(String)], { detached: true, stdio: [stdin, log, log] });
-	fs.closeSync(log);
-	child.unref();
-	return child;
-}
-
 const entriesOf = (ctx: ExtensionContext) => ctx.sessionManager.getEntries() as Entry[];
 const ownProfile = () => process.env.TICKET_PROFILE ?? "host";
 
@@ -52,7 +43,7 @@ function followSession(pi: ExtensionAPI): void {
 	pi.on("session_start", async (_event, ctx) => {
 		const file = ctx.sessionManager.getSessionFile();
 		if (!file) return;
-		follower = start("keep-log", [file, ctx.hasUI, entriesOf(ctx).at(-1)?.id ?? ""], "pipe");
+		follower = startScript("keep-log", [file, ctx.hasUI, entriesOf(ctx).at(-1)?.id ?? ""], "pipe");
 		// pi does not wait for it.
 		(follower.stdin as Socket).unref();
 	});
@@ -105,16 +96,30 @@ function resultTool(pi: ExtensionAPI, number: number): void {
 	pi.registerTool({
 		name: "ticket_result",
 		label: "Give the result of the review",
-		description: `Give the result of your review. Call it once before you stop, also when you found nothing. found has everything you found, as many as there are, and is empty when there is nothing. weight: breaking is something that worked and is broken or lost, high is a line of the ticket that does not work in normal use, medium is a rare case or makes the next change harder, low can be nicer. wrong is what is wrong, one line of at most 72 characters, where is the file and line, seen is how you saw it, should is what has to happen, pitfall is the name of the pitfall or "new". Breaking and high go back to be solved, medium and low become tickets. Without breaking or high, parts is the text of the pull request: every part is required, write None when there is nothing to say, but not where it says never None. ${explain(pullRequestTemplate())}`,
+		description: `Give the result of your review. Call it once before you stop, also when you found nothing. found has everything you found, as many as there are, and is empty when there is nothing. weight: breaking is something that worked and is broken or lost, high is a line of the ticket that does not work in normal use, medium is a rare case or makes the next change harder, low can be nicer. wrong is what is wrong, one line of at most 72 characters, where is the file and line, seen is how you saw it, should is what has to happen, pitfall is the name of the pitfall or "new". Breaking and high go back to be solved, medium and low become tickets. parts is the text of the pull request, give it always, also when something goes back: then write it as it is when that is solved. Every part is required, write None when there is nothing to say, but not where it says never None. ${explain(pullRequestTemplate())}`,
 		promptSnippet: "Give what you found, and the text of the pull request",
-		parameters: Type.Object({ found: Found, parts: Type.Optional(Parts) }),
+		parameters: Type.Object({ found: Found, parts: Parts }),
 		async execute(id, { found, parts }, _signal, _onUpdate, ctx) {
 			refuse(wrongResult(pullRequestTemplate(), found, parts, [...readPitfalls(root).keys()]));
-			const result = found.some(isSerious) ? undefined : parts;
-			const said = result ? fill(pullRequestTemplate(), [...result, { part: "Tickets", text: `#${number}` }]) : findingsText(found);
-			saveProgress(number, { found, result, said });
+			const said = found.some(isSerious) ? findingsText(found) : fill(pullRequestTemplate(), [...parts, { part: "Tickets", text: `#${number}` }]);
+			saveProgress(number, { found, result: parts, said });
 			addFindings(progressLog, number, ownProfile(), messageOfCall(ctx, id), found);
 			return answer(`The result of #${number} is saved.`);
+		},
+	});
+}
+
+function checkTool(pi: ExtensionAPI): void {
+	pi.registerTool({
+		name: "ticket_check",
+		label: "Give what you found in a ticket",
+		description: "Give what you found in the text of one ticket. Call it once for each ticket, also when you found nothing. points has one point for each place where a builder would have to guess, each thing that is not true in the code, and each choice that is hidden in the text, and is empty when there is nothing. All points of a ticket together have at most 300 words. It changes nothing in the ticket.",
+		promptSnippet: "Give what you found in one ticket",
+		parameters: Type.Object({ number: Type.Integer(), points: Type.Array(Type.String()) }),
+		async execute(_id, { number, points }) {
+			if (points.length) refuse(wrongReply(pointsText(points)));
+			saveProgress(number, { points });
+			return answer(`The check of #${number} is saved.`);
 		},
 	});
 }
@@ -216,10 +221,10 @@ function readingTools(pi: ExtensionAPI): void {
 	});
 }
 
-/** The main agent asks in the chat, the refiner has nobody to ask. */
+/** The main agent asks in the chat, the refiner has nobody to ask. What a round asks is told at its end. */
 function passOnQuestion(number: number, body: string): void {
 	if (!hasQuestion(body)) changeQueue(queueFile, (queue) => questionAnswered(queue, number));
-	else if (isRefiner()) tell("refining", `#${number} has a question for you in its text. Ask it, and put the answer in the ticket with ticket_refine.`, [number]);
+	else if (isRefiner() && !process.env.TICKET_ROUND) tell("refining", questionText(number), [number]);
 }
 
 function refiningTools(pi: ExtensionAPI): void {
@@ -339,6 +344,12 @@ function orderTool(pi: ExtensionAPI): void {
 	});
 }
 
+/** Also starts a new round when no window saw the ticket leave Next. */
+async function sendToRefiner(number: number, text: string): Promise<void> {
+	await putInNext(number, ownProfile(), text);
+	changeQueue(queueFile, (queue) => addAgain(queue, number));
+}
+
 function planningTools(pi: ExtensionAPI): void {
 	readingTools(pi);
 	placingTools(pi);
@@ -371,8 +382,22 @@ function planningTools(pi: ExtensionAPI): void {
 		async execute(_id, { number, reason }) {
 			refuse(wrongBack(number, reason, await openTickets()));
 			await checkAccount();
-			await sendBack(number, ownProfile(), reason.trim());
-			changeQueue(queueFile, (queue) => addAgain(queue, number));
+			await sendToRefiner(number, `Back to the refiner: ${reason.trim()}`);
+			return answer(`#${number} is in Next.`);
+		},
+	});
+
+	pi.registerTool({
+		name: "ticket_next",
+		label: "Put a needed ticket in Next",
+		description: "Move a ticket in Ideas or Backlog to Next, only when a ticket in Refined or Approved waits for it. Set that wait first. reason says why it is waited for, at most 300 words. It is written under the ticket, and the refiner works it out in its next round.",
+		promptSnippet: "Put a ticket that another one waits for in Next",
+		parameters: Type.Object({ number: Type.Integer(), reason: Type.String() }),
+		async execute(_id, { number, reason }) {
+			const tickets = await openTickets();
+			refuse(wrongToNext(number, reason, tickets));
+			await checkAccount();
+			await sendToRefiner(number, neededText(number, reason, tickets));
 			return answer(`#${number} is in Next.`);
 		},
 	});
@@ -472,7 +497,8 @@ function keepingTools(pi: ExtensionAPI): void {
 			const tickets = await openTickets();
 			refuse(wrongToKeep([number], tickets) ?? wrongUpdate(reason));
 			const { title } = tickets.find((ticket) => ticket.number === number)!;
-			tell("proposal", proposalText(number, title, to, reason), [number]);
+			const proposes = { to, reason: reason.trim() };
+			tell("proposal", proposalText(number, title, proposes), [number], { proposes });
 			return answer(`The proposal for #${number} waits for the user.`);
 		},
 	});
@@ -489,7 +515,7 @@ function tidyTool(pi: ExtensionAPI): void {
 			const tickets = await openTickets();
 			const when = { isRunning: isTaken(keepLock), isAsked: true };
 			if (!changeQueue(queueFile, (queue) => startKeeping(queue, tickets, keeperLimits(root), when))) throw new Error("The keeper can not start now: it has a round already, or the refiner works on a comment.");
-			start("keep");
+			startScript("keep");
 			return answer("The keeper looks through Ideas and Backlog. Its proposals come by themselves.");
 		},
 	});
@@ -499,6 +525,9 @@ const toTell = (item: Item) =>
 	item.kind === "standstill"
 		? withTickets(item)
 		: `From the queue, ${item.id}: ${withTickets(item)}\nThis is the only thing now. When it is finished, or has to wait, say so with ticket_finish.`;
+
+const logSaid = ({ id, kind, text, tickets }: Item, said: string, back: boolean) =>
+	fs.appendFileSync(saidLog, `${JSON.stringify({ at: new Date().toISOString(), id, kind, tickets, text, said, back })}\n`);
 
 function queueTools(pi: ExtensionAPI): void {
 	pi.registerTool({
@@ -531,9 +560,8 @@ function queueTools(pi: ExtensionAPI): void {
 			}
 			const item = changeQueue(queueFile, (queue) => finish(queue, ctx.sessionManager.getSessionId(), back, Date.now()));
 			if (!item) throw new Error("Nothing is open in this session.");
-			const { id, kind, text, tickets } = item;
-			fs.appendFileSync(saidLog, `${JSON.stringify({ at: new Date().toISOString(), id, kind, tickets, text, said, back })}\n`);
-			return answer(back ? `${id} is back in the queue.` : `${id} is finished.`);
+			logSaid(item, said, back);
+			return answer(back ? `${item.id} is back in the queue.` : `${item.id} is finished.`);
 		},
 	});
 }
@@ -575,6 +603,7 @@ function userCommand(pi: ExtensionAPI): void {
 function messages(pi: ExtensionAPI, reloadIfNewer: (ctx: ExtensionContext) => Promise<void>): void {
 	let watcher: fs.FSWatcher | undefined;
 	let clock: NodeJS.Timeout | undefined;
+	let lookForBriefs = () => {};
 	let untold: News[] = [];
 	let written = 0;
 	const textOf = (news: News[]) => news.map(({ text }) => text).join("\n");
@@ -620,19 +649,31 @@ function messages(pi: ExtensionAPI, reloadIfNewer: (ctx: ExtensionContext) => Pr
 			const item = changeQueue(queueFile, (queue) => offer(queue, moment));
 			if (item) pi.sendMessage({ customType: "tickets", content: toTell(item), display: true }, { triggerTurn: true, deliverAs: "followUp" });
 		};
+		const hasProblem = (number: number) => !!progressOf(number).problem;
+		const showBriefs = (tickets: Awaited<ReturnType<typeof openTickets>>, asked: number) => {
+			const facts = { tickets, questionOf: (number: number) => progressOf(number).question, words: briefWords(root) };
+			const moment = { window: process.pid, idle: ctx.isIdle(), isAlive, asked, keeperRuns: isTaken(keepLock), pullRequest: readPullRequest(pullRequestFile) };
+			for (const { text, items, forHost } of briefsOf(changeQueue(queueFile, (queue) => takeForBriefs(queue, tickets, hasProblem, moment)), facts)) {
+				// Without a turn, so that the host knows it and does not answer.
+				pi.sendMessage({ customType: "tickets", content: text, display: true });
+				if (forHost) pi.sendMessage({ customType: "tickets", content: forHost, display: false });
+				for (const item of items) logSaid(item, "Shown to the user in a brief.", false);
+			}
+		};
 		const look = async () => {
 			const asked = Date.now();
 			const tickets = await waitingTickets();
 			const all = await openTickets();
 			if (!watcher) return;
 			const round = changeQueue(queueFile, (queue) => {
-				settle(queue, all, (number) => !!progressOf(number).problem, asked);
+				settle(queue, all, hasProblem, asked);
 				putRefused(queue, refused(tickets, project.agent), Date.now());
 				return startRound(queue, toRefine(tickets), Date.now(), refineAfterMinutes(root), isTaken(refineLock));
 			});
-			if (round) start("refine", round);
+			showBriefs(all, asked);
+			if (round) startScript("refine", round);
 			const when = { isRunning: isTaken(keepLock), isAsked: false };
-			if (changeQueue(queueFile, (queue) => startKeeping(queue, all, keeperLimits(root), when))) start("keep");
+			if (changeQueue(queueFile, (queue) => startKeeping(queue, all, keeperLimits(root), when))) startScript("keep");
 			for (const number of toApprove(all)) await move(number, "Approved");
 			// The feature leaves Approved, so what is refined later is not approved with it.
 			for (const number of approvedFeatures(all)) await move(number, "Building");
@@ -640,7 +681,7 @@ function messages(pi: ExtensionAPI, reloadIfNewer: (ctx: ExtensionContext) => Pr
 			if (!hasWorkForChain(tickets, all, project.agent)) return;
 			await checkAccount();
 			await fetchOrigin();
-			start("chain");
+			startScript("chain");
 		};
 		const lookForComments = async () => {
 			const openNumbers = async () => {
@@ -650,7 +691,7 @@ function messages(pi: ExtensionAPI, reloadIfNewer: (ctx: ExtensionContext) => Pr
 			await takeComments(commentsFile, project.agent, new Date().toISOString(), { writtenSince, openNumbers, see: giveEyes });
 			if (!watcher) return;
 			const comments = readComments(commentsFile);
-			if ((toSort(comments).length && !isTaken(sortLock)) || (toRefineFor(comments).length && !isTaken(refineLock) && !isTaken(keepLock))) start("talk");
+			if ((toSort(comments).length && !isTaken(sortLock)) || (toRefineFor(comments).length && !isTaken(refineLock) && !isTaken(keepLock))) startScript("talk");
 		};
 		/** The same problem is told once. */
 		const tellProblem = (work: () => Promise<void>) => {
@@ -664,13 +705,17 @@ function messages(pi: ExtensionAPI, reloadIfNewer: (ctx: ExtensionContext) => Pr
 					});
 		};
 		const lookAtBoard = tellProblem(() => look().finally(offerNext).then(moveRefused));
+		// A fresh look, so that what is solved by now is not shown.
+		lookForBriefs = () => {
+			if (readQueue(queueFile).items.some(isForBrief)) lookAtBoard();
+		};
 		const lookAtComments = tellProblem(lookForComments);
 		const lookAtTools = tellProblem(() => reloadIfNewer(ctx));
 		const ended = (script: "watch" | "to-main", problem: string) =>
 			tellProblem(
 				() =>
 					new Promise((done, failed) => {
-						start(script).on("exit", (code) => (code ? failed(new Error(`${problem} failed, see ${script}.log.`)) : done()));
+						startScript(script).on("exit", (code) => (code ? failed(new Error(`${problem} failed, see ${script}.log.`)) : done()));
 					}),
 			);
 		const watch = ended("watch", "The look for what stands still");
@@ -683,7 +728,10 @@ function messages(pi: ExtensionAPI, reloadIfNewer: (ctx: ExtensionContext) => Pr
 			bringToMain();
 		};
 		watcher = fs.watch(logs, (_kind, name) => {
-			if (name === path.basename(signal)) passOn(takeNews());
+			if (name !== path.basename(signal)) return;
+			const news = takeNews();
+			passOn(news);
+			if (news.length) lookForBriefs();
 		});
 		ctx.ui.onTerminalInput(() => {
 			talked();
@@ -699,6 +747,7 @@ function messages(pi: ExtensionAPI, reloadIfNewer: (ctx: ExtensionContext) => Pr
 	pi.on("input", async (event, ctx) => {
 		if (ctx.hasUI && event.source !== "extension") talked();
 	});
+	pi.on("agent_settled", async () => lookForBriefs());
 	pi.on("before_agent_start", async () => {
 		if (!untold.length) return;
 		const content = `Tickets: ${textOf(untold)}`;
@@ -736,6 +785,10 @@ export default function (pi: ExtensionAPI) {
 		logTools(pi);
 		researchTool(pi);
 		return;
+	}
+	if (process.env.TICKET_ROLE === "check") {
+		checkTools(pi, process.env.TICKET_TOOLS?.split(",") ?? []);
+		return checkTool(pi);
 	}
 	if (process.env.TICKET_ROLE === "plan") {
 		checkTools(pi, process.env.TICKET_TOOLS?.split(",") ?? []);

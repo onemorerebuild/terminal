@@ -22,7 +22,7 @@ The result, not the steps to get there.
 
 ## Changes (a list)
 
-The files or parts that this will probably change, as read in the code. The planner keeps work on the same parts apart.
+The files or parts that this will probably change, as read in the code. Each line starts with what changes, and says what else uses it, looked up in the code, or that nothing else does. The planner keeps work on the same parts apart.
 
 ## Feel first
 
@@ -30,4 +30,4 @@ What the user has to try and feel. The rest of the work does not wait for it. No
 
 ## Expected (never None, a list)
 
-What someone notices, in trials and human tests. Each line is yes or no. It names no unit tests, the builder chooses those, also the one that fails before the bug is solved.
+What someone notices, in trials and human tests. Each line is yes or no. What has to keep working for what else uses a changed part is a line here. It names no unit tests, the builder chooses those, also the one that fails before the bug is solved.

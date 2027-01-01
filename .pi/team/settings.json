@@ -6,6 +6,7 @@
 	"refine_after_minutes": 1,
 	"quiet_minutes": 3,
 	"interrupt_after_minutes": 15,
+	"brief_words": 60,
 	"longest_minutes": { "build": 45, "review": 30, "CI": 30, "refine": 45 },
 	"log_minutes": 5,
 	"log_model": "anthropic/claude-haiku-5-5:low",
@@ -23,6 +24,7 @@
 		"build": "builder",
 		"review": "reviewer",
 		"refine": "refiner",
+		"check": "checker",
 		"plan": "planner"
 	}
 }

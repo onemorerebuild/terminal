@@ -33,6 +33,7 @@ Read the rules of a step before you do it.
    - [rules/keep-the-users-words.md](rules/keep-the-users-words.md)
 4. **Does it fit?** With the code as it is now, with what was decided before, and with the other tickets.
    - [rules/check-it-fits.md](rules/check-it-fits.md)
+   - [rules/who-else-uses-it.md](rules/who-else-uses-it.md)
 5. **Research** What nobody knows goes to researchers on Haiku, several at the same time. The answer goes in the ticket.
    - [rules/research-first.md](rules/research-first.md)
 6. **Split** One result for each ticket, in at most 300 words. Too small alone goes together. Refining again adds no work.
@@ -56,6 +57,7 @@ The checklist in [rules/ready-to-build.md](rules/ready-to-build.md) is gone thro
 | Starting right away, and reading the rest so that it fits | [map-first](rules/map-first.md) |
 | Filling in what the user did not say, or writing your choice as theirs | [ask-what-was-not-said](rules/ask-what-was-not-said.md) |
 | Changing the words of the user into something else | [keep-the-users-words](rules/keep-the-users-words.md) |
+| Changing a part without looking who counts on it | [who-else-uses-it](rules/who-else-uses-it.md) |
 | Telling how to build it, not what the result is | [result-not-steps](rules/result-not-steps.md) |
 | A result that cannot be checked | [expected-yes-or-no](rules/expected-yes-or-no.md) |
 | Too big for one sentence, or ten tickets that only work together | [one-result](rules/one-result.md) |

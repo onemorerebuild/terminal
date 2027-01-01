@@ -1,11 +1,13 @@
 // One look at what goes from dev to main, without a model. Runs on its own, a window of pi starts it every minute.
 import * as fs from "node:fs";
-import { DEV, hasDev } from "./branches.ts";
-import { checkAccount, closeAsDone, fetchOrigin, git, isIn, isOnMain, lock, move, openPullRequest, openTickets, progressOf, pullRequestOf, readTicket, root, saveProgress, take, tell, toMainLock, withOrigin, withProgress } from "./github.ts";
+import { collisions, DEV, hasDev, MAIN, nextWithoutCollision } from "./branches.ts";
+import { changePullRequest, checkAccount, checksOf, closeAsDone, fetchOrigin, git, isBringingMain, isIn, isOnMain, lock, move, openPullRequest, openTickets, progressOf, type PullRequest, pullRequestFile, pullRequestOf, queueFile, readTicket, root, runAgain, saveProgress, take, tell, toMainLock, withOrigin, withProgress } from "./github.ts";
+import { bringingMain } from "./loop.ts";
+import { wentOnByItself } from "./progress.ts";
+import { answerOfChecks, BRANCH, failedText, opened, type OpenPullRequest, readPullRequest, runsOf } from "./pull-request.ts";
+import { changeQueue, withdrawPullRequest } from "./queue.ts";
 import { reviewText, toMainText, toMainTitle } from "./rules.ts";
 import { pullRequestTemplate } from "./templates.ts";
-
-const BRANCH = "to-main";
 
 async function inDevWhere(isTrue: (commit: string) => Promise<boolean>): Promise<number[]> {
 	const numbers: number[] = [];
@@ -24,7 +26,8 @@ async function finishedWith(tickets: number[]): Promise<number[]> {
 }
 
 async function finishOnMain(): Promise<void> {
-	const tickets = await inDevWhere(isOnMain);
+	// What still brings main into dev is done when that is on main too.
+	const tickets = (await inDevWhere(isOnMain)).filter((number) => !isBringingMain(number));
 	if (!tickets.length) return;
 	await checkAccount();
 	const done = [...tickets, ...(await finishedWith(tickets))];
@@ -37,21 +40,90 @@ async function finishOnMain(): Promise<void> {
 	tell("merged", `On main: ${done.map((number) => `#${number}`).join(", ")}`);
 }
 
-/** The branch is made from one commit of dev, and stays there while its pull request is open. */
-async function openNext(last: Awaited<ReturnType<typeof pullRequestOf>>): Promise<void> {
-	if (last?.state === "OPEN" || !(await hasDev(root))) return;
+const save = (pullRequest: OpenPullRequest) => fs.writeFileSync(pullRequestFile, JSON.stringify(pullRequest));
+
+const ticketsIn = (commit: string) => inDevWhere((inDev) => isIn(inDev, commit));
+
+async function textFor(numbers: number[]): Promise<{ title: string; body: string }> {
+	const tickets = await Promise.all(numbers.map(async (number) => ({ number, title: (await readTicket(number)).title, result: progressOf(number).result! })));
+	return { title: toMainTitle(tickets), body: toMainText(pullRequestTemplate(), tickets) };
+}
+
+const putBranchOn = (commit: string) => withOrigin(() => git("push", "-q", "origin", `${commit}:refs/heads/${BRANCH}`));
+
+async function toReview(numbers: number[]): Promise<void> {
+	for (const number of numbers.filter((number) => !isBringingMain(number))) await move(number, "Review");
+}
+
+/** The branch is made from one commit of dev, and stays there while its pull request is open. Only a collision with main changes that. */
+async function openNext(last?: PullRequest): Promise<void> {
+	fs.rmSync(pullRequestFile, { force: true });
+	if (!(await hasDev(root))) return;
 	const commit = await git("rev-parse", DEV);
 	const isRefused = last?.state === "CLOSED" && last.headRefOid === commit;
 	if (isRefused || (await isOnMain(commit))) return;
 	await checkAccount();
-	const numbers = await inDevWhere((inDev) => isIn(inDev, commit));
-	const tickets = await Promise.all(numbers.map(async (number) => ({ number, title: (await readTicket(number)).title, result: progressOf(number).result! })));
-	const title = toMainTitle(tickets);
-	const body = toMainText(pullRequestTemplate(), tickets);
-	await withOrigin(() => git("push", "-q", "origin", `${commit}:refs/heads/${BRANCH}`));
-	const link = await openPullRequest(title, BRANCH, body);
-	for (const number of numbers) await move(number, "Review");
-	tell("test", reviewText(title, link, body), numbers);
+	const numbers = await ticketsIn(commit);
+	const { title, body } = await textFor(numbers);
+	await putBranchOn(commit);
+	await openPullRequest(title, BRANCH, body);
+	save(opened(commit));
+	await toReview(numbers);
+}
+
+async function goOnWith(commit: string): Promise<void> {
+	await checkAccount();
+	const numbers = await ticketsIn(commit);
+	const { title, body } = await textFor(numbers);
+	// Before the push, after which it does not collide and nothing would change the text any more.
+	await changePullRequest(BRANCH, title, body);
+	await putBranchOn(commit);
+	save(opened(commit));
+	await toReview(numbers);
+}
+
+/** The builder of a ticket that is in dev gets it, the user already approved that one. */
+async function giveToBuilder(collided: string[]): Promise<void> {
+	const [number] = await ticketsIn(DEV);
+	if (number === undefined) throw new Error(`The pull request to main collides in ${collided.join(", ")}, and no ticket in dev has a builder for it.`);
+	await checkAccount();
+	// First, so that it is tried again when GitHub refuses it.
+	await wentOnByItself(number, `The pull request to \`main\` collides with it in ${collided.join(", ")}. The builder brings \`main\` into \`dev\`.`);
+	saveProgress(number, { loop: bringingMain(collided, await git("rev-parse", MAIN)) });
+	await move(number, "Approved");
+}
+
+async function followChecks({ title, body, url }: PullRequest, now: OpenPullRequest): Promise<void> {
+	const goTo = (state: OpenPullRequest["state"]) => (now.state === state ? now : { ...now, state, since: Date.now() });
+	const answer = answerOfChecks(await checksOf(BRANCH), now.runAgain);
+	if (answer.state === "checks") return save(goTo("checks"));
+	if (answer.state === "run again") {
+		await checkAccount();
+		for (const run of runsOf(answer.checks)) await runAgain(run);
+		const again = Object.fromEntries(answer.checks.map(({ name, link }) => [name, link]));
+		return save({ ...opened(now.commit), runAgain: { ...now.runAgain, ...again }, told: now.told, triedAgain: now.triedAgain });
+	}
+	const text = answer.state === "failed" ? failedText(answer.failed, url) : reviewText(title, url, body);
+	if (!now.told.includes(text)) {
+		changeQueue(queueFile, withdrawPullRequest);
+		tell("test", text, await ticketsIn(now.commit), answer.state === "ready" ? { link: url } : {});
+	}
+	save({ ...goTo(answer.state), told: [...new Set([...now.told, text])] });
+}
+
+async function followOpen(request: PullRequest): Promise<void> {
+	const commit = request.headRefOid;
+	const before = readPullRequest(pullRequestFile);
+	const now = before?.commit === commit ? before : opened(commit);
+	// Asked before dev is read, the chain first puts the work in dev.
+	const isBrought = withProgress().some(isBringingMain);
+	const collided = await collisions(root, MAIN, commit);
+	if (!collided.length) return followChecks(request, now);
+	changeQueue(queueFile, withdrawPullRequest);
+	const next = await nextWithoutCollision(root, commit);
+	if (next) return goOnWith(next);
+	if (!isBrought) await giveToBuilder(collided);
+	save({ ...now, state: "collides", told: [] });
 }
 
 /** The main folder stays as it is while tickets are built. */
@@ -71,7 +143,7 @@ try {
 	const last = await pullRequestOf(BRANCH);
 	await fetchOrigin();
 	await finishOnMain();
-	await openNext(last);
+	await (last?.state === "OPEN" ? followOpen(last) : openNext(last));
 	await renewMainFolder();
 } finally {
 	fs.rmSync(toMainLock, { force: true });

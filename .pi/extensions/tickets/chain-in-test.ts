@@ -10,7 +10,9 @@ const NAME = "AfterTheLastRebuild";
 const SECONDS_FOR_A_STEP = 30;
 const TOOL_FILE = ".pi/extensions/tickets/rules.ts";
 
-export type Played = { number: number; title: string; body: string; feature?: number; isFeature?: boolean; type?: string; waitsFor?: number[] };
+export type Played = { number: number; title: string; body: string; feature?: number; isFeature?: boolean; type?: string; difficulty?: string; waitsFor?: number[] };
+
+const PULL_REQUEST_RUN = "99";
 
 const WORKFLOW = path.resolve(import.meta.dirname, "../../../.github/workflows/test.yml");
 
@@ -51,11 +53,13 @@ const keyOf = (branch: string) => branch.match(/\d+/)?.[0] ?? branch;
 /** The newest first, like `gh` gives them. */
 const pullRequestsIn = (folder: string, branch: string) => JSON.parse(inFolder(folder).read(`pr-${keyOf(branch)}`) || "[]");
 
+const commitIn = (folder: string, branch: string) => spawnSync("git", ["rev-parse", branch], { cwd: path.join(folder, "origin"), encoding: "utf8" }).stdout.trim();
+
 /** A run is there only when `test.yml` says so at that moment, like on GitHub. */
 function startRun(folder: string, branch: string): void {
 	const { file, read, next, write } = inFolder(folder);
 	if (!startsRun("push", branch)) return;
-	const commit = spawnSync("git", ["rev-parse", branch], { cwd: file("origin"), encoding: "utf8" }).stdout.trim();
+	const commit = commitIn(folder, branch);
 	if (!read(`run-${commit}`)) write(`run-${commit}`, next(`ci-${keyOf(branch)}`) || "success");
 	fs.appendFileSync(file("started"), `push ${branch} ${commit}\n`);
 }
@@ -81,25 +85,33 @@ function playGitHub(folder: string, args: string[]): string {
 	const issues: Played[] = JSON.parse(read("issues"));
 	const isOpen = (number: number) => !read("closed").split("\n").includes(String(number));
 	const open = issues.filter(({ number }) => isOpen(number));
-	const issueOf = ({ number, title, body, feature, isFeature, type = "Feature", waitsFor = [] }: Played) => ({
+	const issueOf = ({ number, title, body, feature, isFeature, type = "Feature", difficulty = "Normal", waitsFor = [] }: Played) => ({
 		number, title, body, author: { login: NAME }, issueType: { name: type },
-		labels: { nodes: [{ name: "tools" }, { name: "difficulty: Normal" }] },
+		labels: { nodes: [{ name: "tools" }, { name: `difficulty: ${difficulty}` }] },
 		blockedBy: { nodes: waitsFor.map((other) => ({ number: other, state: isOpen(other) ? "OPEN" : "CLOSED" })) },
 		parent: feature ? { number: feature, blockedBy: { nodes: [] } } : null,
 		subIssues: { totalCount: isFeature ? 1 : 0 },
-		projectItems: { nodes: [{ project: { number: 1 }, fieldValueByName: { name: read(`column-${number}`) } }] },
+		projectItems: { nodes: [{ id: String(number), project: { number: 1 }, fieldValueByName: { name: read(`column-${number}`) }, line: { text: read(`line-${number}`) } }] },
 		comments: { nodes: [] },
 	});
 	const command = args.slice(0, 2).join(" ");
 	if (command === "api user") return NAME;
-	const commented = args[1]?.match(/issues\/(\d+)\/comments$/)?.[1];
+	const commented = args[1].match(/issues\/(\d+)\/comments$/)?.[1];
 	if (commented) {
-		fs.appendFileSync(file("comments"), `${JSON.stringify([Number(commented), after("-f").replace(/^body=/, "")])}\n`);
+		fs.appendFileSync(file(`comments-${commented}`), `${after("-f").replace("body=", "")}\n`);
 		return "";
 	}
 	if (command === "api graphql") {
 		const query = args.join("\n");
-		if (query.includes("field(name:")) return JSON.stringify({ data: { organization: { projectV2: { id: "board", field: { id: "status", options: read("columns").split("\n").map((name) => ({ id: name, name })) } } } } });
+		if (query.includes('field(name: "Now")') && query.includes("projectV2(")) return JSON.stringify({ data: { organization: { projectV2: { id: "board", field: { id: "now" } } } } });
+		if (query.includes("ItemFieldValue(")) {
+			const item = query.match(/^item=(.*)$/m)![1];
+			const text = query.match(/^text=(.*)$/m)?.[1] ?? "";
+			write(`line-${item}`, text);
+			fs.appendFileSync(file("lines"), `${item}: ${text}\n`);
+			return JSON.stringify({ data: {} });
+		}
+		if (query.includes('field(name: "Status")')) return JSON.stringify({ data: { organization: { projectV2: { id: "board", field: { id: "status", options: read("columns").split("\n").map((name) => ({ id: name, name })) } } } } });
 		if (query.includes("updateProjectV2ItemPosition")) return JSON.stringify({ data: {} });
 		if (query.includes("items(")) return JSON.stringify({ data: { organization: { projectV2: { items: pageOf(query, open.map(({ number }) => ({ id: String(number), content: { number } }))) } } } });
 		if (query.includes("projectV2(")) return JSON.stringify({ data: { organization: { projectV2: { id: "board" } } } });
@@ -132,12 +144,42 @@ function playGitHub(folder: string, args: string[]): string {
 			return "[]";
 		}
 		write("step", `waits for CI at the ${event} of ${branch}`);
-		// A test that never ends.
-		if (read(`run-${commit}`) === "never") return "[]";
-		return JSON.stringify([{ databaseId: 1, status: "completed", conclusion: read(`run-${commit}`), attempt: 1 }]);
+		const conclusion = read(`run-${commit}`);
+		// GitHub never started the run.
+		if (conclusion === "never") return "[]";
+		write("followed", commit);
+		return JSON.stringify([{ databaseId: 1, status: conclusion === "hangs" ? "in_progress" : "completed", conclusion, attempt: 1 + read(`reruns-${commit}`).length }]);
+	}
+	if (command === "run cancel") {
+		fs.appendFileSync(file("cancels"), "x");
+		if (args[2] === PULL_REQUEST_RUN) next("checks");
+		else write(`run-${read("followed")}`, "cancelled");
+		return "";
 	}
 	if (command === "run view") return "test\tcargo\t2026-01-01T00:00:00Z error: could not compile `core`";
-	if (command === "pr list") return JSON.stringify(pullRequestsIn(folder, after("--head")));
+	if (command === "pr list") return JSON.stringify(pullRequestsIn(folder, after("--head")).map((request: any) => (request.state === "OPEN" ? { ...request, headRefOid: commitIn(folder, request.headRefName) } : request)));
+	if (command === "pr edit") {
+		const [request, ...before] = pullRequestsIn(folder, args[2]);
+		write(`pr-${keyOf(args[2])}`, JSON.stringify([{ ...request, title: after("--title"), body: after("--body") }, ...before]));
+		return request.url;
+	}
+	if (command === "pr checks") {
+		const [now] = read("checks").split("\n");
+		if (now === "none") throw new Error(`no checks reported on the '${args[2]}' branch`);
+		const link = `https://example.com/actions/runs/${PULL_REQUEST_RUN}/job/${read("reruns").length}`;
+		return JSON.stringify((now || "devenv test: pass").split(", ").map((check) => check.split(": ")).map(([name, bucket]) => ({ name, bucket, link })));
+	}
+	if (command === "run rerun" && args[2] === PULL_REQUEST_RUN) {
+		next("checks");
+		fs.appendFileSync(file("reruns"), "x");
+		return "";
+	}
+	if (command === "run rerun") {
+		fs.appendFileSync(file(`reruns-${read("followed")}`), "x");
+		fs.appendFileSync(file("reruns"), "x");
+		write(`run-${read("followed")}`, "success");
+		return "";
+	}
 	if (command === "pr create") {
 		const branch = after("--head");
 		const before = pullRequestsIn(folder, branch);
@@ -162,10 +204,40 @@ async function takeIn(into: string): Promise<void> {
 	});
 }
 
+/** An agent that never ends, until it was started again. */
+async function hangs(folder: string, wasStartedAgain: boolean): Promise<void> {
+	if (wasStartedAgain || !inFolder(folder).read("hangs").split("\n").includes(process.env.TICKET_ROLE!)) return;
+	inFolder(folder).write("step", `${process.env.TICKET_ROLE} hangs`);
+	await new Promise(() => setInterval(() => {}, 1000));
+}
+
+async function playRound(folder: string, prompt: string): Promise<void> {
+	const { move, refinerFile, saveProgress } = await import("./github.ts");
+	await hangs(folder, JSON.parse(fs.readFileSync(refinerFile, "utf8")).triedAgain);
+	if (process.env.TICKET_ROLE === "plan") return;
+	if (process.env.TICKET_ROLE === "check") {
+		for (const [, number] of prompt.matchAll(/^# Ticket (\d+):/gm)) {
+			const point = inFolder(folder).next(`check-${number}`);
+			if (point === "stops") process.exit(1);
+			saveProgress(Number(number), { points: point ? [point] : [] });
+		}
+		return;
+	}
+	const [, toRefine] = prompt.split("Refine all of Next:");
+	// Else it gets back what the checker found.
+	if (toRefine) for (const [, number] of toRefine.matchAll(/#(\d+)/g)) await move(Number(number), "Refined");
+	else inFolder(folder).write("repair", prompt);
+}
+
 async function playAgent(folder: string, prompt: string): Promise<void> {
-	const { next, write } = inFolder(folder);
-	const { command, progressOf, saveProgress } = await import("./github.ts");
+	if (!process.env.TICKET) return playRound(folder, prompt);
+	const { file, read, next, write } = inFolder(folder);
+	const { command, isAlive, progressOf, saveProgress } = await import("./github.ts");
 	const number = Number(process.env.TICKET);
+	const before = Number(read(`agent-${number}`));
+	if (before && isAlive(before)) fs.appendFileSync(file("together"), `${number}\n`);
+	write(`agent-${number}`, String(process.pid));
+	const isStartedAgain = !!progressOf(number).triedAgain?.length;
 	const does = next(`${process.env.TICKET_ROLE}-${number}`);
 	write("step", `${process.env.TICKET_ROLE} of #${number}`);
 	if (process.env.TICKET_ROLE === "build") {
@@ -176,8 +248,10 @@ async function playAgent(folder: string, prompt: string): Promise<void> {
 		fs.appendFileSync(file, does === "tools" ? `export const work${number} = ${number};\n` : "more\n");
 		await command("git", ["add", file], process.cwd());
 		await command("git", ["commit", "-q", "-m", `Ticket ${number}: more work`], process.cwd());
-		return saveProgress(number, { last: `Built ${progressOf(number).build}.` });
+		await hangs(folder, isStartedAgain);
+		return saveProgress(number, { last: `Built ${progressOf(number).build}.${into ? ` Took in ${into}.` : ""}` });
 	}
+	await hangs(folder, isStartedAgain);
 	if (does === "stops") process.exit(1);
 	fs.appendFileSync(inFolder(folder).file("reviews"), `${number}\n`);
 	const serious = { weight: "high" as const, wrong: "It jumps.", where: "a", seen: "b", should: "c", pitfall: "new" };
@@ -185,10 +259,10 @@ async function playAgent(folder: string, prompt: string): Promise<void> {
 	saveProgress(number, { found: does === "high" ? [serious] : [], result, said: "Read." });
 }
 
-/** `script` says what CI, GitHub and the agents do, a line for each time: `ci-1`, `build-1`, `review-1`, `close-1`. */
+/** `script` says what CI, GitHub and the agents do, a line for each time: `ci-1`, `build-1`, `review-1`, `check-1`, `close-1`. */
 export async function playBoard(folder: string, issues: Played[], columns: Record<number, string>, names: readonly string[], script: Record<string, string[]> = {}) {
 	const { file, read, write } = inFolder(folder);
-	const { command } = await import("./github.ts");
+	const { command, isAlive } = await import("./github.ts");
 	const [repo, home, bin] = ["repo", "home", "bin"].map(file);
 	const logs = path.join(home, ".worktrees/terminal/logs");
 	for (const made of [home, bin, logs]) fs.mkdirSync(made, { recursive: true });
@@ -230,7 +304,8 @@ export async function playBoard(folder: string, issues: Played[], columns: Recor
 			const child = scripted(script);
 			let said = "";
 			child.stderr.on("data", (text) => (said += text));
-			child.on("exit", (code) => (code ? failed(new Error(`${script} stopped with ${code}\n${said}`)) : done()));
+			// What it said can still come after its exit.
+			child.on("close", (code) => (code ? failed(new Error(`${script} stopped with ${code}\n${said}`)) : done()));
 		});
 
 	/** Counts from now, or from the last step after that. */
@@ -240,13 +315,21 @@ export async function playBoard(folder: string, issues: Played[], columns: Recor
 		return () => Date.now() - Math.max(start, lastStep()) >= SECONDS_FOR_A_STEP * 1000;
 	};
 
+	const lock = path.join(logs, "building");
+	const isHeld = () => fs.existsSync(lock) && isAlive(Number(fs.readFileSync(lock, "utf8")));
+	/** What a chain that is gone left behind would only be removed by the next one. */
+	const startChain = () => {
+		if (!isHeld()) fs.rmSync(lock, { force: true });
+		return scripted("chain.ts");
+	};
+
 	return {
 		/** A script leaves what it knows here: `building`, `chain.log` or the progress of a ticket, `1.json`. */
 		logged: (name: string) => (fs.existsSync(path.join(logs, name)) ? fs.readFileSync(path.join(logs, name), "utf8") : ""),
 		log: (name: string, text: string) => fs.writeFileSync(path.join(logs, name), text),
 		/** Runs the chain until `isThere`, for a wait that does not end. Gives how to stop it. */
-		async runUntil(isThere: () => boolean): Promise<() => Promise<unknown>> {
-			const chain = scripted("chain.ts");
+		async runUntil(isThere: () => boolean): Promise<(signal?: NodeJS.Signals) => Promise<unknown>> {
+			const chain = startChain();
 			let said = "";
 			for (const stream of [chain.stdout, chain.stderr]) stream.on("data", (text) => (said += text));
 			const ended = new Promise((done) => chain.on("exit", done));
@@ -258,12 +341,49 @@ export async function playBoard(folder: string, issues: Played[], columns: Recor
 				}
 				await new Promise((done) => setTimeout(done, 20));
 			}
-			return () => (chain.kill(), ended);
+			return (signal) => (chain.kill(signal), ended);
 		},
+		/** Waits for a script that another one started. */
+		async waitFor(isThere: () => boolean): Promise<void> {
+			const standsStill = watchSteps();
+			while (!isThere()) {
+				if (standsStill()) throw new Error(`It did not get there, at: ${read("step")}`);
+				await new Promise((done) => setTimeout(done, 20));
+			}
+		},
+		hangs: () => read("step").endsWith(" hangs"),
 		/** One look for what stands still. */
 		look: () => ended("watch.ts"),
 		/** One look at what goes from dev to main. */
 		toMain: () => ended("to-main.ts"),
+		/** What the checks of the pull request say, each time that they ran: `devenv test: pending, lint: skipping`, or `none`. */
+		checks: (...runs: string[]) => write("checks", runs.join("\n")),
+		/** The longest time of a step is so short that an agent that hangs is soon over it. */
+		shorten(step: string): void {
+			const settings = path.join(repo, ".pi/team/settings.json");
+			const { longest_minutes, ...rest } = JSON.parse(fs.readFileSync(settings, "utf8"));
+			fs.writeFileSync(settings, JSON.stringify({ ...rest, longest_minutes: { ...longest_minutes, [step]: 0.05 } }));
+		},
+		/** The sessions of the agents with this role, each time that one started. */
+		sessionsOf: (role: string) => read("sessions").split("\n").filter((session) => session.startsWith(`${role} `)).map((session) => session.split(" ")[1]),
+		/** The process of the agent that started last for a ticket. */
+		agentOf: (number: number) => Number(read(`agent-${number}`)),
+		/** The tickets that had two agents at the same time. */
+		together: () => read("together"),
+		/** How often a run of CI was stopped. */
+		cancels: () => read("cancels").length,
+		/** How often a run was run again. */
+		reruns: () => read("reruns").length,
+		/** Someone changes main, and that does not come from dev. */
+		async changeMain(name: string, text: string): Promise<void> {
+			const clone = fs.mkdtempSync(file("clone-"));
+			const inClone = (...args: string[]) => command("git", ["-c", "user.name=Bot", "-c", "user.email=bot@example.com", ...args], clone);
+			await inClone("clone", "-q", "-b", "main", file("origin"), ".");
+			fs.writeFileSync(path.join(clone, name), text);
+			await inClone("add", name);
+			await inClone("commit", "-q", "-m", `Change ${name}`);
+			await inClone("push", "-q", "origin", "main");
+		},
 		pullRequests: (): { url: string; state: string; title: string; body: string }[] => pullRequestsIn(folder, "to-main"),
 		/** The user closes the pull request and does not merge it. */
 		async close(): Promise<void> {
@@ -291,6 +411,12 @@ export async function playBoard(folder: string, issues: Played[], columns: Recor
 			write("pr-to-main", JSON.stringify([{ ...request, state: "MERGED", headRefOid: head }, ...before]));
 		},
 		columnOf: (number: number) => read(`column-${number}`),
+		/** What is written under a ticket. */
+		commentsOf: (number: number) => read(`comments-${number}`),
+		/** What the refiner got back from the checker the last time. */
+		repair: () => read("repair"),
+		/** Each time a line of the board was written, as `number: line`. */
+		writtenLines: () => read("lines").split("\n").filter(Boolean),
 		closed: () => read("closed").split("\n").filter(Boolean).map(Number),
 		/** What is on a branch of GitHub, the newest first. */
 		onOrigin: (branch: string) => command("git", ["log", "--first-parent", "--format=%s", branch], file("origin")).then((log) => log.split("\n")),
@@ -302,24 +428,23 @@ export async function playBoard(folder: string, issues: Played[], columns: Recor
 		/** The runs that `test.yml` started, as `event branch`. */
 		runs: () => read("started").split("\n").map((run) => run.split(" ").slice(0, 2).join(" ")),
 		tested: () => read("started").split("\n").map((run) => run.split(" ")[2]),
-		/** The comments that the scripts put under a ticket, oldest first. */
-		commentsOf: (number: number) => read("comments").split("\n").filter(Boolean).map((line): [number, string] => JSON.parse(line)).filter(([of]) => of === number).map(([, body]) => body),
 		reviews: (number: number) => read("reviews").split("\n").filter((of) => of === String(number)).length,
 		branchesOnOrigin: () => command("git", ["branch", "--format=%(refname:short)"], file("origin")).then((names) => names.split("\n")),
 		builds: (number: number) => command("git", ["log", "--all", "--format=%s", `--grep=^Ticket ${number}: more work`], repo).then((log) => log.split("\n").filter(Boolean).length),
 		/** Runs the chain until nothing is left for it. After that it only waits for a merge. */
 		async run(): Promise<string> {
-			const chain = scripted("chain.ts");
+			const chain = startChain();
 			let said = "";
 			for (const stream of [chain.stdout, chain.stderr]) stream.on("data", (text) => (said += text));
 			const ended = new Promise((done) => chain.on("exit", done));
-			const lock = path.join(logs, "building");
 			const exited = { now: false };
 			ended.then(() => (exited.now = true));
 			const standsStill = watchSteps();
 			while (!fs.existsSync(lock) && !exited.now) await new Promise((done) => setTimeout(done, 5));
-			while (fs.existsSync(lock) && !exited.now && !standsStill()) await new Promise((done) => setTimeout(done, 20));
-			const hangs = fs.existsSync(lock) && !exited.now;
+			// Another one can have been started by the look for what stands still.
+			while (isHeld() && !standsStill()) await new Promise((done) => setTimeout(done, 20));
+			const hangs = isHeld();
+			if (hangs) process.kill(Number(fs.readFileSync(lock, "utf8")));
 			chain.kill();
 			await ended;
 			if (hangs) throw new Error(`The way hangs, ${SECONDS_FOR_A_STEP} seconds without a step, at: ${read("step")}\n${said}`);
@@ -332,5 +457,8 @@ if (import.meta.main) {
 	const [program, folder, ...args] = process.argv.slice(2);
 	if (program === "push") playPush(folder, fs.readFileSync(0, "utf8"));
 	else if (program === "gh") console.log(playGitHub(folder, args));
-	else await playAgent(folder, args.at(-1)!);
+	else {
+		fs.appendFileSync(inFolder(folder).file("sessions"), `${process.env.TICKET_ROLE} ${args[args.indexOf("--session-id") + 1]}\n`);
+		await playAgent(folder, args.at(-1)!);
+	}
 }

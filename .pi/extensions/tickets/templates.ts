@@ -61,6 +61,9 @@ export const keeperLimits = (root: string): KeeperLimits => {
 	return { nearlyEmpty: nearly_empty, notLookedAt: not_looked_at };
 };
 
+/** How long a brief for the user can be, without its link. */
+export const briefWords = (root: string): number => settings(root).brief_words;
+
 /** When what waits for the user may come. */
 export const queueTimes = (root: string): { quietMinutes: number; interruptAfterMinutes: number } => {
 	const { quiet_minutes, interrupt_after_minutes } = settings(root);

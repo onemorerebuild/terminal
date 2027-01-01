@@ -13,12 +13,15 @@ export const isForLater = ({ status }: Pick<Ticket, "status">) => FOR_LATER.some
 
 export const LABELS = ["pty", "vt", "window", "settings", "core", "tools", "docs"] as const;
 
-/** `built` is in `dev`, and not in `main` yet. */
-export type Ticket = { number: number; title: string; status: string; label: string; type: string; author: string; difficulty?: string; hasText: boolean; blockers: number[]; feature?: number; featureBlockers?: number[]; isFeature?: boolean; built?: boolean; atCi?: boolean };
+/** `built` is in `dev`, and not in `main` yet. With `bringsMain` its builder brings `main` into `dev`. */
+export type Ticket = { number: number; title: string; status: string; label: string; type: string; author: string; difficulty?: string; hasText: boolean; blockers: number[]; feature?: number; featureBlockers?: number[]; isFeature?: boolean; built?: boolean; bringsMain?: boolean; atCi?: boolean };
 
 /** What needs the user, the most important first. */
 export const KINDS = ["standstill", "stopped", "refused", "question", "refining", "approve", "test", "proposal"] as const;
 export type WaitingKind = (typeof KINDS)[number];
+
+export const PLACES_TO_PROPOSE = ["Next", "away"] as const;
+export type Proposal = { to: (typeof PLACES_TO_PROPOSE)[number]; reason: string };
 
 /** What is merged needs nothing from the user, the rest waits in the queue. */
 export type News = {
@@ -27,6 +30,10 @@ export type News = {
 	tickets?: number[];
 	/** When the user wrote the comment that needs an answer under its ticket. */
 	comment?: string;
+	/** Of a pull request that can be merged. */
+	link?: string;
+	/** What the keeper wants to do with its ticket. */
+	proposes?: Proposal;
 };
 
 /** A line that we do not know may be a problem, so it is not thrown away. */
@@ -71,6 +78,9 @@ const LIST_NUMBER_OR_FENCE = /^\s*(\d+\. |```.*$)/gm;
 
 /** Markup, such as a dash, the number of a step or the line of a table, is not a word. */
 export const countWords = (text: string) => text.replace(LIST_NUMBER_OR_FENCE, "\n").split(/\s+/).filter((word) => /[\p{L}\p{N}]/u.test(word)).length;
+
+/** At most this many words of a text. */
+export const cutTo = (text: string, words: number) => (countWords(text) > words ? `${text.split(/\s+/).slice(0, words).join(" ")} …` : text);
 
 function wrongLength(what: string, text: string, advice = ""): string | undefined {
 	const words = countWords(text);
@@ -158,11 +168,9 @@ function wrongFinding(finding: Finding, pitfalls: string[]): string | undefined 
 	return wrongTitle(finding.wrong) ?? personal([finding.where, finding.seen, finding.should, finding.pitfall].join("\n"));
 }
 
-/** Without something serious the ticket goes on, so it needs the text of its pull request. */
 export function wrongResult(template: Template, found: Finding[], parts: Filled[] | undefined, pitfalls: string[]): string | undefined {
 	const wrong = found.map((finding) => wrongFinding(finding, pitfalls)).find(Boolean);
-	if (wrong) return wrong;
-	if (!found.some(isSerious)) return wrongParts(template, parts ?? []);
+	return wrong ?? wrongParts(template, parts ?? []);
 }
 
 export const findingsText = (found: Finding[]) =>
@@ -267,7 +275,7 @@ type Buildable = Pick<Ticket, "number" | "status" | "author" | "difficulty" | "h
 /** The parts of a template that are never None make the text. */
 export const hasText = ({ parts }: Template, body: string) => parts.filter((part) => part.neverNone).every(({ name }) => section(body, name));
 
-function whyNotBuilt({ author, difficulty, hasText }: Buildable, us: string): string | undefined {
+export function whyNotBuilt({ author, difficulty, hasText }: Buildable, us: string): string | undefined {
 	if (author !== us) return `it is written by ${author}, make our own ticket of it`;
 	if (!hasText) return "it has no text in its template, refine it";
 	if (!difficulty) return "it has no difficulty, set it with ticket_difficulty";
@@ -293,10 +301,10 @@ export function wrongToBuild(ticket: Buildable, us: string): string | undefined 
 const isOurs = (ticket: Ticket, us: string) => !wrongToBuild(ticket, us);
 
 /** A feature is not built itself, so the tickets under it wait for what it waits for. */
-const waitsForFirst = ({ blockers, featureBlockers = [] }: Pick<Ticket, "blockers" | "featureBlockers">) => [...blockers, ...featureBlockers];
+export const waitsForFirst = ({ blockers, featureBlockers = [] }: Pick<Ticket, "blockers" | "featureBlockers">) => [...blockers, ...featureBlockers];
 
 /** What is in main is closed, and no blocker anymore. A feature is in dev when everything under it is. */
-function isInDev(number: number, tickets: Ticket[]): boolean {
+export function isInDev(number: number, tickets: Ticket[]): boolean {
 	const ticket = tickets.find((other) => other.number === number);
 	return !!ticket?.built || (!!ticket?.isFeature && under(number, tickets).every((other) => other.built));
 }
@@ -328,6 +336,19 @@ export const toRefine = (tickets: Ticket[]) => tickets.filter(({ status }) => st
 const QUESTION = "**Question for you:**";
 
 export const hasQuestion = (body: string) => body.includes(QUESTION);
+
+export const questionText = (number: number) => `#${number} has a question for you in its text. Ask it, and put the answer in the ticket with ticket_refine.`;
+
+/** What the checker found in the text of a ticket. */
+export type Checked = { number: number; points: string[] };
+
+export const pointsText = (points: string[]) => points.map((point) => `- ${point.trim()}`).join("\n");
+
+/** A question goes on until an empty line. */
+export function questionIn(body: string): string | undefined {
+	const questions = body.split(QUESTION).slice(1).map((after) => after.trim().split(/\n\s*\n/)[0]);
+	return questions.join(" ").replace(/\s+/g, " ") || undefined;
+}
 
 const CAN_CLOSE: string[] = ["Ideas", "Backlog", "Next", "Refined"];
 
@@ -409,6 +430,10 @@ export const resultWithoutReview = (update: string): Filled[] => [
 	{ part: "Not solved", text: "See what the builder says under What works now, this ticket had no review of its own." },
 ];
 
+/** The reviewer wrote the text before the repair, the update of the builder says how it is now. */
+export const withRepair = (result: Filled[], update?: string) =>
+	result.map(({ part, text }) => ({ part, text: part === "What works now" && update ? `${text}\n\n${update}` : text }));
+
 /** What several texts of a pull request say together. */
 const together = ({ parts }: Template, texts: Filled[][]): Filled[] =>
 	parts.filter((part) => !part.byItself).map(({ name, isList }) => {
@@ -457,7 +482,8 @@ export function wrongOrder(number: number, waitsFor: number[], partOf: number | 
 	if (circle !== undefined) return `#${circle} would wait for itself.`;
 }
 
-const CAN_GO_BACK: string[] = ["Refined", "Approved"];
+/** Worked out, and not started. */
+const WORKED_OUT: string[] = ["Refined", "Approved"];
 
 export const isBeingBuilt = (status: string) => BEING_BUILT.includes(status);
 
@@ -484,11 +510,9 @@ export function wrongToKeep(numbers: number[], tickets: Pick<Ticket, "number" | 
 /** Without a limit, because two tickets that become one keep everything that was asked. */
 export const wrongKeptText = (text: string) => (text.trim() ? personal(text) : "The text is empty.");
 
-export const PLACES_TO_PROPOSE = ["Next", "away"] as const;
-
 /** The host has no tool for it either, so it says who does it. */
-export const proposalText = (number: number, title: string, to: (typeof PLACES_TO_PROPOSE)[number], reason: string) =>
-	`The keeper proposes: #${number} "${title}" ${to === "Next" ? "to Next" : "away"}. ${reason.trim()} Ask the user, who moves or closes it on the board.`;
+export const proposalText = (number: number, title: string, { to, reason }: Proposal) =>
+	`The keeper proposes: #${number} "${title}" ${to === "Next" ? "to Next" : "away"}. ${reason} The user moves or closes it on the board.`;
 
 export function wrongWaits(number: number, waitsFor: number[], tickets: (Placed & Pick<Ticket, "status">)[]): string | undefined {
 	const feature = tickets.find((ticket) => ticket.number === number)?.feature;
@@ -507,7 +531,25 @@ export function wrongBack(number: number, reason: string, tickets: Pick<Ticket, 
 	const wrong = wrongToPlan(number, tickets) ?? wrongBody(reason);
 	if (wrong) return wrong;
 	const { status } = tickets.find((ticket) => ticket.number === number)!;
-	if (!CAN_GO_BACK.includes(status)) return `#${number} is in ${status}, only a ticket in ${CAN_GO_BACK.join(" or ")} goes back.`;
+	if (!WORKED_OUT.includes(status)) return `#${number} is in ${status}, only a ticket in ${WORKED_OUT.join(" or ")} goes back.`;
+}
+
+type Waiter = Pick<Ticket, "number" | "status" | "blockers" | "featureBlockers">;
+
+const workedOutWaiting = (number: number, tickets: Waiter[]) =>
+	tickets.filter((ticket) => WORKED_OUT.includes(ticket.status) && waitsForFirst(ticket).includes(number)).map((ticket) => `#${ticket.number}`);
+
+export function wrongToNext(number: number, reason: string, tickets: Waiter[]): string | undefined {
+	const wrong = wrongToPlan(number, tickets) ?? wrongBody(reason);
+	if (wrong) return wrong;
+	const { status } = tickets.find((ticket) => ticket.number === number)!;
+	if (!isForLater({ status })) return `#${number} is in ${status}, only a ticket in ${FOR_LATER.join(" or ")} goes to Next.`;
+	if (!workedOutWaiting(number, tickets).length) return `No ticket in ${WORKED_OUT.join(" or ")} waits for #${number}, it stays in ${status}.`;
+}
+
+export function neededText(number: number, reason: string, tickets: Waiter[]): string {
+	const waiting = workedOutWaiting(number, tickets);
+	return `To Next, because ${waiting.join(", ")} ${waiting.length === 1 ? "waits" : "wait"} for this one: ${reason.trim()}`;
 }
 
 export function orderChanges(now: number[], waitsFor: number[]): { added: number[]; removed: number[] } {

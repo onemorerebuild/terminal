@@ -9,9 +9,9 @@ import { stopCommands, stopped } from "./commands.ts";
 import { playBoard, startsRun, stepsThatRun, type Played } from "./chain-in-test.ts";
 import { columnNow, moveAgain, moveOrLater, type Board, type Refused } from "./columns.ts";
 import { changedBy, DEV, mergeWithDev, wrongWork } from "./branches.ts";
-import { command } from "./github.ts";
+import { command, isAlive } from "./github.ts";
 import { anotherBuilder, built as builtStep, commentOf, goesOn, inDev, reviewedGood, sentBack, started, stoppedAt, tellStep, testFailed, waits, wentOn, wrongComment, type Step } from "./steps.ts";
-import { ALL_CHANGES, countWords, approvalText, firstSentence, reviewText, BEING_BUILT, handoverText, STATUSES, type Status, wrongHandover, columnId, commentsText, ticketFile, nextJobs, explain, fill, folderName, line, list, mayStart, orderChanges, readNews, readTemplate, section, toApprove, toBuild, toRefine, wrongClose, hasQuestion, type Ticket, wrongBody, wrongFound, wrongNew, wrongOrder, wrongParts, wrongTitle, wrongToBuild, wrongUpdate, hasText, refused, resultWithoutReview, wrongBack, wrongPlace, wrongToPlan, wrongWaits, ticketOfFinding, wrongResult, type Finding, withAnswer, wrongAnswer, hasWorkForChain, wrongCommit, type Commit, asSaid, isAnswered, wrongReply, wrongText, wrongKeptText, wrongToKeep } from "./rules.ts";
+import { ALL_CHANGES, countWords, approvalText, firstSentence, reviewText, BEING_BUILT, handoverText, STATUSES, type Status, wrongHandover, columnId, commentsText, ticketFile, nextJobs, explain, fill, folderName, line, list, mayStart, orderChanges, readNews, readTemplate, section, toApprove, toBuild, toRefine, wrongClose, hasQuestion, type Ticket, wrongBody, wrongFound, wrongNew, wrongOrder, wrongParts, wrongTitle, wrongToBuild, wrongUpdate, hasText, refused, resultWithoutReview, withRepair, wrongBack, wrongToNext, neededText, wrongPlace, wrongToPlan, wrongWaits, ticketOfFinding, wrongResult, type Finding, withAnswer, wrongAnswer, hasWorkForChain, wrongCommit, type Commit, asSaid, isAnswered, wrongReply, wrongText, wrongKeptText, wrongToKeep } from "./rules.ts";
 import { startHost } from "./host.ts";
 import { reloadWhenNewer } from "./reload.ts";
 import { isNewComment, kindIn, newsForHost, readComments, refineComments, rewrite, sortComments, takeComments, toRefineFor, toSort, whoAnswers, type CommentKind, type Taken, type Written } from "./comments.ts";
@@ -19,12 +19,15 @@ import { buildAndReview, builderPrompt, buildUntilRight, newLoop, reviewPrompt, 
 import { answerOf, mistakesIn, testsIn, type Answer, type RedAnswer, type Waiting } from "./ci.ts";
 import { addFindings, addLine, addProposal, addScriptLine, closedQuestions, decisions, giveAtStart, gitStatus, linesOf, openQuestions, readLog, showLines, type Draft, type Source } from "./progress.ts";
 import { agentArgs, BUILD_PROMPT, readNamedProfile, readProfile, toolProblemIn, withSkills, wrongTools } from "./profiles.ts";
-import { addAgain, changeQueue, finish, offer, passedOver, put, putRefused, questionAnswered, readQueue, rememberLookedAt, settle, startKeeping, startRound, takeFirst, withTickets, type Moment, type Queue } from "./queue.ts";
+import { addAgain, changeQueue, finish, isForBrief, offer, passedOver, put, putRefused, questionAnswered, readQueue, rememberLookedAt, settle, startKeeping, startRound, takeFirst, takeForBriefs, withTickets, type BriefMoment, type Moment, type Queue } from "./queue.ts";
 import { keepBusy, oneAtATime, runRound, startAgainOnce } from "./schedule.ts";
 import { logNewPart, messageWithCall, startAfter, type Entry, type Followed } from "./session-log.ts";
-import { agentsAtOnce, difficultyModels, difficultyNames, featureTemplate, logModel, longestMinutes, pullRequestTemplate, redBeforeNewBuilder, ticketTemplate, oneHigher } from "./templates.ts";
+import { agentsAtOnce, briefWords, difficultyModels, difficultyNames, featureTemplate, logModel, longestMinutes, pullRequestTemplate, redBeforeNewBuilder, ticketTemplate, oneHigher } from "./templates.ts";
 import { comeBack, lessonsText, mistakesOf, readPitfalls, unusedRules, wrongLesson } from "./lessons.ts";
 import { noteUnreliable, type Bug } from "./unreliable.ts";
+import { answerOfChecks, type Check, runsOf } from "./pull-request.ts";
+import { boardLine, changedLines, type CardTicket, type LineFacts } from "./board-line.ts";
+import { briefsOf } from "./brief.ts";
 import { standstills, standstillText, toTell, type Facts, type Running, type Seen } from "./standstill.ts";
 
 test("a good text is not refused", () => {
@@ -661,7 +664,7 @@ test("the researcher can not change the project or send another researcher", () 
 test("the planner only gets the tools for the order", async (context) => {
 	const planner = await toolsOfRole(context, { TICKET_ROLE: "plan" });
 	const { tools } = readProfile(path.resolve(import.meta.dirname, "../../.."), "plan");
-	assert.deepEqual([...planner].sort(), ["ticket_back", "ticket_difficulty", "ticket_feature", "ticket_list", "ticket_place", "ticket_read", "ticket_waits"]);
+	assert.deepEqual([...planner].sort(), ["ticket_back", "ticket_difficulty", "ticket_feature", "ticket_list", "ticket_next", "ticket_place", "ticket_read", "ticket_waits"]);
 	assert.deepEqual(tools.filter((tool) => !["read", "grep", "find", "ls"].includes(tool)).sort(), [...planner].sort());
 });
 
@@ -688,6 +691,24 @@ test("a ticket that is being built is not changed", () => {
 	assert.match(wrongBack(4, " ", tickets)!, /empty/);
 });
 
+test("only a ticket in Ideas or Backlog that a worked out ticket waits for goes to Next", () => {
+	const one = (status: string, waiter: string) => wrongToNext(1, "It needs the setting.", [approved(1, [], { status }), approved(2, [1], { status: waiter })]);
+	for (const status of ["Ideas", "Backlog"]) for (const waiter of ["Refined", "Approved"]) assert.equal(one(status, waiter), undefined);
+	for (const waiter of ["Ideas", "Backlog", "Next", "Building", "Stopped"]) assert.match(one("Ideas", waiter)!, /no ticket in Refined or Approved waits/i);
+	for (const status of STATUSES.filter((status) => status !== "Ideas" && status !== "Backlog"))
+		assert.match(one(status, "Approved")!, new RegExp(`is in ${status}`));
+	const byFeature = [approved(1, [], { status: "Backlog" }), approved(2, [], { featureBlockers: [1] })];
+	assert.equal(wrongToNext(1, "It needs the setting.", byFeature), undefined);
+	assert.match(wrongToNext(1, " ", byFeature)!, /empty/);
+	assert.match(wrongToNext(3, "It needs the setting.", byFeature)!, /not open/);
+});
+
+test("under a ticket that goes to Next is which tickets wait for it, and why", () => {
+	const tickets = [approved(1, [], { status: "Ideas" }), approved(2, [1]), approved(3, [1], { status: "Refined" }), approved(4)];
+	assert.equal(neededText(1, "Both read its setting.", tickets), "To Next, because #2, #3 wait for this one: Both read its setting.");
+	assert.equal(neededText(1, "It reads the setting.", tickets.slice(0, 2)), "To Next, because #2 waits for this one: It reads the setting.");
+});
+
 test("a ticket that goes back to Next starts a new round, also when no window saw it leave", () => {
 	const queue = queueWith();
 	startRound(queue, [7], 0, 15, false);
@@ -697,16 +718,46 @@ test("a ticket that goes back to Next starts a new round, also when no window sa
 	assert.deepEqual(startRound(queue, [7], 35 * MINUTE, 15, false), [7]);
 });
 
-async function roundOf(statusAfterRefiner: string[], planner: () => void = () => {}) {
-	let tickets = statusAfterRefiner.map((_status, index) => ({ number: index + 1, status: "Next" }));
+const QUESTION = "**Question for you:** which key?";
+
+/** What one round does. Each `looks` is what the checker finds at that look, "stops" is when it stops halfway. */
+async function roundOf({ refined, before = Object.fromEntries(Object.keys(refined).map((number) => [number, "Next"])), repaired = refined, looks = [], planner = () => {}, repair = () => {} }: {
+	before?: Record<number, string>;
+	refined: Record<number, string>;
+	repaired?: Record<number, string>;
+	looks?: (Record<number, string[]> | "stops")[];
+	planner?: () => void;
+	repair?: () => void;
+}) {
+	const NOT_REFINED = ["Next", "Approved"];
+	const ticketsOf = (texts: Record<number, string>) =>
+		Object.entries(texts).map(([number, text]) => ({ number: Number(number), title: "A", status: NOT_REFINED.includes(text) ? text : "Refined", body: text }));
+	let tickets = ticketsOf(before);
+	let points: Record<number, string[]> = {};
 	const happened: string[] = [];
 	const queue = queueWith();
-	await runRound(tickets.map(({ number }) => number), {
+	await runRound(toRefine(tickets as Ticket[]), {
 		askApproval: async (heading, numbers) => `${heading}: ${numbers.map((number) => `#${number}`).join(", ")}`,
 		refine: async () => {
 			happened.push("refiner");
-			tickets = statusAfterRefiner.map((status, index) => ({ number: index + 1, status }));
+			tickets = ticketsOf(refined);
 		},
+		check: async (given) => {
+			const look = looks.shift() ?? {};
+			happened.push(`checker of ${given.map(({ number, body }) => `#${number} ${body}`).join(", ")}`);
+			if (look === "stops") {
+				points = { [given[0].number]: [] };
+				throw new Error("no model");
+			}
+			points = Object.fromEntries(given.map(({ number }) => [number, look[number] ?? []]));
+		},
+		pointsOf: (number) => points[number],
+		repair: async (found) => {
+			happened.push(`repair of ${found.map(({ number, points }) => `#${number} ${points}`).join(", ")}`);
+			repair();
+			tickets = ticketsOf(repaired);
+		},
+		sayOpen: async ({ number, points }) => void happened.push(`under #${number}: ${points}`),
 		plan: async () => {
 			happened.push("planner");
 			planner();
@@ -718,43 +769,68 @@ async function roundOf(statusAfterRefiner: string[], planner: () => void = () =>
 			put(queue, { kind, text, tickets: numbers }, 0);
 		},
 	});
-	return { happened, queue };
+	return { happened, queue, told: queue.items.map(({ text }) => text) };
 }
+
+const stopsWith = (reason: string) => () => {
+	throw new Error(reason);
+};
 
 test("the message that a round is ready comes once, after the planner", async (context) => {
 	context.mock.method(console, "error", () => {});
-	const { happened, queue } = await roundOf(["Refined", "Refined"]);
-	assert.deepEqual(happened, ["refiner", "planner", "approve"]);
+	const { happened, queue } = await roundOf({ refined: { 1: "a", 2: "b" } });
+	assert.deepEqual(happened, ["refiner", "checker of #1 a, #2 b", "planner", "approve"]);
 	assert.deepEqual(queue.items.map(({ text, tickets }) => [text, tickets]), [["Ready to read in Refined: #1, #2", [1, 2]]]);
 
-	assert.deepEqual((await roundOf(["Refined", "Next"])).happened, ["refiner", "stopped", "planner", "approve"]);
-	assert.deepEqual((await roundOf(["Next"])).happened, ["refiner", "stopped"]);
-	const stopped = await roundOf(["Refined"], () => {
-		throw new Error("no model");
-	});
-	assert.deepEqual(stopped.happened, ["refiner", "planner", "stopped", "approve"]);
+	assert.deepEqual((await roundOf({ refined: { 1: "a", 2: "Next" } })).happened, ["refiner", "stopped", "checker of #1 a", "planner", "approve"]);
+	assert.deepEqual((await roundOf({ refined: { 1: "Next" } })).happened, ["refiner", "stopped"]);
+	assert.deepEqual((await roundOf({ refined: { 1: "a" }, planner: stopsWith("no model") })).happened, ["refiner", "checker of #1 a", "planner", "stopped", "approve"]);
 });
 
 test("what the refiner made itself is ready to read too, and what was in Refined already is not told again", async () => {
-	const told: string[] = [];
-	let tickets = [{ number: 1, status: "Next" }, { number: 2, status: "Refined" }];
-	const round = {
-		plan: async () => void told.push("planner"),
-		tickets: async () => tickets,
-		refineLog: "refine.log",
-		askApproval: async (heading: string, numbers: number[]) => `${heading}: ${numbers.map((number) => `#${number}`).join(", ")}`,
-		tell: (_kind: string, text: string) => void told.push(text),
-	};
-	await runRound([1], {
-		...round,
-		refine: async () => void (tickets = [{ number: 1, status: "Refined" }, { number: 2, status: "Refined" }, { number: 3, status: "Refined" }]),
-	});
-	assert.deepEqual(told, ["planner", "Ready to read in Refined: #1, #3"]);
+	const made = await roundOf({ before: { 1: "Next", 2: "old" }, refined: { 1: "a", 2: "old", 3: "c" } });
+	assert.deepEqual(made.happened, ["refiner", "checker of #1 a, #3 c", "planner", "approve"]);
+	assert.deepEqual(made.told, ["Ready to read in Refined: #1, #3"]);
+	assert.deepEqual((await roundOf({ before: { 1: "Next", 2: "old" }, refined: { 2: "old" } })).happened, ["refiner", "planner"]);
+});
 
-	told.length = 0;
-	tickets = [{ number: 1, status: "Next" }, { number: 2, status: "Refined" }];
-	await runRound([1], { ...round, refine: async () => void (tickets = [{ number: 2, status: "Refined" }]) });
-	assert.deepEqual(told, ["planner"]);
+test("what the checker finds goes back once, and what is still open then is under the ticket before the user hears of it", async () => {
+	const solved = await roundOf({ refined: { 1: "a", 2: "b" }, repaired: { 1: "a", 2: "better" }, looks: [{ 2: ["Which key?"] }] });
+	assert.deepEqual(solved.happened, ["refiner", "checker of #1 a, #2 b", "repair of #2 Which key?", "checker of #2 better", "planner", "approve"]);
+
+	const open = await roundOf({ refined: { 2: "b" }, looks: [{ 2: ["Which key?"] }, { 2: ["Still which key?"] }] });
+	assert.deepEqual(open.happened, ["refiner", "checker of #2 b", "repair of #2 Which key?", "checker of #2 b", "planner", "under #2: Still which key?", "approve"]);
+});
+
+test("a ticket that the repair made is checked too, and one that the user approved meanwhile is left alone", async () => {
+	const { happened } = await roundOf({ refined: { 1: "a", 2: "b" }, repaired: { 1: "a", 2: "Approved", 3: "c" }, looks: [{ 2: ["Too much."] }] });
+	assert.deepEqual(happened, ["refiner", "checker of #1 a, #2 b", "repair of #2 Too much.", "checker of #3 c", "planner", "approve"]);
+});
+
+test("a checker or a repair that stops does not stop the round, and the user hears which tickets were not checked", async (context) => {
+	context.mock.method(console, "error", () => {});
+	const first = await roundOf({ refined: { 1: "a", 2: "b", 3: "c" }, looks: ["stops"] });
+	assert.deepEqual(first.told, ["Not checked: #2, #3. The checker stopped: no model.", "Ready to read in Refined: #1, #2, #3"]);
+	// The queue throws away what is about a ticket without a problem.
+	assert.deepEqual(first.queue.items[0].tickets, []);
+
+	const repair = await roundOf({ refined: { 1: "a" }, looks: [{ 1: ["Which key?"] }, { 1: ["Which key?"] }], repair: stopsWith("no model") });
+	assert.deepEqual(repair.happened, ["refiner", "checker of #1 a", "repair of #1 Which key?", "stopped", "checker of #1 a", "planner", "under #1: Which key?", "approve"]);
+});
+
+test("a question of the refiner comes at the end of the round, once, and not for a text that did not change", async (context) => {
+	context.mock.method(console, "error", () => {});
+	const { happened, queue } = await roundOf({ before: { 1: "Next", 2: QUESTION, 3: "old" }, refined: { 1: QUESTION, 2: QUESTION, 3: `new ${QUESTION}` }, looks: [{ 1: ["Which key?"] }] });
+	assert.deepEqual(happened.slice(-4), ["planner", "refining", "refining", "approve"]);
+	assert.deepEqual(queue.items.filter(({ kind }) => kind === "refining").map(({ tickets }) => tickets), [[1], [3]]);
+	// The refiner stopped after it changed what was in Refined already.
+	assert.deepEqual((await roundOf({ before: { 1: "Next", 3: "old" }, refined: { 1: "Next", 3: QUESTION } })).happened, ["refiner", "stopped", "refining"]);
+});
+
+test("the checker can read the code and give what it found, and nothing else", async (context) => {
+	const { tools } = readProfile(path.resolve(import.meta.dirname, "../../.."), "check");
+	assert.deepEqual(await toolsOfRole(context, { TICKET_ROLE: "check" }), ["ticket_check"]);
+	assert.deepEqual(tools, ["read", "grep", "find", "ls", "ticket_check"]);
 });
 
 /** pi gives these packages to an extension, a test does not have them. */
@@ -999,10 +1075,10 @@ test("what is solved is gone from the queue", () => {
 });
 
 test("what is open stays until the agent finishes it, also when it is solved", () => {
-	const queue = queueWith(["approve", "approved", 0, [1]]);
+	const queue = queueWith(["stopped", "went on", 0, [1]]);
 	offer(queue, moment(5));
 	settle(queue, [approved(1)], () => false, 6 * MINUTE);
-	assert.equal(queue.open?.text, "approved");
+	assert.equal(queue.open?.text, "went on");
 	finish(queue, "a", true, 7 * MINUTE);
 	settle(queue, [approved(1)], () => false, 8 * MINUTE);
 	assert.equal(queue.items.length, 0);
@@ -1194,6 +1270,104 @@ test("a proposal waits until its ticket is moved or closed", () => {
 	const queue = queueWith(["proposal", "waits", 0, [1]], ["proposal", "moved", 0, [2]], ["proposal", "closed", 0, [3]]);
 	settle(queue, [approved(1, [], { status: "Ideas" }), approved(2, [], { status: "Next" })], () => false, MINUTE);
 	assert.deepEqual(queue.items.map(({ text }) => text), ["waits"]);
+});
+
+type PutNews = Parameters<typeof put>[1];
+const waitingFor = (...news: PutNews[]) => {
+	const queue = queueWith();
+	for (const one of news) put(queue, one, 0);
+	return queue;
+};
+const isStopped = () => true;
+const briefMoment = (other: Partial<BriefMoment> = {}): BriefMoment => ({ window: 1, idle: true, isAlive: () => true, asked: MINUTE, keeperRuns: false, ...other });
+const refined = (number: number, other: object = {}) => ({ ...approved(number, [], { status: "Refined", title: `Work ${number}` }), body: "", ...other });
+type Shown = ReturnType<typeof refined>[];
+const showNow = (queue: Queue, all: Shown, other: Partial<BriefMoment> = {}, questionOf = (_number: number): string | undefined => "Which one?") =>
+	briefsOf(takeForBriefs(queue, all, isStopped, briefMoment(other)), { tickets: all, questionOf, words: 60 }).map(({ text }) => text);
+const toRead = (...tickets: number[]): PutNews => ({ kind: "approve", text: `Ready: ${tickets}`, tickets });
+const proposed = (number: number, to: "Next" | "away", reason = "It is slow."): PutNews => ({ kind: "proposal", text: `#${number} ${to}. ${reason}`, tickets: [number], proposes: { to, reason } });
+const issue = (number: number) => `https://github.com/onemorerebuild/terminal/issues/${number}`;
+const BOARD = "https://github.com/orgs/onemorerebuild/projects/1";
+
+test("each of what waits for the user is a brief with what to do and its link", () => {
+	const all = [refined(1), refined(2, { status: "Stopped" }), refined(3, { body: "## Do\n\n**Question for you:** Which\nkey? I propose F11.\n\nMore." }), refined(4, { status: "Review" })];
+	const queue = waitingFor(
+		{ kind: "test", text: "Ready to review", tickets: [4], link: "https://example.com/pull/4" },
+		toRead(1),
+		{ kind: "refining", text: "#3 has a question", tickets: [3] },
+		{ kind: "question", text: "#2 waits for you", tickets: [2] },
+	);
+	assert.deepEqual(showNow(queue, all), [
+		`De bouwer van "Work 2" vraagt: Which one?\nAntwoord gewoon hier in de chat.\n${issue(2)}`,
+		`Vraag bij "Work 3": Which key? I propose F11.\nAntwoord gewoon hier in de chat.\n${issue(3)}`,
+		`Ticket klaar om te lezen in Refined: "Work 1".\nZet op Approved wat goed is.\n${issue(1)}`,
+		`Pull request klaar om te mergen: "Work 4".\nWat je kunt proberen staat achter de link.\nhttps://example.com/pull/4`,
+	]);
+	assert.deepEqual(showNow(queue, all), []);
+});
+
+test("many long titles and a long question stay within the limit, and the question is whole when it can be", () => {
+	const title = "word ".repeat(12).trim();
+	const all = Array.from({ length: 10 }, (_none, index) => refined(index + 1, { title }));
+	const [many, ...others] = showNow(waitingFor(toRead(1, 2, 3, 4, 5), toRead(6, 7, 8, 9, 10)), all);
+	assert.deepEqual(others, []);
+	assert.match(many, /^10 tickets .* en nog 7\.\n/);
+	assert.ok(many.endsWith(BOARD));
+	const asks = (words: number) => showNow(waitingFor({ kind: "question", text: "asks", tickets: [1] }), [refined(1, { title, status: "Stopped" })], {}, () => `${"why ".repeat(words)}end?`)[0];
+	assert.match(asks(40), /^De bouwer van #1 vraagt: (why ){40}end\?\n/);
+	assert.match(asks(70), /^De bouwer van #1 vraagt: (why )+…\nAntwoord gewoon/);
+	for (const brief of [many, asks(40), asks(70)]) assert.ok(countWords(brief.slice(0, brief.lastIndexOf("\n"))) <= 60, brief);
+});
+
+test("only what still waits is in a brief, also when the builder did not take the ticket yet", () => {
+	const all = [refined(1, { status: "Approved" }), refined(2), refined(3, { status: "Approved" })];
+	assert.match(showNow(waitingFor(toRead(1, 2)), all)[0], /^Ticket klaar om te lezen in Refined: "Work 2"/);
+	const solved = [toRead(1), { kind: "question", text: "asks", tickets: [3] }, { kind: "refining", text: "answered in its text", tickets: [2] }] as PutNews[];
+	for (const news of solved) {
+		const queue = waitingFor(news);
+		assert.deepEqual(showNow(queue, all), [], news.text);
+		assert.equal(queue.items.length, 0);
+	}
+});
+
+test("a brief waits for the answer of the host, for its window and for a look at the board", () => {
+	const queue = waitingFor(toRead(1));
+	queue.talked = { at: 0, window: 2 };
+	assert.deepEqual(showNow(queue, [refined(1)]), []);
+	assert.deepEqual(showNow(queue, [refined(1)], { window: 2, idle: false }), []);
+	assert.deepEqual(showNow(queue, [refined(1)], { window: 2, asked: -1 }), []);
+	assert.equal(showNow(queue, [refined(1)], { window: 2 }).length, 1);
+});
+
+test("the proposals of the keeper come together, when it is ready and nothing else waits", () => {
+	const all = [refined(1, { status: "Ideas" }), refined(2, { status: "Backlog" }), refined(3)];
+	const queue = waitingFor(proposed(1, "Next"), proposed(2, "away"), toRead(3));
+	assert.equal(offer(queue, moment(100)), undefined);
+	assert.deepEqual(showNow(queue, all).map((text) => text.split(" ")[0]), ["Ticket"]);
+	// Their briefs were shown, and the user did nothing yet.
+	const waits: [string, BriefMoment["pullRequest"]?][] = [["Refined"], ["Stopped"], ["Review", { state: "ready" }], ["Review", { state: "failed" }]];
+	for (const [status, pullRequest] of waits) assert.deepEqual(showNow(queue, [all[0], all[1], refined(3, { status })], { pullRequest }), [], `${status} ${pullRequest?.state}`);
+	all[2].status = "Review";
+	const pullRequest = { state: "checks" } as const;
+	assert.deepEqual(showNow(queue, all, { pullRequest, keeperRuns: true }), []);
+	put(queue, { kind: "stopped", text: "broke", tickets: [3] }, 0);
+	offer(queue, moment(100));
+	assert.deepEqual(showNow(queue, all, { pullRequest }), []);
+	finish(queue, "a", false, 100 * MINUTE);
+	const toDo = `Verplaats of sluit op het bord wat je wilt.\n${BOARD}`;
+	assert.deepEqual(showNow(queue, all, { pullRequest }), [`De keeper stelt voor:\n"Work 1" naar Next: It is slow.\n"Work 2" weg: It is slow.\n${toDo}`]);
+
+	const long = "why ".repeat(40).trim();
+	const [brief] = briefsOf(takeForBriefs(waitingFor(proposed(1, "Next", long), proposed(2, "away", long)), all, isStopped, briefMoment({ pullRequest })), { tickets: all, questionOf: () => undefined, words: 60 });
+	assert.equal(brief.text, `De keeper stelt voor: "Work 1" naar Next, "Work 2" weg.\n${toDo}`);
+	assert.match(brief.forHost!, new RegExp(`#1 Next. ${long}\n#2 away. ${long}`));
+});
+
+test("a comment, a failed pull request and what stopped still go to the host", () => {
+	const queue = waitingFor({ kind: "question", text: "comment", tickets: [1], comment: "2027" }, { kind: "test", text: "failed", tickets: [1] }, { kind: "stopped", text: "broke", tickets: [1] });
+	assert.deepEqual(showNow(queue, [refined(1)]), []);
+	assert.deepEqual(queue.items.map(isForBrief), [false, false, false]);
+	assert.deepEqual(tellAll(queue), ["broke", "comment", "failed"]);
 });
 
 const source: Source = {
@@ -1538,7 +1712,7 @@ test("the last part is done when pi is gone, also when it was killed", async (co
 });
 
 test("the session of every agent is followed for the log", async (context) => {
-	for (const role of ["build", "review", "refine", "plan", "keep", "research"]) {
+	for (const role of ["build", "review", "refine", "check", "plan", "keep", "research"]) {
 		const { events } = await startRole(context, { TICKET: "1", TICKET_ROLE: role });
 		for (const event of ["session_start", "session_shutdown"]) assert.ok(events.includes(event), `${role} ${event}`);
 	}
@@ -1676,7 +1850,7 @@ const broken: Answer = { run: 7, attempt: 1, kind: "broken" };
 const pushed: Waiting = { commit: "abc", branch: "ticket/1-a" };
 const withDev: Waiting = { ...pushed, into: { branch: DEV, commit: "def" } };
 
-/** Runs the loop with a CI that is green and reviews that find what is given, and tells the steps it took. */
+/** Runs the loop as the chain does, with a CI that is green and reviews that find what is given, and tells the steps it took. */
 async function looped(reviews: Finding[][], loop: Loop = newLoop()) {
 	const steps: string[] = [];
 	const go = () =>
@@ -1690,7 +1864,11 @@ async function looped(reviews: Finding[][], loop: Loop = newLoop()) {
 			save: async () => {},
 		});
 	let outcome = await go();
-	for (; outcome === "ci"; outcome = await go()) useAnswer(loop, pushed, green, 3);
+	while (outcome === "ci") {
+		useAnswer(loop, pushed, green, 3);
+		// What had its review goes into dev.
+		outcome = loop.atReview ? await go() : "good";
+	}
 	return { outcome, steps, loop };
 }
 
@@ -1721,14 +1899,11 @@ test("green ends the row of red ones", () => {
 	assert.equal(loop.harder, undefined);
 });
 
-test("red is no round of the reviewer, and the reviewer does not see it", async () => {
+test("red is no review, what is built after it still gets its review", async () => {
 	const loop = newLoop();
 	for (let time = 0; time < 3; time++) useAnswer(loop, pushed, red, 3);
-	assert.equal(loop.failed, 0);
-	assert.deepEqual(loop.found, []);
-	const { outcome, steps } = await looped([[finding("high")], []], loop);
-	assert.equal(outcome, "good");
-	assert.deepEqual(steps, ["harder builder", "review", "harder builder", "review"]);
+	const { steps } = await looped([[finding("high")]], loop);
+	assert.deepEqual(steps, ["harder builder", "review", "harder builder"]);
 });
 
 test("the same builder gets only the mistakes of CI, a new one also the ticket and what was found", () => {
@@ -1747,12 +1922,10 @@ test("red with dev goes back to the builder to merge dev", () => {
 	assert.match(builderPrompt(loop, DEV), /red with your branch in origin\/dev\. Merge origin\/dev.*does not compile/s);
 });
 
-test("green goes to the review, and what was reviewed and only merged again does not", () => {
+test("green goes to the review, and what had its review does not", () => {
 	for (const isReviewed of [false, true]) {
-		const loop = newLoop();
-		const waiting = { ...withDev, isReviewed };
-		// A try that failed by itself does not forget it.
-		const { waiting: again } = useAnswer(loop, waiting, broken, 3);
+		const loop = { ...newLoop(), isReviewed };
+		const { waiting: again } = useAnswer(loop, withDev, broken, 3);
 		assert.equal(useAnswer(loop, again!, { ...green, attempt: 2 }, 3).next, "green");
 		assert.equal(loop.atReview, !isReviewed);
 		assert.equal(loop.tested!.commit, withDev.commit);
@@ -1976,11 +2149,13 @@ test("two tickets with the same test that is not theirs give one message, with b
 
 /** The bugs on GitHub are the one thing that is not real. */
 function bugList(...open: Bug[]) {
+	const move = async (number: number, status: string) => void (open.find((bug) => bug.number === number)!.status = status);
 	return {
 		open,
 		tools: {
 			open: async () => open,
-			make: async (title: string, body: string) => open.push({ number: 100 + open.length, title, body }) && open.at(-1)!.number,
+			make: async (title: string, body: string, status: string) => open.push({ number: 100 + open.length, title, body, status }) && open.at(-1)!.number,
+			move,
 			write: async (number: number, body: string) => void (open.find((bug) => bug.number === number)!.body = body),
 		},
 	};
@@ -1990,6 +2165,7 @@ test("an unreliable test has one bug, and the next time is added to it", async (
 	const { open, tools } = bugList();
 	const long = `a long one (${"x".repeat(80)})`;
 	assert.equal(await noteUnreliable("lines_wrap", 142, tools), 100);
+	assert.equal(open[0].status, "Next");
 	assert.match(open[0].title, /lines_wrap/);
 	assert.match(open[0].body, /`lines_wrap`.*1 time, with #142\.$/s);
 	assert.equal(await noteUnreliable("lines_wrap", 148, tools), 100);
@@ -2004,10 +2180,19 @@ test("an unreliable test has one bug, and the next time is added to it", async (
 });
 
 test("a bug that an agent found for the same test gets the next time", async () => {
-	const { open, tools } = bugList({ number: 188, title: "It is busy", body: "Fails in lines_wrap (tests.rs:370).\n\nFound in #132." });
+	const { open, tools } = bugList({ number: 188, status: "Ideas", title: "It is busy", body: "Fails in lines_wrap (tests.rs:370).\n\nFound in #132." });
 	assert.equal(await noteUnreliable("lines_wrap", 142, tools), 188);
 	assert.match(open[0].body, /^Fails in lines_wrap.*Found in #132\.\n\nFailed and then passed 1 time, with #142\.$/s);
 	assert.equal(open.length, 1);
+});
+
+test("the bug of an unreliable test goes to Next, but not back there when the work on it has started", async () => {
+	const after = { Ideas: "Next", Backlog: "Next", Next: "Next", Refined: "Refined", Approved: "Approved", Building: "Building", Stopped: "Stopped", Review: "Review" };
+	for (const [status, expected] of Object.entries(after)) {
+		const { open, tools } = bugList({ number: 188, status, title: "Unreliable test: lines_wrap", body: "" });
+		await noteUnreliable("lines_wrap", 142, tools);
+		assert.equal(open[0].status, expected, status);
+	}
 });
 
 async function canSign(repo: string, git: (tree: string, ...args: string[]) => Promise<string>) {
@@ -2184,23 +2369,18 @@ test("good the first time goes on after one review", async () => {
 	assert.deepEqual(steps, ["builder", "review"]);
 });
 
-test("not good goes back to the builder, then to a new one, and then the user chooses", async () => {
-	const high = [finding("high")];
-	assert.deepEqual((await looped([high, []])).steps, ["builder", "review", "builder", "review"]);
-	const third = await looped([high, [finding("breaking")], []]);
-	assert.equal(third.outcome, "good");
-	assert.deepEqual(third.steps, ["builder", "review", "builder", "review", "harder builder", "review"]);
-	const stopped = await looped([high, high, high]);
-	assert.equal(stopped.outcome, "choose");
-	assert.deepEqual(stopped.steps, third.steps);
+test("something serious goes back once, and there is no second review", async () => {
+	const { outcome, steps, loop } = await looped([[finding("high")]]);
+	assert.equal(outcome, "good");
+	assert.deepEqual(steps, ["builder", "review", "builder"]);
+	// Also not when dev moved or a stop made it build again.
+	assert.deepEqual((await looped([], loop)).steps, ["builder"]);
 });
 
-test("after the user chose it goes on with the same builder, and stops again when it is not good", async () => {
-	const high = [finding("high")];
-	const { loop } = await looped([high, high, high]);
-	const again = await looped([high], loop);
-	assert.equal(again.outcome, "choose");
-	assert.deepEqual(again.steps, ["harder builder", "review"]);
+test("the update of the builder after a repair comes below what the reviewer says works", () => {
+	const result = [{ part: "What works now", text: "It scrolls." }, { part: "To try", text: "Scroll." }];
+	assert.deepEqual(withRepair(result, "It no longer jumps."), [{ part: "What works now", text: "It scrolls.\n\nIt no longer jumps." }, result[1]]);
+	assert.deepEqual(withRepair(result), result);
 });
 
 test("a ticket that stopped during the review goes on with the review", async () => {
@@ -2208,9 +2388,9 @@ test("a ticket that stopped during the review goes on with the review", async ()
 });
 
 // The played ways bring their own, so only this sees that ours can not be read.
-test("the settings have a number for how much runs at once and for how long", () => {
-	const numbers = { agentsAtOnce: agentsAtOnce(project), redBeforeNewBuilder: redBeforeNewBuilder(project), ...longestMinutes(project) };
-	for (const name of ["agentsAtOnce", "redBeforeNewBuilder", "build", "review", "CI", "refine"] as const) assert.equal(typeof numbers[name], "number", name);
+test("the settings have a number for how much runs at once, for how long, and how long a brief is", () => {
+	const numbers = { agentsAtOnce: agentsAtOnce(project), redBeforeNewBuilder: redBeforeNewBuilder(project), briefWords: briefWords(project), ...longestMinutes(project) };
+	for (const name of ["agentsAtOnce", "redBeforeNewBuilder", "briefWords", "build", "review", "CI", "refine"] as const) assert.equal(typeof numbers[name], "number", name);
 });
 
 test("a harder builder is one difficulty higher, and after the highest it stays there", (context) => {
@@ -2232,27 +2412,18 @@ test("medium and low do not go back, and each becomes a ticket", async () => {
 	}
 });
 
-test("a new builder gets the ticket and what was found, the same one only what was found", async () => {
-	const { loop } = await looped([[finding("high")], []]);
-	const open = { ...loop, failed: 1, open: [finding("high")] };
+test("a new builder gets the ticket and what was found, the same one only what was found", () => {
+	const open = { ...newLoop(), open: [finding("high")] };
 	assert.doesNotMatch(builderPrompt(open, "main"), /Build TICKET/);
 	assert.match(builderPrompt(open, "main"), /It stops/);
-	assert.match(builderPrompt({ ...open, failed: 2 }, "main"), /Build TICKET.*main\.\.HEAD.*It stops/s);
+	assert.match(builderPrompt({ ...open, harder: true, mistakes: "broke" }, "main"), /Build TICKET.*main\.\.HEAD.*broke.*It stops/s);
 	assert.equal(builderPrompt(newLoop(), "main"), BUILD_PROMPT);
 });
 
-test("the next reviewer gets what was found before", () => {
-	assert.match(reviewPrompt("main", [finding("high")]), /It stops/);
-	assert.doesNotMatch(reviewPrompt("main", []), /Earlier/);
-});
-
-test("a result with something breaking needs no text for the pull request, one without needs it", () => {
-	const check = (found: Finding[], texts?: Record<string, string>) => wrongResult(pullRequestTemplate(), found, texts && parts(texts), ["no-half-fix"]);
-	assert.equal(check([finding("breaking")]), undefined);
-	assert.equal(check([finding("high")]), undefined);
-	assert.match(check([finding("medium")])!, /"What works now" is missing/);
-	assert.match(check([])!, /"What works now" is missing/);
-	assert.equal(check([finding("low")], resultParts), undefined);
+test("every result needs the text of the pull request, also one that sends the ticket back", () => {
+	const check = (found: Finding[], texts: Record<string, string> = resultParts) => wrongResult(pullRequestTemplate(), found, parts(texts), ["no-half-fix"]);
+	for (const found of [[finding("breaking")], [finding("high")], [finding("medium")], []]) assert.match(check(found, {})!, /"What works now" is missing/);
+	assert.equal(check([finding("low")]), undefined);
 	assert.match(check([{ ...finding("high"), seen: " " }])!, /"seen".*empty/);
 	assert.match(check([finding("high", "a".repeat(73))])!, /73 characters/);
 	assert.equal(check([{ ...finding("high"), pitfall: "no-half-fix" }]), undefined);
@@ -2332,7 +2503,7 @@ test("what only looks like one of these is not stopped", () => {
 
 test("every agent of the ticket tools is stopped, the session of the user is not", async (context) => {
 	const push = { toolName: "bash", input: { command: "git push" } };
-	for (const role of ["build", "review", "refine", "plan", "keep", "research"])
+	for (const role of ["build", "review", "refine", "check", "plan", "keep", "research"])
 		assert.ok((await callsOfRole(context, { TICKET: "1", TICKET_ROLE: role }, push)).includes(insteadOfPush), role);
 	assert.ok(!(await callsOfRole(context, {}, push)).includes(insteadOfPush));
 });
@@ -2572,8 +2743,8 @@ test("each step has its own comment, with what it tells and the session", () => 
 		[builtStep("The list scrolls.", by), "Built", [/The list scrolls\./]],
 		[testFailed(["it_scrolls"], by), "Test failed", [/`it_scrolls`/, /goes back to the builder/]],
 		[reviewedGood("It does what is asked.", by), "Reviewed, good", [/It does what is asked\./]],
-		[sentBack(2, "The list jumps.", by), "Reviewed, sent back", [/Round 2\./, /The list jumps\./]],
-		[anotherBuilder("Two reviews in a row were not good.", "Heavy", "some/model", by), "Another builder", [/Two reviews/, /as Heavy/]],
+		[sentBack("The list jumps.", by), "Reviewed, sent back", [/The list jumps\./]],
+		[anotherBuilder("CI was red 3 times in a row.", "Heavy", "some/model", by), "Another builder", [/red 3 times/, /as Heavy/]],
 		[stoppedAt("the push was refused", "Say what has to change.", by), "Stopped", [/push was refused/, /Say what has to change/]],
 		[goesOn("Try it again.", by), "Goes on", [/Try it again\./]],
 		[inDev(by), "In dev", [/a pull request that you merge/]],
@@ -2631,12 +2802,12 @@ describe("the columns of the board while the chain runs", { concurrency: true },
 		assert.deepEqual(board.movesOf(1), [...red, ...sentBack, "Building", "Checking", "Review"]);
 	});
 
-	test("a ticket that goes back once and stops after that has all its steps under it, in order", async (context) => {
-		const board = await playBoard(newFolder(context), [played(1)], { 1: "Approved" }, STATUSES, { "review-1": ["high", "stops", "stops"] });
+	test("a ticket that goes back once has all its steps under it, in order", async (context) => {
+		const board = await playBoard(newFolder(context), [played(1)], { 1: "Approved" }, STATUSES, { "review-1": ["high"] });
 		await board.run();
 		const comments = board.commentsOf(1);
-		assert.deepEqual(comments.map((body) => body.split("\n")[0]), ["**Started**", "**Built**", "**Reviewed, sent back**", "**Built**", "**Went on by itself**", "**Stopped**"]);
-		assert.match(comments[2], /Round 1\./);
+		assert.deepEqual([...comments.matchAll(/^\*\*(.+)\*\*$/gm)].map(([, name]) => name), ["Started", "Built", "Reviewed, sent back", "Built", "In dev"]);
+		assert.match(comments, /\*\*Reviewed, sent back\*\*\n\nRead\./);
 	});
 
 	test("a ticket that stops stays in Stopped, and goes on when the user drags it to Approved", async (context) => {
@@ -2685,6 +2856,10 @@ describe("the columns of the board while the chain runs", { concurrency: true },
 		const board = await playBoard(newFolder(context), [played(1)], { 1: "Approved" }, names, { "build-1": ["asks"] });
 		assert.match(await board.run(), /#1 is not moved: The board has no column Stopped\./);
 		assert.equal(board.columnOf(1), "Building");
+		// It waits for the user, so it is not started again.
+		await seeTwice(board);
+		assert.deepEqual(board.told().slice(1).map((text) => text.split(",")[0]), ["#1 stands still: answer"]);
+		assert.deepEqual([board.sessionsOf("build"), triedLines(board)], [["1-build"], []]);
 		board.drag(1, "Approved");
 		await board.run();
 		assert.equal(board.columnOf(1), "Checking");
@@ -2781,8 +2956,29 @@ test("a line that only names what follows is not the sentence", () => {
 	assert.equal(firstSentence("### The list\n\n1. It is 2.5 times as fast. More."), "It is 2.5 times as fast.");
 });
 
+type PlayedBoard = Awaited<ReturnType<typeof playBoard>>;
+
+async function seeTwice(board: PlayedBoard): Promise<void> {
+	await board.look();
+	// Instead of waiting for the second look.
+	const seen: Record<string, { first: number }> = JSON.parse(board.logged("standstills.json"));
+	for (const one of Object.values(seen)) one.first -= MINUTE;
+	board.log("standstills.json", JSON.stringify(seen));
+	await board.look();
+}
+
+/** What a script did by itself, in the progress log. */
+const triedLines = (board: PlayedBoard) => board.logged("progress.jsonl").split("\n").filter(Boolean).map((line) => JSON.parse(line)).map(({ ticket, words }) => `#${ticket} ${words}`);
+
+/** Makes what runs for a ticket older, instead of waiting for it. */
+function makeOlder(board: PlayedBoard, file: string, minutes: number): void {
+	const all = JSON.parse(board.logged(file));
+	const of = all.running ?? all;
+	of.since -= minutes * MINUTE;
+	board.log(file, JSON.stringify(all));
+}
+
 describe("the whole way from approved to main", { concurrency: true }, () => {
-	type PlayedBoard = Awaited<ReturnType<typeof playBoard>>;
 	const on = (board: PlayedBoard, branch: string, file: string) => board.git("show", `origin/${branch}:${file}`);
 	/** Which tickets the pull requests to main have, the first one first. */
 	const ticketsToMain = (board: PlayedBoard) => board.pullRequests().reverse().map(({ body }) => [...section(body, "Tickets")!.matchAll(/^- #(\d+): /gm)].map(([, number]) => Number(number)));
@@ -2822,6 +3018,14 @@ describe("the whole way from approved to main", { concurrency: true }, () => {
 		assert.deepEqual([board.reviews(1), board.reviews(2)], [1, 1]);
 	});
 
+	test("a ticket with something serious goes back once, and is in dev with one review and the text of both", async (context) => {
+		const board = await playBoard(newFolder(context), [played(1)], { 1: "Approved" }, STATUSES, { "review-1": ["high"] });
+		await board.run();
+		await board.toMain();
+		assert.deepEqual([board.reviews(1), await board.builds(1), board.columnOf(1)], [1, 2, "Review"]);
+		assert.match(board.pullRequests()[0].body, /## What works now\n\nIt works\.\n\nBuilt 1-build\./);
+	});
+
 	test("two tickets that collide, in the files of the ticket tools, both get in", async (context) => {
 		const script = { "build-1": ["tools"], "build-2": ["tools"] };
 		const board = await playBoard(newFolder(context), [played(1), played(2)], { 1: "Approved", 2: "Approved" }, STATUSES, script);
@@ -2846,6 +3050,7 @@ describe("the whole way from approved to main", { concurrency: true }, () => {
 		await board.toMain();
 		assert.deepEqual(board.pullRequests(), []);
 		await board.run();
+		await board.toMain();
 		await board.toMain();
 		const [opened] = board.pullRequests();
 		const commit = await board.commitOf("to-main");
@@ -2887,6 +3092,144 @@ describe("the whole way from approved to main", { concurrency: true }, () => {
 		await board.toMain();
 		assert.deepEqual(ticketsToMain(board), [[1], [1, 2]]);
 		assert.deepEqual(board.closed(), []);
+	});
+
+	/** One ticket is in the open pull request. */
+	async function withOpenPullRequest(context: TestContext, script: Record<string, string[]> = {}, issues = [played(1)]) {
+		const board = await playBoard(newFolder(context), issues, { 1: "Approved", 2: "Ideas" }, STATUSES, script);
+		await board.run();
+		await board.toMain();
+		return board;
+	}
+	test("the pull request is told once, when its last check is done, and a neutral check is good", async (context) => {
+		const board = await withOpenPullRequest(context);
+		for (const checks of ["none", "devenv test: pending, lint: pass", "devenv test: pending, lint: fail"]) {
+			board.checks(checks);
+			await board.toMain();
+			await seeTwice(board);
+			assert.deepEqual(board.told(), [], checks);
+		}
+		assert.match(board.writtenLines().at(-1)!, /^1: CI tests it since/);
+		board.checks("devenv test: pass, lint: skipping");
+		await board.toMain();
+		await board.toMain();
+		// No window takes the message here, so the monitor sees that the user did not hear it.
+		await seeTwice(board);
+		assert.deepEqual(board.told().map((text) => text.split("\n")[0]), ["Ready to review: To main: Work 1", "#1 stands still: merge, 1 minutes, and the user was not told."]);
+		assert.equal(board.writtenLines().at(-1), "1: You: merge its pull request");
+		assert.equal(board.reruns(), 0);
+	});
+
+	test("a check that fails once is run again, and when it then passes the pull request is ready", async (context) => {
+		const board = await withOpenPullRequest(context);
+		board.checks("devenv test: fail, lint: pass", "devenv test: pass, lint: pass");
+		await board.toMain();
+		assert.deepEqual([board.told(), board.reruns()], [[], 1]);
+		await board.toMain();
+		assert.deepEqual([board.told().map(isReady), board.reruns()], [[true], 1]);
+		assert.equal(JSON.parse(board.logged("signal")).link, "https://example.com/pull/to-main");
+	});
+
+	test("a check that fails twice is told once with its name, and not as ready", async (context) => {
+		const board = await withOpenPullRequest(context);
+		board.checks("devenv test: fail, lint: pass", "devenv test: fail, lint: pass");
+		for (const _look of [1, 2, 3]) await board.toMain();
+		assert.equal(JSON.parse(board.logged("signal")).link, undefined);
+		assert.deepEqual(board.told(), ['The pull request to main can not be merged: "devenv test" failed, also when it was run again.\nhttps://example.com/pull/to-main']);
+		assert.equal(board.reruns(), 1);
+	});
+
+	test("checks of the pull request that never end are stopped and run again once, also when they were run again before", async (context) => {
+		const board = await withOpenPullRequest(context);
+		board.checks("devenv test: fail", "devenv test: pending", "devenv test: cancel", "devenv test: pending");
+		await board.toMain();
+		await board.toMain();
+		makeOlder(board, "to-main.json", 31);
+		await board.look();
+		await board.look();
+		assert.deepEqual([board.cancels(), board.told()], [1, []]);
+		assert.deepEqual(triedLines(board), ["#1 CI of the pull request to `main` took longer than its 30 minutes, and was stopped and started again."]);
+		await board.toMain();
+		await board.toMain();
+		assert.equal(board.reruns(), 2);
+		makeOlder(board, "to-main.json", 31);
+		await board.look();
+		await board.look();
+		assert.equal(board.cancels(), 1);
+		assert.deepEqual(board.told().map((text) => text.split("\n")[0]), ["#1 stands still: CI, 31 minutes, longer than its 30. It was tried again."]);
+	});
+
+	test("a pull request that collides is not told, a builder brings main into dev, and then the same one is ready", async (context) => {
+		const board = await withOpenPullRequest(context);
+		await board.changeMain("work-1", "from main\n");
+		await board.toMain();
+		await board.toMain();
+		await seeTwice(board);
+		// No window started the builder, so the look does, and nobody hears that.
+		assert.deepEqual([board.told(), triedLines(board).at(-1)], [[], "#1 Nothing ran for it. This step was started again: build."]);
+		assert.equal(board.writtenLines().at(-1), "1: Waits for a free builder");
+
+		await board.run();
+		assert.deepEqual([await board.builds(1), board.reviews(1)], [2, 1]);
+		const before = board.told().length;
+		await board.toMain();
+		assert.equal(board.told().length, before);
+		await board.toMain();
+		assert.deepEqual(board.told().slice(before).map(isReady), [true]);
+		assert.deepEqual(board.pullRequests().map(({ state }) => state), ["OPEN"]);
+		assert.ok(board.tested().includes(await board.commitOf("to-main")));
+		assert.match(section(board.pullRequests()[0].body, "What works now")!, /^It works\./);
+
+		await board.merge();
+		await board.toMain();
+		assert.match(await on(board, "main", "work-1"), /from main/);
+		assert.match(await on(board, "main", "work-1"), /more/);
+		assert.equal(board.columnOf(1), "Done");
+	});
+
+	test("a message that it is ready is gone from the queue when the pull request collides after that", async (context) => {
+		const board = await withOpenPullRequest(context);
+		await board.toMain();
+		board.log("queue.json", JSON.stringify(queueWith(["test", board.told()[0], 0, [1]], ["approve", "read", 0, [2]])));
+		await board.toMain();
+		const waiting = () => JSON.parse(board.logged("queue.json")).items.map(({ kind }: { kind: string }) => kind);
+		assert.deepEqual(waiting(), ["test", "approve"]);
+		await board.changeMain("work-1", "from main\n");
+		await board.toMain();
+		assert.deepEqual(waiting(), ["approve"]);
+	});
+
+	test("a builder that stops while it brings main in goes on with that, and the text of its ticket stays", async (context) => {
+		const board = await withOpenPullRequest(context, { "build-1": ["works", "asks"] }, [played(1, { difficulty: "Simple" }), played(2, { waitsFor: [1] })]);
+		await board.changeMain("work-1", "from main\n");
+		await board.toMain();
+		board.drag(2, "Approved");
+		await board.run();
+		await board.toMain();
+		// What waits for it goes on, it is in dev already.
+		assert.deepEqual([1, 2].map(board.columnOf), ["Stopped", "Checking"]);
+		board.drag(1, "Approved");
+		await board.run();
+		await board.toMain();
+		await board.toMain();
+		assert.equal(board.columnOf(1), "Review");
+		assert.equal(section(board.pullRequests()[0].body, "What works now"), "Built 1-build.\n\nIt works.");
+		assert.equal(board.told().filter(isReady).length, 1);
+	});
+
+	test("the pull request goes to the commit that solves the collision, not to what came in dev after it", async (context) => {
+		const board = await withOpenPullRequest(context, {}, [played(1), played(2)]);
+		await board.changeMain("work-1", "from main\n");
+		await board.toMain();
+		await board.run();
+		const solved = await board.commitOf("dev");
+		board.drag(2, "Approved");
+		await board.run();
+		await board.toMain();
+		assert.equal(await board.commitOf("to-main"), solved);
+		assert.notEqual(await board.commitOf("dev"), solved);
+		assert.deepEqual(ticketsToMain(board), [[1]]);
+		assert.deepEqual([1, 2].map(board.columnOf), ["Review", "Checking"]);
 	});
 
 	test("what GitHub refuses after a merge is done at the next look", async (context) => {
@@ -2956,13 +3299,26 @@ test("a step within its time is not told", () => {
 	// With the second look, the CI wait is exactly at its 30 minutes, and the build within its 45.
 	assert.deepEqual(at(104), []);
 	assert.deepEqual(at(106), ["1 build over time", "2 CI over time"]);
+	// The script that started an agent stops it the first time.
+	const withAgent = (triedAgain?: Running["step"][]) => told(factsOf([standing(1, "Building")], {}, { 1: { running: runs("build", 50), agent: 1, triedAgain } }));
+	assert.deepEqual(withAgent(), []);
+	assert.deepEqual(withAgent(["review"]), []);
+	assert.deepEqual(withAgent(["build"]), ["1 build over time"]);
 });
 
 test("a refiner over its time, and a Next that nobody refines, are told", () => {
 	const next = [standing(4, "Next")];
-	assert.deepEqual(told(factsOf(next, { refiningSince: 50 * MINUTE })), ["4 refine over time"]);
+	const withRefiner = (refiner?: Facts["refiner"]) => told(factsOf(next, { refiningSince: 50 * MINUTE, refiner }));
+	assert.deepEqual([withRefiner(), withRefiner({ triedAgain: false }), withRefiner({ triedAgain: true })], [["4 refine over time"], [], ["4 refine over time"]]);
 	assert.deepEqual(told(factsOf(next)), ["4 refine nothing runs"]);
 	assert.deepEqual(told(factsOf(next, { queue: { ...queueWith(), addedAt: 90 * MINUTE } })), []);
+});
+
+test("of what nobody refines only the tickets that were not tried yet are tried again", () => {
+	const facts = factsOf([standing(4, "Next"), standing(5, "Next")], {}, { 4: { triedAgain: ["refine"] } });
+	const { tell } = lookTwice(facts);
+	assert.deepEqual(tell.map(({ tickets, triedAgain }) => [tickets, triedAgain]), [[[5], false], [[4], true]]);
+	assert.equal(standstillText(tell[1], facts, { name: "refine.log", lines: "x" }).split("\n")[0], "#4 stands still: refine, 0 minutes, and nothing runs for it. It was tried again.");
 });
 
 test("what waits for the user is told when the user was not", () => {
@@ -2973,6 +3329,14 @@ test("what waits for the user is told when the user was not", () => {
 	assert.deepEqual(told(factsOf(tickets, { queue, said })), []);
 	// It stopped again after what the user heard.
 	assert.deepEqual(told(factsOf(tickets, { queue, said, writtenAt: (number) => (number === 3 ? 60 * MINUTE : 0) })), ["3 answer not told"]);
+});
+
+test("a pull request with running checks is told after the longest time of CI, and one that collides is not", () => {
+	const tickets = [standing(1, "Review", { built: true }), standing(2, "Review", { built: true })];
+	const pullRequest = (state: "checks" | "collides", minute: number) => told(factsOf(tickets, { pullRequest: { state, since: minute * MINUTE } }));
+	assert.deepEqual(pullRequest("checks", 71), []);
+	assert.deepEqual(pullRequest("checks", 69), ["1,2 CI over time"]);
+	assert.deepEqual(pullRequest("collides", 10), []);
 });
 
 test("the same standstill is told once, also after a restart", (context) => {
@@ -2999,12 +3363,7 @@ test("the reason of a wait does not make the monitor say that the user was not t
 	board.log("queue.log", JSON.stringify({ at: new Date(Date.now() - 10 * MINUTE).toISOString(), kind: "approve", tickets: [1, 2] }));
 	const reason = JSON.stringify(waits(1, "both change `rules.ts`", "`plan-1`"));
 	await board.ask(`addReason(2, ${reason}, "waits for #1")`);
-	await board.look();
-	// Instead of waiting for the second look.
-	const seen: Record<string, { first: number }> = JSON.parse(board.logged("standstills.json"));
-	for (const one of Object.values(seen)) one.first -= MINUTE;
-	board.log("standstills.json", JSON.stringify(seen));
-	await board.look();
+	await seeTwice(board);
 	// #3 was never told, so the monitor does look.
 	assert.deepEqual(board.told().map((text) => text.split("\n")[0].split(":")[0]), ["#3 stands still"]);
 });
@@ -3029,4 +3388,206 @@ test("the standstill of a ticket that waits for a test that never ends is told o
 	assert.deepEqual(board.told().filter((text) => text.includes("stands still")), [
 		"#1 stands still: CI, 31 minutes, longer than its 30.\nThe last lines of chain.log:\nthe last thing that the chain said",
 	]);
+});
+
+describe("what stands still is tried again once", { concurrency: true }, () => {
+	test("a builder that lost its script goes on in its own session with its work, and only the second time is told", async (context) => {
+		const board = await playBoard(newFolder(context), [played(1)], { 1: "Approved" }, STATUSES, { hangs: ["build"] });
+		await (await board.runUntil(board.hangs))("SIGKILL");
+		const left = board.agentOf(1);
+		context.after(() => isAlive(left) && process.kill(left));
+		assert.ok(isAlive(left));
+		await seeTwice(board);
+		// Two windows of pi.
+		await Promise.all([board.look(), board.look()]);
+		await board.run();
+		assert.deepEqual([board.told(), board.together()], [[], ""]);
+		assert.deepEqual(triedLines(board), ["#1 Nothing ran for it. This step was started again: build."]);
+		assert.deepEqual(board.sessionsOf("build"), ["1-build", "1-build"]);
+		assert.equal(await board.builds(1), 2);
+		assert.equal((await board.onOrigin("dev"))[0], "Ticket 1: into dev");
+	});
+
+	test("the second time that nothing runs for the same step is told once, also in a new process", async (context) => {
+		const board = await playBoard(newFolder(context), [played(1)], { 1: "Building" }, STATUSES);
+		// The process of it is gone.
+		board.log("1.json", JSON.stringify({ running: { step: "build", since: Date.now() - 5 * MINUTE, pid: 2 ** 30 }, triedAgain: ["build"] }));
+		for (const _look of [1, 2]) await seeTwice(board);
+		assert.deepEqual(board.told().map((text) => text.split("\n")[0]), ["#1 stands still: build, 5 minutes, and nothing runs for it. It was tried again."]);
+		assert.deepEqual([board.columnOf(1), triedLines(board)], ["Building", []]);
+	});
+
+	test("an agent over its longest time is stopped, and goes on in its own session", async (context) => {
+		const board = await playBoard(newFolder(context), [played(1)], { 1: "Approved" }, STATUSES, { hangs: ["review"] });
+		board.shorten("review");
+		await board.run();
+		assert.deepEqual([board.told(), board.together()], [[], ""]);
+		assert.deepEqual(triedLines(board), ["#1 The reviewer took longer than its 0.05 minutes, and was stopped and started again."]);
+		const [first, second, ...more] = board.sessionsOf("review");
+		assert.deepEqual([second, more], [first, []]);
+		assert.deepEqual(JSON.parse(board.logged("1.json")).triedAgain, ["review"]);
+		assert.equal((await board.onOrigin("dev"))[0], "Ticket 1: into dev");
+	});
+
+	test("a run of CI over its longest time is stopped and started again once", async (context) => {
+		const board = await playBoard(newFolder(context), [played(1)], { 1: "Approved" }, STATUSES, { "ci-1": ["hangs"] });
+		const atCi = () => JSON.parse(board.logged("1.json") || "{}").running?.step === "CI";
+		const stop = await board.runUntil(atCi);
+		makeOlder(board, "1.json", 31);
+		await board.look();
+		await board.look();
+		await stop();
+		assert.deepEqual([board.cancels(), board.told()], [1, []]);
+		assert.deepEqual(triedLines(board), ["#1 CI took longer than its 30 minutes, and was stopped and started again."]);
+		// The time counts again from when the run starts again. Each chain looks at its start, instead of waiting a minute.
+		makeOlder(board, "1.json", 31);
+		await (await board.runUntil(() => board.reruns() === 1 && Date.now() - JSON.parse(board.logged("1.json")).running.since < MINUTE))();
+		await board.run();
+		assert.equal((await board.onOrigin("dev"))[0], "Ticket 1: into dev");
+	});
+
+	test("what nobody refines gets a round, and a refiner over its longest time goes on in its own session", async (context) => {
+		const board = await playBoard(newFolder(context), [played(4)], { 4: "Next" }, STATUSES, { hangs: ["refine"] });
+		board.shorten("refine");
+		await seeTwice(board);
+		await board.waitFor(() => board.told().length > 0);
+		assert.deepEqual(board.told().map((text) => text.split("\n")[0]), ["Ready to read in Refined:"]);
+		assert.deepEqual(triedLines(board), ["#4 Nothing ran for it. This step was started again: refine.", "#4 The refiner took longer than its 0.05 minutes, and was stopped and started again."]);
+		const [first, second, ...more] = board.sessionsOf("refine");
+		assert.deepEqual([second, more, board.sessionsOf("plan").length], [first, [], 1]);
+	});
+
+	test("the checker gets its ticket back from the same refiner once, and a checker that stops is told", async (context) => {
+		const board = await playBoard(newFolder(context), [played(4), played(5)], { 4: "Next", 5: "Next" }, STATUSES, { "check-4": ["Which key?", "Still which key?"] });
+		await seeTwice(board);
+		await board.waitFor(() => board.told().length > 0);
+		const [refiner, checker] = ["refine", "check"].map((role) => board.sessionsOf(role));
+		assert.deepEqual([refiner, checker].map((sessions) => [sessions.length, new Set(sessions).size]), [[2, 1], [2, 1]]);
+		assert.match(board.repair(), /#4:\n- Which key\?/);
+		assert.match(board.commentsOf(4), /^\*\*checker\*\*\n\nStill open after the check:\n\n- Still which key\?$/m);
+		assert.doesNotMatch(board.commentsOf(5), /checker/);
+		assert.deepEqual(board.told().map((text) => text.split("\n")[0]), ["Ready to read in Refined:"]);
+
+		const stops = await playBoard(newFolder(context), [played(4), played(5)], { 4: "Next", 5: "Next" }, STATUSES, { "check-5": ["stops"] });
+		// An earlier round found nothing in it.
+		stops.log("5.json", JSON.stringify({ points: [] }));
+		await seeTwice(stops);
+		await stops.waitFor(() => stops.told().length > 1);
+		assert.match(stops.told()[0], /^Not checked: #5\. The checker stopped: env stopped with 1, see check-\d+-1\.log\.$/);
+		assert.match(stops.told()[1], /^Ready to read in Refined:/);
+	});
+});
+
+const onBoard = (number: number, status: string, other: Partial<CardTicket> = {}): CardTicket => ({ ...standing(number, status), body: "", card: `card ${number}`, ...other });
+
+const lineFacts = (tickets: CardTicket[], other: Partial<Facts> = {}, progress: Record<number, Progressed> = {}): LineFacts => ({ ...factsOf(tickets, other, progress), tickets });
+
+const linesOnBoard = (facts: LineFacts) => facts.tickets.map((ticket) => boardLine(facts, ticket));
+
+const at = (minute: number) => new Date(minute * MINUTE).toTimeString().slice(0, 5);
+
+test("a ticket that is worked on, one that waits and one that needs the user each get their own line", () => {
+	const tickets = [onBoard(1, "Building"), onBoard(2, "Approved", { blockers: [1] }), onBoard(3, "Refined"), onBoard(4, "Checking"), onBoard(5, "Checking"), onBoard(6, "Next"), onBoard(7, "Next")];
+	const progress = { 1: { running: runs("build", 60) }, 4: { running: runs("CI", 70), ci: {} }, 5: { running: runs("review", 80) } };
+	const queue = { ...queueWith(), given: [6] };
+	assert.deepEqual(linesOnBoard(lineFacts(tickets, { queue, refiningSince: 90 * MINUTE }, progress)), [
+		`Builder works on it since ${at(60)}`,
+		`Waits for #1: Builder works on it since ${at(60)}`,
+		"You: approve it",
+		`CI tests it since ${at(70)}`,
+		`Reviewer works on it since ${at(80)}`,
+		`Refiner works on it since ${at(90)}`,
+		"Waits for the next round of the refiner",
+	]);
+});
+
+test("each thing that the user has to do starts with You", () => {
+	const tickets = [onBoard(1, "Stopped"), onBoard(2, "Stopped"), onBoard(3, "Review", { built: true }), onBoard(4, "Refined", { body: "**Question for you:** which?" }), onBoard(5, "Approved", { difficulty: undefined })];
+	assert.deepEqual(linesOnBoard(lineFacts(tickets, {}, { 1: { question: "Which?" } })), [
+		"You: answer its question",
+		"You: say in the chat how it goes on",
+		"You: merge its pull request",
+		"You: answer its question",
+		"You: it is not built, it has no difficulty, set it with ticket_difficulty",
+	]);
+});
+
+test("a ticket that waits for a ticket that waits for the user names that last one and its reason", () => {
+	const tickets = [onBoard(1, "Approved", { blockers: [2] }), onBoard(2, "Building", { blockers: [3] }), onBoard(3, "Stopped")];
+	const progress = { 3: { question: "Which?" } };
+	assert.equal(linesOnBoard(lineFacts(tickets, {}, progress))[0], "Waits for #3: You: answer its question");
+	// Of two chains the one that the user can do something about.
+	const two = [onBoard(1, "Approved", { blockers: [4, 2] }), onBoard(4, "Building"), onBoard(2, "Backlog")];
+	assert.equal(linesOnBoard(lineFacts(two, {}, { 4: { running: runs("build", 60) } }))[0], "Waits for #2: You: move it to Next");
+});
+
+test("a feature, what waits for it and what is in dev name what holds them", () => {
+	const tickets = [
+		onBoard(10, "Building", { isFeature: true }),
+		onBoard(1, "Refined", { feature: 10 }),
+		onBoard(2, "Approved", { blockers: [10] }),
+		onBoard(3, "Checking", { built: true }),
+		onBoard(4, "Approved", { blockers: [3] }),
+	];
+	assert.deepEqual(linesOnBoard(lineFacts(tickets)), [
+		"Waits for #1: You: approve it",
+		"You: approve it",
+		"Waits for #1: You: approve it",
+		"In dev, waits for its pull request to main",
+		"Waits for a free builder",
+	]);
+	assert.equal(linesOnBoard(lineFacts([...tickets, onBoard(5, "Review", { built: true })]))[3], "Waits for #5: You: merge its pull request");
+});
+
+test("a feature with everything in dev names the pull request that the user has to merge", () => {
+	const feature = onBoard(10, "Building", { isFeature: true });
+	const inDev = onBoard(1, "Checking", { feature: 10, built: true });
+	const lineOfFeature = (...tickets: CardTicket[]) => linesOnBoard(lineFacts([feature, ...tickets]))[0];
+	assert.equal(lineOfFeature(inDev), "In dev, waits for its pull request to main");
+	assert.equal(lineOfFeature({ ...inDev, status: "Review" }), "Waits for #1: You: merge its pull request");
+	assert.equal(lineOfFeature(inDev, onBoard(3, "Review", { built: true })), "Waits for #3: You: merge its pull request");
+});
+
+test("a pull request that can not be merged yet does not ask the user to merge it", () => {
+	const inReview = onBoard(1, "Review", { built: true });
+	const solver = onBoard(2, "Building", { built: true, bringsMain: true });
+	const lines = (pullRequest: Facts["pullRequest"], ...tickets: CardTicket[]) => linesOnBoard(lineFacts(tickets, { pullRequest }, { 2: { running: runs("build", 90) } }));
+	assert.deepEqual(lines({ state: "checks", since: 80 * MINUTE }, inReview), [`CI tests it since ${at(80)}`]);
+	assert.deepEqual(lines({ state: "failed", since: 80 * MINUTE }, inReview), ["You: say in the chat how it goes on"]);
+	assert.deepEqual(lines({ state: "ready", since: 80 * MINUTE }, inReview), ["You: merge its pull request"]);
+	assert.deepEqual(lines({ state: "collides", since: 80 * MINUTE }, inReview, solver), [`Waits for #2: Builder works on it since ${at(90)}`, `Builder works on it since ${at(90)}`]);
+});
+
+test("the answer from before a check was run again is not the second time that it failed", () => {
+	const failed = (job: number): Check => ({ name: "test", bucket: "fail", link: `https://github.com/a/b/actions/runs/7/job/${job}` });
+	assert.deepEqual(answerOfChecks([failed(1)], {}), { state: "run again", checks: [failed(1)] });
+	assert.deepEqual(runsOf([failed(1), failed(2)]), [7]);
+	const runAgain = { test: failed(1).link };
+	assert.deepEqual(answerOfChecks([failed(1)], runAgain), { state: "checks" });
+	assert.deepEqual(answerOfChecks([failed(2)], runAgain), { state: "failed", failed: ["test"] });
+	// Another check that fails now also gets its second time.
+	assert.deepEqual(answerOfChecks([{ ...failed(3), name: "lint", bucket: "cancel" }], runAgain), { state: "run again", checks: [{ ...failed(3), name: "lint", bucket: "cancel" }] });
+});
+
+test("two tickets that wait for each other still get a line", () => {
+	const tickets = [onBoard(1, "Approved", { blockers: [2] }), onBoard(2, "Approved", { blockers: [1] })];
+	assert.equal(linesOnBoard(lineFacts(tickets))[0], "Waits for #2: Waits for a free builder");
+});
+
+test("only a line that changed is written, and what went to Backlog loses its line", () => {
+	const tickets = [onBoard(1, "Refined", { line: "You: approve it" }), onBoard(2, "Refined"), onBoard(3, "Backlog", { line: "You: approve it" }), onBoard(4, "Ideas"), onBoard(5, "Refined", { card: undefined })];
+	assert.deepEqual(changedLines(lineFacts(tickets)), [{ card: "card 2", line: "You: approve it" }, { card: "card 3", line: "" }]);
+});
+
+test("a look writes the lines on the board, and the next one not again", { concurrency: false }, async (context) => {
+	const issues = [played(1), { ...played(2), waitsFor: [1] }];
+	const board = await playBoard(newFolder(context), issues, { 1: "Refined", 2: "Approved" }, STATUSES);
+	await board.look();
+	await board.look();
+	assert.deepEqual(board.writtenLines(), ["1: You: approve it", "2: Waits for #1: You: approve it"]);
+	board.drag(1, "Backlog");
+	await board.look();
+	assert.deepEqual(board.writtenLines().slice(2), ["1: ", "2: Waits for #1: You: move it to Next"]);
+	await board.ask("closeAsDone(2)");
+	assert.deepEqual(board.writtenLines().slice(4), ["2:"]);
 });

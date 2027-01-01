@@ -22,6 +22,7 @@ A question that only the user can answer goes to Refined with the ticket, becaus
 - [ ] The result is one sentence, and it says the result, not the steps.
 - [ ] Every line of Expected is yes or no, and can be tested.
 - [ ] No line of Expected goes against "Do" or against another line.
+- [ ] Every part in "Changes" says what else uses it, looked up, or that nothing else does. What has to keep working there is in "Expected".
 - [ ] A bug has steps, what happens and what should happen.
 - [ ] What had to be found out is answered in the text. The only open questions are marked ones for the user, and you told the user about them.
 - [ ] The words of the user are in it, and none of your choices pose as theirs.
