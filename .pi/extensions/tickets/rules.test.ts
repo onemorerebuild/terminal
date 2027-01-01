@@ -1876,13 +1876,61 @@ test("a bug that an agent found for the same test gets the next time", async () 
 	assert.equal(open.length, 1);
 });
 
-test("each reason that a builder can solve goes back once with that reason, the second time it stops", async (context) => {
-	const { repo, git } = await repository(context);
-	const start = await git(repo, "rev-parse", "HEAD");
+async function canSign(repo: string, git: (tree: string, ...args: string[]) => Promise<string>) {
 	const key = path.join(repo, ".git", "key");
 	await command("ssh-keygen", ["-q", "-t", "ed25519", "-N", "", "-f", key]);
 	fs.writeFileSync(`${key}.signers`, `test@example.com ${fs.readFileSync(`${key}.pub`, "utf8")}`);
 	for (const [name, value] of [["gpg.format", "ssh"], ["user.signingkey", key], ["gpg.ssh.allowedSignersFile", `${key}.signers`]]) await git(repo, "config", name, value);
+}
+
+/** A ticket of a feature that takes in main, where GitHub made an unsigned merge commit since the feature started. */
+async function withMainMergedIn(context: TestContext) {
+	const { repo, git } = await repository(context);
+	await canSign(repo, git);
+	const commits = async (message: string, file: string, text: string, ...options: string[]) => {
+		fs.writeFileSync(path.join(repo, file), text);
+		await git(repo, "add", file);
+		await git(repo, "commit", "-q", "-m", message, ...options);
+	};
+	const start = await startOfTicket(repo, inFeature);
+	await git(repo, "checkout", "-q", "-b", "other");
+	await commits("Ticket 2: other", "other", "2", "-S");
+	await git(repo, "checkout", "-q", "main");
+	await git(repo, "merge", "-q", "--no-ff", "-m", "Merge pull request #3", "other");
+	await git(repo, "update-ref", "refs/remotes/origin/main", "HEAD");
+	await git(repo, "checkout", "-q", "-b", "ticket", start);
+	await commits("Ticket 1: it works", "own", "1", "-S");
+	await git(repo, "merge", "-q", "--no-ff", "-S", "-m", "Merge main", "origin/main");
+	const wrong = () => wrongWork(repo, start, "test@example.com");
+	return { repo, git, commits, wrong };
+}
+
+test("a ticket that takes in main is not refused on a merge commit of main", async (context) => {
+	const { wrong } = await withMainMergedIn(context);
+	assert.deepEqual(await wrong(), []);
+});
+
+test("after main is taken in, a wrong commit of the ticket itself is still refused", async (context) => {
+	const { repo, git, commits, wrong } = await withMainMergedIn(context);
+	await commits("Ticket 1: unsigned", "own", "2");
+	await commits("It works", "own", "3", "-S");
+	await commits("Ticket 1: at home", "own", homePath, "-S");
+	await git(repo, "checkout", "-q", "-b", "part", "HEAD~");
+	await commits("Ticket 1: a part", "part", "4", "-S");
+	await git(repo, "checkout", "-q", "ticket");
+	await git(repo, "merge", "-q", "--no-ff", "-m", "Merge the part", "part");
+	const [unsigned, name, home, merge, ...more] = await wrong();
+	assert.match(unsigned, /signature/);
+	assert.match(name, /wrong name/);
+	assert.match(home, /path of a home folder/);
+	assert.match(merge, /signature/);
+	assert.deepEqual(more, []);
+});
+
+test("each reason that a builder can solve goes back once with that reason, the second time it stops", async (context) => {
+	const { repo, git } = await repository(context);
+	const start = await git(repo, "rev-parse", "HEAD");
+	await canSign(repo, git);
 	const commits = async (message: string, text = "new\n", ...options: string[]) => {
 		fs.writeFileSync(path.join(repo, "shared"), text);
 		await git(repo, "commit", "-q", "-a", "-m", message, ...options);
