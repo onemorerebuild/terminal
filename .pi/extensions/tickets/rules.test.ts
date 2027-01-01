@@ -28,6 +28,7 @@ import { noteUnreliable, type Bug } from "./unreliable.ts";
 import { answerOfChecks, type Check, runsOf } from "./pull-request.ts";
 import { boardLine, changedLines, type CardTicket, type LineFacts } from "./board-line.ts";
 import { briefsOf } from "./brief.ts";
+import { approveByYes, type Approving } from "./approve.ts";
 import { standstills, standstillText, toTell, type Facts, type Running, type Seen } from "./standstill.ts";
 
 test("a good text is not refused", () => {
@@ -921,7 +922,7 @@ test("the host does not have bash, edit and write, also not through the codemode
 		assert.ok(!host.active.includes(tool), `the host has ${tool}`);
 		assert.equal((await host.on.get("tool_call")!({ toolName: tool })).block, true);
 	}
-	for (const tool of ["read", "research", "ticket_refine", "ticket_text", "ticket_answer", "ticket_go_on", "ticket_log"]) {
+	for (const tool of ["read", "research", "ticket_refine", "ticket_text", "ticket_answer", "ticket_go_on", "ticket_approve", "ticket_log"]) {
 		assert.ok(host.active.includes(tool), `the host has no ${tool}`);
 		assert.equal(await host.on.get("tool_call")!({ toolName: tool }), undefined);
 	}
@@ -3615,4 +3616,85 @@ test("a look writes the lines on the board, and the next one not again", { concu
 	assert.deepEqual(board.writtenLines().slice(2), ["1: ", "2: Waits for #1: You: move it to Next"]);
 	await board.ask("closeAsDone(2)");
 	assert.deepEqual(board.writtenLines().slice(4), ["2:"]);
+});
+
+/** A script of its own that moves ticket 7 with our tools, with a `gh` that only writes down that it was asked. */
+async function movedByScript(context: TestContext, to: Status, own: NodeJS.ProcessEnv) {
+	const home = fs.mkdtempSync(path.join(os.tmpdir(), "tickets-"));
+	context.after(() => fs.rmSync(home, { recursive: true }));
+	const asked = path.join(home, "asked");
+	fs.writeFileSync(path.join(home, "gh"), `#!/bin/sh\necho "$@" >> '${asked}'\nexit 1\n`, { mode: 0o755 });
+	const { TICKET_ROLE: _role, PI_SESSION_ID: _session, ...env } = process.env;
+	const script = `import { move } from ${JSON.stringify(path.join(import.meta.dirname, "github.ts"))};
+		await move(7, ${JSON.stringify(to)}).catch((error) => process.stdout.write(error.message));`;
+	const said = await new Promise<string>((done, failed) => {
+		const child = spawn("node", ["--input-type=module", "-e", script], { env: { ...env, ...own, HOME: home, PATH: `${home}:${env.PATH}` }, stdio: ["ignore", "pipe", "inherit"] });
+		let out = "";
+		child.stdout.on("data", (data) => (out += data));
+		child.on("close", (code) => (code ? failed(new Error(`the script ended with ${code}`)) : done(out)));
+	});
+	return { said, askedGitHub: fs.existsSync(asked) };
+}
+
+test("no agent moves a ticket to Approved, also not with a script of its own", async (context) => {
+	const agents = [{ TICKET_ROLE: "research" }, { TICKET_ROLE: "build" }, { TICKET_ROLE: "refine" }, { PI_SESSION_ID: "of a plain pi" }];
+	for (const agent of agents) {
+		const { said, askedGitHub } = await movedByScript(context, "Approved", agent);
+		assert.match(said, /Only the user approves/, JSON.stringify(agent));
+		assert.equal(askedGitHub, false, JSON.stringify(agent));
+	}
+});
+
+test("the window of the user still moves to Approved, and an agent to another column", async (context) => {
+	assert.equal((await movedByScript(context, "Approved", {})).askedGitHub, true);
+	assert.equal((await movedByScript(context, "Refined", { TICKET_ROLE: "refine" })).askedGitHub, true);
+});
+
+const briefEntry = (...toApprove: number[]): Entry => ({ type: "custom_message", id: "brief", customType: "tickets", content: "Ticket klaar om te lezen", details: { toApprove } });
+const userEntry = (text: string): Entry => ({ type: "message", id: text, message: { role: "user", content: text } });
+
+/** What is done on the board for a yes. */
+async function saidYes(entries: Entry[], sentence: string, status = "Refined") {
+	const done: string[] = [];
+	const board: Approving = {
+		move: async (number, to) => void done.push(`#${number} to ${to}`),
+		comment: async (number, step) => void done.push(`#${number}: ${commentOf(step)}`),
+	};
+	const refusal = await approveByYes({ number: 7, status }, sentence, entries, "`host-1`", board).then(() => "", (error) => error.message);
+	return { refusal, done };
+}
+
+test("a yes after a brief approves the ticket, with the sentence of the user under it", async () => {
+	const { refusal, done } = await saidYes([briefEntry(7), userEntry("ja, die over tabs is goed")], "die over tabs is goed");
+	assert.equal(refusal, "");
+	assert.equal(done[0], "#7 to Approved");
+	assert.match(done[1], /^#7: \*\*Approved\*\*\n\n.*"die over tabs is goed"/);
+});
+
+test("a yes without a brief about this ticket, or not said by the user, approves nothing", async () => {
+	const ofScript: Entry = { type: "custom_message", id: "news", customType: "tickets", content: "ja" };
+	const cases: [string, Entry[], string, RegExp][] = [
+		["no brief", [userEntry("ja")], "ja", /No brief/],
+		["a brief about another ticket", [briefEntry(8), userEntry("ja")], "ja", /No brief/],
+		["a yes from before the brief", [userEntry("ja"), briefEntry(7)], "ja", /No brief/],
+		["only a script said it", [briefEntry(7), ofScript], "ja", /No brief/],
+		["other words", [briefEntry(7), userEntry("nee, nog niet")], "ja", /not in the last message/],
+		["an older message", [briefEntry(7), userEntry("ja"), userEntry("wacht")], "ja", /not in the last message/],
+		["no sentence", [briefEntry(7), userEntry("ja")], " ", /not in the last message/],
+	];
+	for (const [what, entries, sentence, why] of cases) {
+		const { refusal, done } = await saidYes(entries, sentence);
+		assert.match(refusal, why, what);
+		assert.deepEqual(done, [], what);
+	}
+	const built = await saidYes([briefEntry(7), userEntry("ja")], "ja", "Building");
+	assert.match(built.refusal, /is in Building/);
+	assert.deepEqual(built.done, []);
+});
+
+test("the brief about what to read carries the tickets that a yes can approve, no other brief does", () => {
+	const all = [refined(1), refined(2), refined(3, { status: "Stopped" })];
+	const queue = waitingFor(toRead(1), toRead(2), { kind: "question", text: "asks", tickets: [3] });
+	const briefs = briefsOf(takeForBriefs(queue, all, isStopped, briefMoment()), { tickets: all, questionOf: () => "Which?", words: 60 });
+	assert.deepEqual(briefs.map(({ asked }) => asked), [undefined, { toApprove: [1, 2] }]);
 });

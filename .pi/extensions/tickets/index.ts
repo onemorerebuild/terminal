@@ -10,6 +10,7 @@ import { addFindings, addLine, addProposal, closedQuestions, decisions, giveAtSt
 import { addAgain, changeQueue, finish, isForBrief, listQueue, offer, put, putRefused, questionAnswered, readQueue, rememberLookedAt, settle, startKeeping, startRound, takeFirst, takeForBriefs, withTickets, type Item } from "./queue.ts";
 import { approvedFeatures, commentsText, explain, fill, FOR_LATER, hasQuestion, isAnswered, LABELS, line, list, type News, outsiderNote, pointsText, questionText, PLACES_TO_PROPOSE, proposalText, readNews, refused, STATUSES, toApprove, hasWorkForChain, toRefine, wrongBack, wrongToNext, neededText, wrongClose, wrongFound, wrongKeptText, wrongNew, wrongOrder, wrongParts, wrongPlace, wrongReply, wrongToKeep, wrongText, wrongToPlan, wrongToRewrite, wrongUpdate, wrongWaits, WEIGHTS, findingsText, isSerious, wrongResult, withAnswer, wrongAnswer, wrongReasons, type Wait } from "./rules.ts";
 import { briefsOf } from "./brief.ts";
+import { approveByYes } from "./approve.ts";
 import { readPullRequest } from "./pull-request.ts";
 import { built, goesOn, waits, wrongComment } from "./steps.ts";
 import { readComments, rewrite, takeComments, toRefineFor, toSort } from "./comments.ts";
@@ -438,6 +439,23 @@ function goOnTool(pi: ExtensionAPI): void {
 	});
 }
 
+function approveTool(pi: ExtensionAPI): void {
+	pi.registerTool({
+		name: "ticket_approve",
+		label: "Approve a ticket for the user",
+		description: "Move a ticket in Refined to Approved, only for a yes of the user to a brief that asked about it. sentence is copied exactly from the last message of the user, it is written under the ticket. The user may name the ticket in normal words, by its number or by its title. Only call it when exactly one ticket fits: when more fit, such as a bare yes to a brief with more tickets, ask which one and call nothing.",
+		promptSnippet: "Approve a ticket that the user said yes to",
+		parameters: Type.Object({ number: Type.Integer(), sentence: Type.String() }),
+		async execute(_id, { number, sentence }, _signal, _onUpdate, ctx) {
+			const ticket = await readTicket(number);
+			await checkAccount();
+			const session = `\`${ctx.sessionManager.getSessionId()}\``;
+			await approveByYes(ticket, sentence, entriesOf(ctx), session, { move, comment: addComment });
+			return answer(`#${number} "${ticket.title}" is approved. Tell the user that in one line, with the number, so that they can say no.`);
+		},
+	});
+}
+
 function closeTool(pi: ExtensionAPI): void {
 	pi.registerTool({
 		name: "ticket_close",
@@ -668,9 +686,9 @@ function messages(pi: ExtensionAPI, reloadIfNewer: (ctx: ExtensionContext) => Pr
 		const showBriefs = (tickets: Awaited<ReturnType<typeof openTickets>>, asked: number) => {
 			const facts = { tickets, questionOf: (number: number) => progressOf(number).question, words: briefWords(root) };
 			const moment = { window: process.pid, idle: ctx.isIdle(), isAlive, asked, keeperRuns: isTaken(keepLock), pullRequest: readPullRequest(pullRequestFile) };
-			for (const { text, items, forHost } of briefsOf(changeQueue(queueFile, (queue) => takeForBriefs(queue, tickets, hasProblem, moment)), facts)) {
+			for (const { text, items, forHost, asked: details } of briefsOf(changeQueue(queueFile, (queue) => takeForBriefs(queue, tickets, hasProblem, moment)), facts)) {
 				// Without a turn, so that the host knows it and does not answer.
-				pi.sendMessage({ customType: "tickets", content: text, display: true });
+				pi.sendMessage({ customType: "tickets", content: text, display: true, details });
 				if (forHost) pi.sendMessage({ customType: "tickets", content: forHost, display: false });
 				for (const item of items) logSaid(item, "Shown to the user in a brief.", false);
 			}
@@ -832,6 +850,7 @@ export default function (pi: ExtensionAPI) {
 		openAtStart(pi, "host");
 		refiningTools(pi);
 		goOnTool(pi);
+		approveTool(pi);
 		logTools(pi);
 		const isResearching = researchTool(pi);
 		userCommand(pi);
