@@ -32,7 +32,11 @@ export function oneHigher(root: string, difficulty: string): string {
 /** Sorts what the user writes under a ticket. */
 export const sortModel = (root: string): string => settings(root).sort_model;
 
-export const agentsAtOnce = (root: string): number => settings(root).agents_at_once;
+/** Over this use of the whole computer no new agent starts. */
+export const tooMuch = (root: string): { cpuPercent: number; memoryPercent: number } => {
+	const { too_much_cpu_percent, too_much_memory_percent } = settings(root);
+	return { cpuPercent: too_much_cpu_percent, memoryPercent: too_much_memory_percent };
+};
 
 export const redBeforeNewBuilder = (root: string): number => settings(root).red_before_new_builder;
 
@@ -40,9 +44,6 @@ export const stepProfile = (root: string, step: string): string | undefined => s
 
 /** When a step stands still. */
 export const longestMinutes = (root: string): Record<TimedStep, number> => settings(root).longest_minutes;
-
-/** How long nothing is added to Next before a round of refining starts. */
-export const refineAfterMinutes = (root: string): number => settings(root).refine_after_minutes;
 
 /** How often the new part of a session goes in the progress log. */
 export const logMinutes = (root: string): number => settings(root).log_minutes;

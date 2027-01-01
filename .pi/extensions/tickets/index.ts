@@ -5,10 +5,11 @@ import * as path from "node:path";
 import { StringEnum } from "@earendil-works/pi-ai";
 import { SessionManager, type ExtensionAPI, type ExtensionContext, type ExtensionCommandContext } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
-import { checkAccount, closeAsSame, commentsFile, fetchOrigin, giveEyes, isAlive, isTaken, keepLock, lock, logs, move, newBug, newTicket, nextMilestone, openTickets, placeInColumn, progressLog, progressOf, project, putUnder, queueFile, readTicket, refineLock, root, saidLog, say, putInNext, setDifficulty, setWaits, signal, sortLock, startScript, tell, tidy, trees, waitingTickets, writeTicket, writeBody, writtenSince, moveRefused, addComment, addReason, saveProgress, sessions } from "./github.ts";
+import { checkAccount, closeAsSame, commentsFile, fetchOrigin, giveEyes, isAlive, isTaken, keepLock, lock, logs, move, newBug, newTicket, nextMilestone, openTickets, placeInColumn, progressLog, progressOf, project, putUnder, queueFile, readTicket, root, saidLog, say, putInNext, setDifficulty, setWaits, signal, sortLock, startScript, tell, tidy, trees, waitingTickets, writeTicket, writeBody, writtenSince, moveRefused, addComment, addReason, saveProgress, sessions } from "./github.ts";
 import { addFindings, addLine, addProposal, closedQuestions, decisions, giveAtStart, gitStatus, LINE_KINDS, linesOf, openQuestions, readLog, showLines } from "./progress.ts";
-import { addAgain, changeQueue, finish, listQueue, offer, put, putRefused, questionAnswered, readQueue, rememberLookedAt, settle, startKeeping, startRound, takeFirst, withTickets, type Item } from "./queue.ts";
-import { approvedFeatures, commentsText, explain, fill, FOR_LATER, hasQuestion, isAnswered, LABELS, line, list, type News, outsiderNote, PLACES_TO_PROPOSE, proposalText, readNews, refused, STATUSES, toApprove, hasWorkForChain, toRefine, wrongBack, wrongToNext, neededText, wrongClose, wrongFound, wrongKeptText, wrongNew, wrongOrder, wrongParts, wrongPlace, wrongReply, wrongToKeep, wrongText, wrongToPlan, wrongToRewrite, wrongUpdate, wrongWaits, WEIGHTS, findingsText, isSerious, wrongResult, withAnswer, wrongAnswer } from "./rules.ts";
+import { changeQueue, finish, listQueue, offer, put, putRefused, questionAnswered, readQueue, rememberLookedAt, settle, startKeeping, takeFirst, withTickets, type Item } from "./queue.ts";
+import { addAgain, addToRefiner, refinerOf, startRound } from "./refiners.ts";
+import { approvedFeatures, commentsText, explain, fill, FOR_LATER, hasQuestion, isAnswered, LABELS, line, list, type News, outsiderNote, PLACES_TO_PROPOSE, proposalText, readNews, refused, STATUSES, toApprove, hasWorkForChain, toRefine, wrongBack, wrongToNext, neededText, wrongClose, wrongFound, wrongKeptText, wrongNew, wrongOrder, wrongParts, wrongPlace, wrongReply, wrongToKeep, wrongText, wrongToPlan, wrongToRewrite, wrongUpdate, wrongWaits, WEIGHTS, findingsText, isSerious, wrongResult, withAnswer, wrongAnswer, type Ticket } from "./rules.ts";
 import { built, goesOn, waits, wrongComment } from "./steps.ts";
 import { readComments, rewrite, takeComments, toRefineFor, toSort } from "./comments.ts";
 import { mistakesOf, mistakeText, readPitfalls, wrongLesson } from "./lessons.ts";
@@ -18,7 +19,7 @@ import { stopCommands } from "./commands.ts";
 import { handoverTool, researchTool } from "./research.ts";
 import { reloadWhenNewer } from "./reload.ts";
 import { type Entry, messagesOf, messageWithCall } from "./session-log.ts";
-import { difficultyNames, featureTemplate, keeperLimits, lessonLimits, pullRequestTemplate, queueTimes, refineAfterMinutes, ticketTemplate } from "./templates.ts";
+import { difficultyNames, featureTemplate, keeperLimits, lessonLimits, pullRequestTemplate, queueTimes, ticketTemplate } from "./templates.ts";
 
 const LOOK_AT_BOARD = 60_000;
 
@@ -175,6 +176,22 @@ const isKeeper = () => process.env.TICKET_ROLE === "keep";
 /** They work by themselves, so nobody sees it when they change what is being built. */
 const worksByItself = () => isPlanner() || isRefiner();
 
+/** The process that started this refiner. */
+const ownRefiner = () => Number(process.env.REFINER);
+
+function withOtherRefiners(tickets: Ticket[]): Ticket[] {
+	const queue = readQueue(queueFile);
+	return tickets.map((ticket) => {
+		const refiner = refinerOf(queue, ticket.number, isAlive);
+		return { ...ticket, hasOtherRefiner: !!refiner && refiner.pid !== ownRefiner() };
+	});
+}
+
+/** So that the others see it, and the user hears of it at the end of this round. */
+function workOn(number: number): void {
+	if (isRefiner()) changeQueue(queueFile, (queue) => addToRefiner(queue, ownRefiner(), number));
+}
+
 function readingTools(pi: ExtensionAPI): void {
 	pi.registerTool({
 		name: "ticket_list",
@@ -183,7 +200,7 @@ function readingTools(pi: ExtensionAPI): void {
 		promptSnippet: "One line for each open ticket",
 		parameters: Type.Object({ status: Type.Optional(StringEnum(STATUSES)) }),
 		async execute(_id, { status }) {
-			const tickets = list(await openTickets(), project.agent, status);
+			const tickets = list(isRefiner() ? withOtherRefiners(await openTickets()) : await openTickets(), project.agent, status);
 			return answer(isPlanner() ? `${tickets}\nNext milestone: ${await nextMilestone()}` : tickets);
 		},
 	});
@@ -239,6 +256,7 @@ function refiningTools(pi: ExtensionAPI): void {
 			const template = isFeature ? featureTemplate() : ticketTemplate(type);
 			refuse(wrongParts(template, parts) ?? wrongOrder(number, waits_for, part_of, await openTickets()));
 			await checkAccount();
+			workOn(number);
 			const body = fill(template, parts);
 			await writeTicket(number, body, label, difficulty, waits_for, part_of);
 			passOnQuestion(number, body);
@@ -256,6 +274,7 @@ function refiningTools(pi: ExtensionAPI): void {
 			const { type, isFeature, status, body } = await readTicket(number);
 			refuse(wrongToRewrite(number, status) ?? wrongText(isFeature ? featureTemplate() : ticketTemplate(type), body, text.trim()));
 			await checkAccount();
+			workOn(number);
 			const column = await rewrite(number, status, text.trim(), { move, write: writeBody });
 			passOnQuestion(number, text);
 			return answer(`The text of #${number} is changed, it is in ${column}.${column === status ? "" : " Say in your answer that the user has to approve it again."}`);
@@ -327,7 +346,7 @@ function orderTool(pi: ExtensionAPI): void {
 	});
 }
 
-/** Also starts a new round when no window saw the ticket leave Next. */
+/** Also when no window saw the ticket leave Next. */
 async function sendToRefiner(number: number, text: string): Promise<void> {
 	await putInNext(number, ownProfile(), text);
 	changeQueue(queueFile, (queue) => addAgain(queue, number));
@@ -359,7 +378,7 @@ function planningTools(pi: ExtensionAPI): void {
 	pi.registerTool({
 		name: "ticket_back",
 		label: "Give a ticket back to the refiner",
-		description: "Move a ticket that is not clear or too big back to Next. reason says what is wrong and what you propose, at most 300 words. The refiner gets it in its next round.",
+		description: "Move a ticket that is not clear or too big back to Next. reason says what is wrong and what you propose, at most 300 words. A refiner gets it at the next look.",
 		promptSnippet: "Give an unclear or too big ticket back to the refiner",
 		parameters: Type.Object({ number: Type.Integer(), reason: Type.String() }),
 		async execute(_id, { number, reason }) {
@@ -373,7 +392,7 @@ function planningTools(pi: ExtensionAPI): void {
 	pi.registerTool({
 		name: "ticket_next",
 		label: "Put a needed ticket in Next",
-		description: "Move a ticket in Ideas or Backlog to Next, only when a ticket in Refined or Approved waits for it. Set that wait first. reason says why it is waited for, at most 300 words. It is written under the ticket, and the refiner works it out in its next round.",
+		description: "Move a ticket in Ideas or Backlog to Next, only when a ticket in Refined or Approved waits for it. Set that wait first. reason says why it is waited for, at most 300 words. It is written under the ticket, and a refiner gets it at the next look.",
 		promptSnippet: "Put a ticket that another one waits for in Next",
 		parameters: Type.Object({ number: Type.Integer(), reason: Type.String() }),
 		async execute(_id, { number, reason }) {
@@ -496,7 +515,7 @@ function tidyTool(pi: ExtensionAPI): void {
 		async execute() {
 			const tickets = await openTickets();
 			const when = { isRunning: isTaken(keepLock), isAsked: true };
-			if (!changeQueue(queueFile, (queue) => startKeeping(queue, tickets, keeperLimits(root), when))) throw new Error("The keeper can not start now: it has a round already, or the refiner works on a comment.");
+			if (!changeQueue(queueFile, (queue) => startKeeping(queue, tickets, keeperLimits(root), when))) throw new Error("The keeper can not start now: it has a round already.");
 			startScript("keep");
 			return answer("The keeper looks through Ideas and Backlog. Its proposals come by themselves.");
 		},
@@ -633,12 +652,11 @@ function messages(pi: ExtensionAPI, reloadIfNewer: (ctx: ExtensionContext) => Pr
 			const tickets = await waitingTickets();
 			const all = await openTickets();
 			if (!watcher) return;
-			const round = changeQueue(queueFile, (queue) => {
+			changeQueue(queueFile, (queue) => {
 				settle(queue, all, (number) => !!progressOf(number).problem, asked);
 				putRefused(queue, refused(tickets, project.agent), Date.now());
-				return startRound(queue, toRefine(tickets), Date.now(), refineAfterMinutes(root), isTaken(refineLock));
+				startRound(queue, toRefine(tickets), isAlive, (numbers) => startScript("refine", numbers).pid!);
 			});
-			if (round) startScript("refine", round);
 			const when = { isRunning: isTaken(keepLock), isAsked: false };
 			if (changeQueue(queueFile, (queue) => startKeeping(queue, all, keeperLimits(root), when))) startScript("keep");
 			for (const number of toApprove(all)) await move(number, "Approved");
@@ -658,7 +676,8 @@ function messages(pi: ExtensionAPI, reloadIfNewer: (ctx: ExtensionContext) => Pr
 			await takeComments(commentsFile, project.agent, new Date().toISOString(), { writtenSince, openNumbers, see: giveEyes });
 			if (!watcher) return;
 			const comments = readComments(commentsFile);
-			if ((toSort(comments).length && !isTaken(sortLock)) || (toRefineFor(comments).length && !isTaken(refineLock) && !isTaken(keepLock))) startScript("talk");
+			const queue = readQueue(queueFile);
+			if ((toSort(comments).length && !isTaken(sortLock)) || toRefineFor(comments).some(({ number }) => !refinerOf(queue, number, isAlive))) startScript("talk");
 		};
 		/** The same problem is told once. */
 		const tellProblem = (work: () => Promise<void>) => {

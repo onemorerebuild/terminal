@@ -1,6 +1,8 @@
 // The real chain with real git and the commit check, in a temporary folder. Only GitHub and the agents are played, by this same file.
 import { execFile, spawn, spawnSync } from "node:child_process";
+import { once } from "node:events";
 import * as fs from "node:fs";
+import type { Socket } from "node:net";
 import * as path from "node:path";
 import { promisify } from "node:util";
 
@@ -8,6 +10,9 @@ const EMAIL = "after@thelastrebuild.net";
 const NAME = "AfterTheLastRebuild";
 /** Without a next step in this time it waits for something that does not come. The whole way takes longer on a slow computer. */
 const SECONDS_FOR_A_STEP = 30;
+/** Of every test of the whole way on this computer, also the one in crates/terminal/tests/real_terminal. */
+const TURN_FILE = "/tmp/terminal-whole-way.lock";
+const SECONDS_FOR_A_TURN = 600;
 const TOOL_FILE = ".pi/extensions/tickets/rules.ts";
 
 export type Played = { number: number; title: string; body: string; feature?: number; isFeature?: boolean; type?: string; difficulty?: string; waitsFor?: number[] };
@@ -33,6 +38,20 @@ export function stepsThatRun(event: string, ref: string, tests: "" | "tools" | "
 		return [step.split("\n")[0].replace(/^(name|run|uses): /, "")];
 	});
 }
+
+/** Waits for the others, and keeps the turn until this process ends, however it ends. One that hangs is ended, so that the next one can go on. */
+export async function takeTurn(file = TURN_FILE, seconds = SECONDS_FOR_A_TURN): Promise<void> {
+	const holder = spawn("flock", [file, "timeout", String(seconds), "sh", "-c", "echo; exec cat"], { stdio: ["pipe", "pipe", "inherit"] });
+	holder.on("exit", () => {
+		console.error(`The test of the whole way lost its turn, which is at most ${seconds} seconds.`);
+		process.exit(1);
+	});
+	await once(holder.stdout, "data");
+	holder.unref();
+	for (const stream of [holder.stdin, holder.stdout]) (stream as Socket).unref();
+}
+
+let turn: Promise<void> | undefined;
 
 /** What the chain asks for, in files, so that every process sees it. */
 const inFolder = (folder: string) => {
@@ -207,10 +226,21 @@ async function hangs(folder: string, wasStartedAgain: boolean): Promise<void> {
 }
 
 async function playRound(folder: string, prompt: string): Promise<void> {
-	const { move, refinerFile } = await import("./github.ts");
-	await hangs(folder, JSON.parse(fs.readFileSync(refinerFile, "utf8")).triedAgain);
-	if (process.env.TICKET_ROLE === "plan") return;
-	for (const [, number] of prompt.split("Refine all of Next:")[1].matchAll(/#(\d+)/g)) await move(Number(number), "Refined");
+	const { file, next, write } = inFolder(folder);
+	const { move, queueFile } = await import("./github.ts");
+	const { triedAgain, tickets } = JSON.parse(fs.readFileSync(queueFile, "utf8")).refiners.find(({ pid }: { pid: number }) => pid === Number(process.env.REFINER));
+	if (process.env.TICKET_ROLE === "plan") {
+		fs.appendFileSync(file("plans"), `start ${tickets}\n`);
+		await new Promise((done) => setTimeout(done, 200));
+		fs.appendFileSync(file("plans"), `end ${tickets}\n`);
+		return;
+	}
+	write(`agent-${tickets}`, String(process.pid));
+	write("step", `refine of ${tickets}`);
+	if (next(`refine-${tickets}`) === "never ends") await new Promise(() => setInterval(() => {}, 1000));
+	await hangs(folder, triedAgain);
+	// The task for a comment is another one.
+	for (const [, number] of prompt.split("Refine these tickets from Next:")[1]?.matchAll(/#(\d+)/g) ?? []) await move(Number(number), "Refined");
 }
 
 async function playAgent(folder: string, prompt: string): Promise<void> {
@@ -243,8 +273,9 @@ async function playAgent(folder: string, prompt: string): Promise<void> {
 	saveProgress(number, { found: does === "high" ? [serious] : [], result, said: "Read." });
 }
 
-/** `script` says what CI, GitHub and the agents do, a line for each time: `ci-1`, `build-1`, `review-1`, `close-1`. */
+/** `script` says what CI, GitHub and the agents do, a line for each time: `ci-1`, `build-1`, `review-1`, `refine-1`, `close-1`. */
 export async function playBoard(folder: string, issues: Played[], columns: Record<number, string>, names: readonly string[], script: Record<string, string[]> = {}) {
+	await (turn ??= takeTurn());
 	const { file, read, write } = inFolder(folder);
 	const { command, isAlive } = await import("./github.ts");
 	const [repo, home, bin] = ["repo", "home", "bin"].map(file);
@@ -258,6 +289,16 @@ export async function playBoard(folder: string, issues: Played[], columns: Recor
 		fs.writeFileSync(path.join(bin, program), `#!/bin/sh\nexec node ${JSON.stringify(import.meta.filename)} ${program} ${JSON.stringify(folder)} "$@"\n`, { mode: 0o755 });
 
 	fs.cpSync(path.resolve(import.meta.dirname, "../../team"), path.join(repo, ".pi/team"), { recursive: true });
+	const settings = path.join(repo, ".pi/team/settings.json");
+	const changeSettings = (change: (now: any) => object) => {
+		const now = JSON.parse(fs.readFileSync(settings, "utf8"));
+		fs.writeFileSync(`${settings}.new`, JSON.stringify({ ...now, ...change(now) }));
+		fs.renameSync(`${settings}.new`, settings);
+	};
+	/** In percent, over which the computer has too much to do. */
+	const tooMuch = (processor: number, memory: number) => changeSettings(() => ({ too_much_cpu_percent: processor, too_much_memory_percent: memory }));
+	// A test does not wait for what else runs on this computer.
+	tooMuch(100, 100);
 	fs.cpSync(import.meta.dirname, path.join(repo, ".pi/extensions/tickets"), { recursive: true });
 	fs.writeFileSync(path.join(repo, ".gitignore"), "TICKET.md\n");
 	const git = (...args: string[]) => command("git", args, repo);
@@ -334,16 +375,30 @@ export async function playBoard(folder: string, issues: Played[], columns: Recor
 		hangs: () => read("step").endsWith(" hangs"),
 		/** One look for what stands still. */
 		look: () => ended("watch.ts"),
+		/** One look at the comments of the user. */
+		talk: () => ended("talk.ts"),
 		/** One look at what goes from dev to main. */
 		toMain: () => ended("to-main.ts"),
 		/** What the checks of the pull request say, each time that they ran: `devenv test: pending, lint: skipping`, or `none`. */
 		checks: (...runs: string[]) => write("checks", runs.join("\n")),
 		/** The longest time of a step is so short that an agent that hangs is soon over it. */
 		shorten(step: string): void {
-			const settings = path.join(repo, ".pi/team/settings.json");
-			const { longest_minutes, ...rest } = JSON.parse(fs.readFileSync(settings, "utf8"));
-			fs.writeFileSync(settings, JSON.stringify({ ...rest, longest_minutes: { ...longest_minutes, [step]: 0.05 } }));
+			changeSettings(({ longest_minutes }) => ({ longest_minutes: { ...longest_minutes, [step]: 0.05 } }));
 		},
+		tooMuch,
+		/** One look at Next of a window of pi. */
+		async lookAtNext(): Promise<void> {
+			const from = (name: string) => JSON.stringify(path.join(repo, ".pi/extensions/tickets", name));
+			const work = `import { isAlive, openTickets, queueFile, startScript } from ${from("github.ts")};
+				import { changeQueue } from ${from("queue.ts")};
+				import { startRound } from ${from("refiners.ts")};
+				import { toRefine } from ${from("rules.ts")};
+				const tickets = toRefine(await openTickets());
+				changeQueue(queueFile, (queue) => startRound(queue, tickets, isAlive, (numbers) => startScript("refine", numbers).pid));`;
+			await promisify(execFile)("node", ["--input-type=module", "-e", work], { env });
+		},
+		/** When each planner started and ended, with the tickets of its round. */
+		plans: () => read("plans").split("\n").filter(Boolean),
 		/** The sessions of the agents with this role, each time that one started. */
 		sessionsOf: (role: string) => read("sessions").split("\n").filter((session) => session.startsWith(`${role} `)).map((session) => session.split(" ")[1]),
 		/** The process of the agent that started last for a ticket. */

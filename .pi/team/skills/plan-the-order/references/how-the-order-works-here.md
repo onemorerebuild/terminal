@@ -2,7 +2,7 @@
 
 ## What starts
 
-- Only Approved tickets are built, several at the same time (`agents_at_once` in `.pi/team/settings.json`).
+- Only Approved tickets are built, all that nothing holds at the same time. When the computer has too much to do, new ones wait for that (`too_much_cpu_percent` and `too_much_memory_percent` in `.pi/team/settings.json`).
 - From top to bottom on the board, but what others wait for goes first.
 - A ticket can start when what it waits for is in `dev`: built, tested and reviewed. It does not matter in which feature that is, and no ticket waits for the merge of the user.
 - A feature that waits for something makes every ticket under it wait for it. What waits for a feature waits until everything under it is in `dev`.

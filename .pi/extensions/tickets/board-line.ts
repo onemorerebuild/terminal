@@ -1,5 +1,6 @@
 // The line of each ticket on the board: who works on it, what it waits for, or what the user has to do.
 import { hasQuestion, isForLater, isInDev, type Ticket, waitsForFirst, whyNotBuilt } from "./rules.ts";
+import { refinerOf } from "./refiners.ts";
 import { type Facts, runningOf, type TimedStep } from "./standstill.ts";
 
 /** `line` is what the board says now, a ticket without a `card` is not on the board. */
@@ -10,6 +11,7 @@ export type CardLine = { card: string; line: string };
 const WORKS: Record<TimedStep, string> = { build: "Builder works on it", review: "Reviewer works on it", CI: "CI tests it", refine: "Refiner works on it" };
 
 const working = (step: TimedStep, since: number) => `${WORKS[step]} since ${new Date(since).toTimeString().slice(0, 5)}`;
+const NO_ROOM = "Waits until the computer has less to do";
 
 const forUser = (what: string) => `You: ${what}`;
 
@@ -24,11 +26,12 @@ function reviewLine({ pullRequest }: LineFacts): string | undefined {
 function ownLine(facts: LineFacts, ticket: CardTicket): string | undefined {
 	const { number, status } = ticket;
 	const running = runningOf(facts, number);
-	if (running) return working(running.step, running.since);
+	if (running) return running.waits ? NO_ROOM : working(running.step, running.since);
 	if (isForLater(ticket)) return forUser("move it to Next");
 	if (status === "Next") {
-		const { refiningSince, queue } = facts;
-		return refiningSince !== undefined && queue.given.includes(number) ? working("refine", refiningSince) : "Waits for the next round of the refiner";
+		const refiner = refinerOf(facts.queue, number, facts.isAlive);
+		if (!refiner) return "Waits for a refiner";
+		return refiner.since === undefined ? NO_ROOM : working("refine", refiner.since);
 	}
 	if (status === "Refined") return forUser(hasQuestion(ticket.body) ? "answer its question" : "approve it");
 	if (status === "Stopped") return forUser(facts.progressOf(number).question ? "answer its question" : "say in the chat how it goes on");
@@ -49,7 +52,7 @@ function waitsOn({ tickets }: LineFacts, ticket: CardTicket): CardTicket[] {
 
 function withoutWait({ built, bringsMain, isFeature, status }: CardTicket): string {
 	if ((built && !bringsMain) || isFeature) return "In dev, waits for its pull request to main";
-	return status === "Approved" ? "Waits for a free builder" : "Nothing works on it";
+	return status === "Approved" ? "Waits for a builder" : "Nothing works on it";
 }
 
 /** The last ticket of the chain of waits, and why that one stands still. A chain that needs the user goes first. */

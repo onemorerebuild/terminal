@@ -1,10 +1,12 @@
 // What stands still: a step over its longest time, work that nothing runs for, and what the user was not told.
 import type { OpenPullRequest } from "./pull-request.ts";
 import type { Queue } from "./queue.ts";
+import { aliveRefiners, refinerOf } from "./refiners.ts";
 import { nextJobs, type Ticket, type WaitingKind } from "./rules.ts";
 
 export type TimedStep = "build" | "review" | "CI" | "refine";
-export type Running = { step: TimedStep; since: number; pid: number };
+/** `waits`: there is no room for its agent yet, see computer.ts. */
+export type Running = { step: TimedStep; since: number; pid: number; waits?: true };
 type Waits = "approve" | "merge" | "answer";
 
 export type Standstill = {
@@ -26,22 +28,16 @@ export type Facts = {
 	/** In the order of the board. */
 	waiting: Ticket[];
 	us: string;
-	atOnce: number;
 	progressOf: (number: number) => { running?: Running; ci?: unknown; agent?: number; triedAgain?: TimedStep[] };
 	/** When something was last written about the ticket, 0 when never. */
 	writtenAt: (number: number) => number;
 	isAlive: (pid: number) => boolean;
 	chainRuns: boolean;
-	/** Since when the refiner runs. */
-	refiningSince?: number;
-	/** The agent of the round that runs now. */
-	refiner?: { triedAgain: boolean };
 	queue: Queue;
 	/** Without it, what is in Review is told as before. */
 	pullRequest?: Pick<OpenPullRequest, "state" | "since" | "triedAgain">;
 	said: Said[];
 	longestMinutes: Record<TimedStep, number>;
-	refineAfterMinutes: number;
 	now: number;
 };
 
@@ -67,7 +63,7 @@ const inColumn = ({ tickets }: Facts, column: string) => tickets.filter(({ statu
 function overTime(facts: Facts): Standstill[] {
 	const found: Standstill[] = facts.tickets.flatMap(({ number }) => {
 		const running = runningOf(facts, number);
-		if (!running || !isOver(facts, running.step, running.since) || isStoppedByItsScript(facts, number, running.step)) return [];
+		if (!running || running.waits || !isOver(facts, running.step, running.since) || isStoppedByItsScript(facts, number, running.step)) return [];
 		const { step, since } = running;
 		return [{ key: `${number} ${step} ${since}`, tickets: [number], step, why: "over time" as const, since, triedAgain: wasTriedAgain(facts, number, step) }];
 	});
@@ -75,9 +71,11 @@ function overTime(facts: Facts): Standstill[] {
 	const inReview = inColumn(facts, "Review").map(({ number }) => number);
 	if (inReview.length && pullRequest?.state === "checks" && isOver(facts, "CI", pullRequest.since))
 		found.push({ key: `pull request CI ${pullRequest.since}`, tickets: inReview, step: "CI", why: "over time", since: pullRequest.since, triedAgain: pullRequest.triedAgain });
-	const { refiningSince: since, refiner } = facts;
-	if (since !== undefined && isOver(facts, "refine", since) && refiner?.triedAgain !== false)
-		found.push({ key: `refine ${since}`, tickets: inColumn(facts, "Next").map(({ number }) => number), step: "refine", why: "over time", since, triedAgain: refiner?.triedAgain });
+	const inNext = inColumn(facts, "Next").map(({ number }) => number);
+	for (const { pid, tickets, since, triedAgain } of aliveRefiners(facts.queue, facts.isAlive))
+		// Its script stops it the first time.
+		if (since !== undefined && isOver(facts, "refine", since) && triedAgain)
+			found.push({ key: `refine ${pid} ${since}`, tickets: inNext.filter((number) => tickets.includes(number)), step: "refine", why: "over time", since, triedAgain });
 	return found;
 }
 
@@ -85,11 +83,8 @@ function overTime(facts: Facts): Standstill[] {
 const nothingRuns = (step: TimedStep, triedAgain: boolean, number?: number) => [number, "nothing", step, triedAgain && "again"].filter(Boolean).join(" ");
 
 function notStarted(facts: Facts): Standstill[] {
-	const { tickets, waiting, us, atOnce, progressOf } = facts;
-	const running = tickets.map(({ number }) => ({ number, step: runningOf(facts, number)?.step }));
-	// A wait for CI takes no place of an agent.
-	const busy = running.filter(({ step }) => step && step !== "CI").map(({ number }) => number);
-	const due = nextJobs(waiting, tickets, us, busy, atOnce).map(({ number }) => ({ number, step: progressOf(number).running?.step ?? "build" }));
+	const { tickets, waiting, us, progressOf } = facts;
+	const due = nextJobs(waiting, tickets, us, []).map(({ number }) => ({ number, step: progressOf(number).running?.step ?? "build" }));
 	const halfway = tickets
 		.filter(({ status, built, bringsMain, isFeature }) => (status === "Checking" && (!built || bringsMain)) || (status === "Building" && !isFeature))
 		.map(({ number, status }) => {
@@ -107,9 +102,7 @@ function notStarted(facts: Facts): Standstill[] {
 }
 
 function notRefined(facts: Facts): Standstill[] {
-	const next = inColumn(facts, "Next").map(({ number }) => number);
-	const isDue = facts.now - facts.queue.addedAt >= facts.refineAfterMinutes * MINUTE;
-	if (!next.length || !isDue || facts.refiningSince !== undefined) return [];
+	const next = inColumn(facts, "Next").map(({ number }) => number).filter((number) => !refinerOf(facts.queue, number, facts.isAlive));
 	return [false, true].flatMap((triedAgain) => {
 		const tickets = next.filter((number) => wasTriedAgain(facts, number, "refine") === triedAgain);
 		return tickets.length ? [{ key: nothingRuns("refine", triedAgain), tickets, step: "refine" as const, why: "nothing runs" as const, triedAgain }] : [];
@@ -133,7 +126,7 @@ function notTold(facts: Facts): Standstill[] {
 	return facts.tickets.flatMap(({ number, status }) => {
 		const waits = FOR_THE_USER[status];
 		// The refiner tells what is Refined only at the end of its round.
-		const isStillComing = status === "Refined" && facts.refiningSince !== undefined;
+		const isStillComing = status === "Refined" && aliveRefiners(facts.queue, facts.isAlive).some(({ tickets }) => tickets.includes(number));
 		const canNotMergeYet = status === "Review" && (facts.pullRequest?.state === "checks" || facts.pullRequest?.state === "collides");
 		if (!waits || isStillComing || canNotMergeYet || runningOf(facts, number) || isTold(facts, number, waits.kinds)) return [];
 		return [{ key: `${number} ${status}`, tickets: [number], step: waits.step, why: "not told" as const }];

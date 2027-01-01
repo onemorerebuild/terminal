@@ -4,6 +4,8 @@ import type { Job, News, Ticket } from "./rules.ts";
 export type Round = {
 	refine: () => Promise<void>;
 	plan: () => Promise<void>;
+	/** The tickets of this round, also what the refiner made itself. */
+	workedOn: () => number[];
 	tickets: () => Promise<Pick<Ticket, "number" | "status">[]>;
 	tell: (kind: News["kind"], text: string, tickets?: number[]) => void;
 	askApproval: (heading: string, numbers: number[]) => Promise<string>;
@@ -13,10 +15,10 @@ export type Round = {
 const named = (numbers: number[]) => numbers.map((number) => `#${number}`).join(", ");
 
 /** The refiner, then the planner, and only then the user hears that there is something to read. */
-export async function runRound(numbers: number[], { refine, plan, tickets, tell, askApproval, refineLog }: Round): Promise<void> {
+export async function runRound(numbers: number[], { refine, plan, workedOn, tickets, tell, askApproval, refineLog }: Round): Promise<void> {
 	const inColumn = async (column: string) => (await tickets()).filter(({ status }) => status === column).map(({ number }) => number);
 	const before = await inColumn("Refined");
-	const toRead = async () => (await inColumn("Refined")).filter((number) => !before.includes(number));
+	const toRead = async () => (await inColumn("Refined")).filter((number) => workedOn().includes(number) && !before.includes(number));
 	let stopped = false;
 	try {
 		await refine();
@@ -26,7 +28,7 @@ export async function runRound(numbers: number[], { refine, plan, tickets, tell,
 		stopped = true;
 		console.error(error);
 		// No tickets, so that it stays in the queue until the user heard it.
-		tell("stopped", `The refiner stopped: ${(error as Error).message}. The rest goes along with the next round, see ${refineLog}.`);
+		tell("stopped", `The refiner stopped: ${(error as Error).message}. See ${refineLog}.`);
 	}
 	if (stopped && !(await toRead()).length) return;
 	try {
