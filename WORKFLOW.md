@@ -9,9 +9,14 @@ Tickets are issues on GitHub. Their status is the column on the [board](https://
 | Next | user | Start here: the main agent works it out, from top to bottom |
 | Refined | main agent | Writes the ticket in the template of its kind, and which tickets it waits for. The user reads it |
 | Approved | user | Only these are built, by themselves while pi is open, several at the same time. From top to bottom, but what others wait for goes first. Approve with `/ticket` or on the board. A feature that is approved approves its tickets in Refined, and moves to Building |
-| Building | by itself | Sonnet builds, CI tests, a fresh Opus reviews. A ticket of a feature stays here when it is built |
-| Testing | user | A pull request waits. It says what to try. Merge it with a merge commit |
-| Done | by itself | Worktree and branch are removed |
+| Building | by itself | A builder works on it. What goes back to the builder comes back here |
+| Checking | by itself | CI runs the full test, or a fresh agent reviews. A ticket of a feature stays here when it is built |
+| Review | user | The pull request is open. It says what to try. Merge it with a merge commit |
+| Done | by itself | Merged. Worktree and branch are removed |
+| Stopped | user | It cannot go on without the user. It goes on after an answer in the chat, or when the user drags it to Approved |
+
+- A ticket moves when the step starts. When GitHub refuses that, the work goes on, and the column is made right later.
+- A feature is in Building while its tickets are built, in Checking while the whole is reviewed, and then in Review with its tickets. A feature that the user did not approve keeps its column, also when a ticket under it is built.
 
 **At the same time**
 
@@ -32,18 +37,18 @@ Tickets are issues on GitHub. Their status is the column on the [board](https://
 
 - The feature has a branch, made from `main` when its first ticket starts. Every ticket of it has its own branch and worktree, made from that branch.
 - A ticket can be approved by itself, before the rest is worked out. When one stops, only what waits for it waits.
-- After the review, a script merges the ticket with the branch of the feature, and CI tests that. Only when it is green, the branch gets the merge commit, so no other ticket starts from something untested. The ticket stays in Building, `ticket_list` shows `(built)`. Its worktree and branch are removed.
+- After the review, a script merges the ticket with the branch of the feature, and CI tests that. Only when it is green, the branch gets the merge commit, so no other ticket starts from something untested. The ticket stays in Checking, `ticket_list` shows `(built)`. Its worktree and branch are removed.
 - When it collides with another ticket, it goes back to the same session of the builder, with the files that collide. The comment of the agents says that the order was wrong. Then it is tested and reviewed again.
 - When CI is red on that, the branch stays as it was, and the ticket goes back to its builder.
-- It can start when what it waits for in the same feature is built, or in Testing. What it waits for outside of the feature has to be merged in `main`.
+- It can start when what it waits for in the same feature is built, or in Review. What it waits for outside of the feature has to be merged in `main`.
 - A ticket without a feature starts from `main` and gets its own pull request.
 
 **The pull request of a feature**
 
 - One to `main`, when all its open tickets are built. First a new reviewer, set with `feature_review` in `.pi/team/settings.json`, reads all commits together. CI was green on each commit that the branch got.
 - What the reviewer can not repair becomes a ticket in the feature, in Refined. The reviewer says if the pull request waits for it.
-- It closes the feature and all its tickets. They go to Testing together, and to Done after the merge. Only the user merges.
-- It comes earlier when the user says so (`ticket_deliver`), or when a built ticket has something under "Feel first". It then closes only what is in it, and the feature stays open. After "Feel first" is built, no more of the rest starts until the merge. What already runs beside it is still finished.
+- It closes the feature and all its tickets. They go to Review together, and to Done after the merge. Only the user merges.
+- It comes earlier when the user says so (`ticket_deliver`), or when a built ticket has something under "Feel first". It then closes only what is in it, and the feature stays open, and goes back to Building after the merge. After "Feel first" is built, no more of the rest starts until the merge. What already runs beside it is still finished.
 - While a pull request of a feature is not merged, the next one waits.
 - When the review or the test of the whole stops, it is not tried again until a ticket of the feature is built, or the user says `ticket_deliver`.
 

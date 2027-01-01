@@ -1,0 +1,152 @@
+// The real chain with real git, in a temporary folder. Only GitHub and the agents are played, by this same file.
+import { spawn } from "node:child_process";
+import * as fs from "node:fs";
+import * as path from "node:path";
+
+const EMAIL = "after@thelastrebuild.net";
+const NAME = "AfterTheLastRebuild";
+
+export type Played = { number: number; title: string; body: string; feature?: number; isFeature?: boolean; waitsFor?: number[] };
+
+/** What the chain asks for, in files, so that every process sees it. */
+const inFolder = (folder: string) => {
+	const file = (name: string) => path.join(folder, name);
+	const read = (name: string) => (fs.existsSync(file(name)) ? fs.readFileSync(file(name), "utf8").trim() : "");
+	/** The first line of a list, which is then gone. */
+	const next = (name: string) => {
+		const [first = "", ...rest] = read(name).split("\n");
+		fs.writeFileSync(file(name), rest.join("\n"));
+		return first;
+	};
+	return { file, read, next, write: (name: string, text: string) => fs.writeFileSync(file(name), text) };
+};
+
+function playGitHub(folder: string, args: string[]): string {
+	const { read, next, write, file } = inFolder(folder);
+	const after = (name: string) => args[args.indexOf(name) + 1];
+	const issues: Played[] = JSON.parse(read("issues"));
+	const issueOf = ({ number, title, body, feature, isFeature, waitsFor = [] }: Played) => ({
+		number, title, body, author: { login: NAME }, issueType: { name: "Feature" },
+		labels: { nodes: [{ name: "tools" }, { name: "difficulty: Normal" }] },
+		blockedBy: { nodes: waitsFor.map((other) => ({ number: other, state: "OPEN" })) },
+		parent: feature ? { number: feature, title: issues.find((issue) => issue.number === feature)!.title, blockedBy: { nodes: [] } } : null,
+		subIssues: { totalCount: isFeature ? 1 : 0 },
+		projectItems: { nodes: [{ project: { number: 1 }, fieldValueByName: { name: read(`column-${number}`) } }] },
+		comments: { nodes: [] },
+	});
+	const command = args.slice(0, 2).join(" ");
+	if (command === "api user") return NAME;
+	if (command === "api graphql") {
+		const query = args.join("\n");
+		if (query.includes("field(name:")) return JSON.stringify({ data: { organization: { projectV2: { id: "board", field: { id: "status", options: read("columns").split("\n").map((name) => ({ id: name, name })) } } } } });
+		if (query.includes("projectV2(")) return JSON.stringify({ data: { organization: { projectV2: { items: { nodes: issues.map(({ number }) => ({ content: { number } })) } } } } });
+		const number = Number(query.match(/number=(\d+)/)?.[1]);
+		const repository = number ? { issue: issueOf(issues.find((issue) => issue.number === number)!) } : { issues: { nodes: issues.map(issueOf) } };
+		return JSON.stringify({ data: { repository } });
+	}
+	if (command === "project item-add") return after("--url").split("/").pop()!;
+	if (command === "project item-edit") {
+		const move = `${after("--id")} ${after("--single-select-option-id")}`;
+		if (read("refuse").split("\n")[0] === move) {
+			next("refuse");
+			throw new Error("GitHub refuses it");
+		}
+		const [number, column] = move.split(" ");
+		write(`column-${number}`, column);
+		fs.appendFileSync(file("moves"), `${move}\n`);
+		return "";
+	}
+	if (command === "run list") {
+		const run = `run-${after("--commit")}`;
+		if (!read(run)) write(run, next(`ci-${after("--branch").match(/\d+/)![0]}`) || "success");
+		return JSON.stringify([{ databaseId: 1, status: "completed", conclusion: read(run), attempt: 1 }]);
+	}
+	if (command === "run view") return "test\tcargo\t2026-01-01T00:00:00Z error: could not compile `core`";
+	if (command === "pr list") return "[]";
+	if (command === "pr create") return "https://example.com/pull/1";
+	return "";
+}
+
+async function playAgent(folder: string): Promise<void> {
+	const { next } = inFolder(folder);
+	const { command, progressOf, saveProgress } = await import("./github.ts");
+	const number = Number(process.env.TICKET);
+	const does = next(`${process.env.TICKET_ROLE}-${number}`);
+	if (process.env.TICKET_ROLE === "build") {
+		if (does === "asks") return saveProgress(number, { question: "Which one?" });
+		const file = `work-${number}`;
+		fs.appendFileSync(file, "more\n");
+		await command("git", ["add", file], process.cwd());
+		await command("git", ["commit", "-q", "-m", `Ticket ${number}: more work`], process.cwd());
+		return saveProgress(number, { last: `Built ${progressOf(number).build}.` });
+	}
+	if (does === "stops") process.exit(1);
+	const serious = { weight: "high" as const, wrong: "It jumps.", where: "a", seen: "b", should: "c", pitfall: "new" };
+	const result = [{ part: "What works now", text: "It works." }, { part: "To try", text: "None" }, { part: "Not solved", text: "None" }];
+	saveProgress(number, { found: does === "high" ? [serious] : [], result, said: "Read." });
+}
+
+/** `script` says what CI and the agents do, a line for each time: `ci-1`, `build-1`, `review-1`, `feature-10`. */
+export async function playBoard(folder: string, issues: Played[], columns: Record<number, string>, names: readonly string[], script: Record<string, string[]> = {}) {
+	const { file, read, write } = inFolder(folder);
+	const { command } = await import("./github.ts");
+	const [repo, home, bin] = ["repo", "home", "bin"].map(file);
+	const logs = path.join(home, ".worktrees/terminal/logs");
+	for (const made of [home, bin, logs]) fs.mkdirSync(made, { recursive: true });
+	write("issues", JSON.stringify(issues));
+	write("columns", names.join("\n"));
+	for (const [number, column] of Object.entries(columns)) write(`column-${number}`, column);
+	for (const [name, lines] of Object.entries(script)) write(name, lines.join("\n"));
+	for (const program of ["gh", "pi"])
+		fs.writeFileSync(path.join(bin, program), `#!/bin/sh\nexec node ${JSON.stringify(import.meta.filename)} ${program} ${JSON.stringify(folder)} "$@"\n`, { mode: 0o755 });
+
+	fs.cpSync(path.resolve(import.meta.dirname, "../../team"), path.join(repo, ".pi/team"), { recursive: true });
+	fs.cpSync(import.meta.dirname, path.join(repo, ".pi/extensions/tickets"), { recursive: true });
+	fs.writeFileSync(path.join(repo, ".gitignore"), "TICKET.md\n");
+	const git = (...args: string[]) => command("git", args, repo);
+	await git("init", "-q", "-b", "main");
+	const key = file("key");
+	await command("ssh-keygen", ["-q", "-t", "ed25519", "-N", "", "-f", key]);
+	fs.writeFileSync(`${key}.signers`, `${EMAIL} ${fs.readFileSync(`${key}.pub`, "utf8")}`);
+	for (const [name, value] of [["user.name", NAME], ["user.email", EMAIL], ["commit.gpgsign", "true"], ["gpg.format", "ssh"], ["user.signingkey", key], ["gpg.ssh.allowedSignersFile", `${key}.signers`]])
+		await git("config", name, value);
+	await git("add", ".");
+	await git("commit", "-q", "-m", "start");
+	await command("git", ["init", "-q", "--bare", file("origin")], folder);
+	await git("remote", "add", "origin", file("origin"));
+	await git("push", "-q", "origin", "main");
+
+	return {
+		drag: (number: number, column: string) => write(`column-${number}`, column),
+		columnOf: (number: number) => read(`column-${number}`),
+		/** Where the scripts moved a ticket, in order. */
+		movesOf: (number: number) => read("moves").split("\n").filter((move) => move.startsWith(`${number} `)).map((move) => move.split(" ")[1]),
+		/** What `ticket_deliver` leaves for a feature that stopped. */
+		goesOn: (number: number) => {
+			const progress = path.join(logs, `${number}.json`);
+			fs.writeFileSync(progress, JSON.stringify({ ...JSON.parse(fs.readFileSync(progress, "utf8")), deliver: true, problem: undefined }));
+		},
+		builds: (number: number) => command("git", ["log", "--all", "--format=%s", `--grep=^Ticket ${number}: more work`], repo).then((log) => log.split("\n").filter(Boolean).length),
+		/** Runs the chain until nothing is left for it. After that it only waits for a merge. */
+		async run(): Promise<string> {
+			const chain = spawn("node", [path.join(repo, ".pi/extensions/tickets/chain.ts")], { env: { ...process.env, HOME: home, PATH: `${bin}:${process.env.PATH}` } });
+			let said = "";
+			for (const stream of [chain.stdout, chain.stderr]) stream.on("data", (text) => (said += text));
+			const ended = new Promise((done) => chain.on("exit", done));
+			const lock = path.join(logs, "building");
+			const exited = { now: false };
+			ended.then(() => (exited.now = true));
+			while (!fs.existsSync(lock) && !exited.now) await new Promise((done) => setTimeout(done, 5));
+			while (fs.existsSync(lock) && !exited.now) await new Promise((done) => setTimeout(done, 20));
+			chain.kill();
+			await ended;
+			return said;
+		},
+	};
+}
+
+if (import.meta.main) {
+	const [program, folder, ...args] = process.argv.slice(2);
+	if (program === "gh") console.log(playGitHub(folder, args));
+	else await playAgent(folder);
+}

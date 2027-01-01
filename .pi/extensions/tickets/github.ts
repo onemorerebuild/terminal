@@ -3,7 +3,8 @@ import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 import { promisify } from "node:util";
-import { type Comment, columnId, type Delivery, type Filled, type Finding, folderName, hasText, type News, orderChanges, section, type Status, type Ticket, ticketFile } from "./rules.ts";
+import { BEING_BUILT, type Comment, columnId, type Delivery, type Filled, type Finding, folderName, hasText, type News, orderChanges, section, type Status, type Ticket, ticketFile } from "./rules.ts";
+import { type Board, columnNow, moveAgain, moveOrLater, type Refused } from "./columns.ts";
 import { ticketTemplate } from "./templates.ts";
 import { type Step, tellStep } from "./steps.ts";
 import type { Loop } from "./loop.ts";
@@ -30,6 +31,8 @@ export const progressLog = path.join(logs, "progress.jsonl");
 export const refineLock = path.join(logs, "refining");
 /** Holds the process that is building. */
 export const lock = path.join(logs, "building");
+/** Holds the process that is moving a ticket. */
+const boardLock = path.join(logs, "moving");
 
 export const tell = (kind: News["kind"], text: string, tickets: number[] = []) => fs.appendFileSync(signal, `${JSON.stringify({ kind, text, tickets })}\n`);
 
@@ -113,6 +116,8 @@ export async function checkAccount(): Promise<void> {
 
 const STATUS = `projectItems(first: 5) { nodes { id project { number } fieldValueByName(name: "Status") { ... on ProjectV2ItemFieldSingleSelectValue { name } } } }`;
 const card = (issue: any) => issue.projectItems.nodes.find((item: any) => item.project.number === project.board);
+const columnOnBoard = (issue: any): string => card(issue)?.fieldValueByName?.name ?? "-";
+const columnOf = (number: number, issue: any) => columnNow(columnOnBoard(issue), progressOf(number).refused);
 
 const BLOCKERS = "blockedBy(first: 50) { nodes { number state } }";
 const FEATURE = `parent { number title ${BLOCKERS} } subIssues { totalCount }`;
@@ -160,9 +165,7 @@ export async function openTickets(): Promise<Ticket[]> {
 		type: issue.issueType?.name ?? "-",
 		blockers: openBlockers(issue),
 		...featureOf(issue),
-		status: card(issue)?.fieldValueByName?.name ?? "-",
-		built: card(issue)?.fieldValueByName?.name === "Building" && !!progressOf(issue.number).built,
-		atCi: card(issue)?.fieldValueByName?.name === "Building" && !!progressOf(issue.number).ci && !progressOf(issue.number).problem,
+		...checkingStateOf(issue.number, columnOf(issue.number, issue)),
 		feel: !!section(issue.body, "Feel first"),
 		...deliveryStateOf(issue.number, issue.parent?.number),
 	}));
@@ -177,16 +180,22 @@ export async function openBugs(): Promise<Bug[]> {
 	return data.repository.issues.nodes.filter((issue: any) => issue.issueType?.name === "Bug" && issue.author?.login === project.agent);
 }
 
+function checkingStateOf(number: number, status: string) {
+	const { built, ci, problem } = progressOf(number);
+	const isChecking = status === "Checking";
+	return { status, built: isChecking && !!built, atCi: isChecking && !!ci && !problem };
+}
+
 function deliveryStateOf(number: number, feature: number | undefined) {
 	const { holds, deliver, problem } = feature ? progressOf(feature) : ({} as Progress);
 	return { holds: !!holds?.includes(number), asked: !!deliver, featureStopped: !!problem };
 }
 
-/** What is in Next, Approved, Building or Testing, in the order of the board. What is built there is not waited for in its feature. */
+/** What is in Next, or approved and not merged, in the order of the board. What is built there is not waited for in its feature. */
 export async function waitingTickets(): Promise<Ticket[]> {
 	const data = await query(
 		`{ organization(login: "${project.owner}") { projectV2(number: ${project.board}) {
-			items(first: 100, query: "status:Next,Approved,Building,Testing is:open", orderBy: { field: POSITION, direction: ASC }) { nodes { content { ... on Issue { number } } } } } } }`,
+			items(first: 100, query: "status:Next,Approved,${BEING_BUILT.join(",")} is:open", orderBy: { field: POSITION, direction: ASC }) { nodes { content { ... on Issue { number } } } } } } }`,
 	);
 	const numbers: number[] = data.organization.projectV2.items.nodes.map((item: any) => item.content?.number);
 	if (!numbers.length) return [];
@@ -212,7 +221,7 @@ export async function readTicket(number: number): Promise<FullTicket> {
 		type: issue.issueType?.name ?? "-",
 		author: issue.author?.login ?? "unknown",
 		...labelsOf(issue),
-		status: card(issue)?.fieldValueByName?.name ?? "-",
+		status: columnOf(number, issue),
 		blockers: openBlockers(issue),
 		...featureOf(issue),
 		comments: issue.comments.nodes.map(({ author, body, createdAt }: any) => ({ author: author?.login ?? "unknown", body, createdAt })),
@@ -230,7 +239,7 @@ export async function makeWorktree(ticket: FullTicket, base: string): Promise<st
 	return tree;
 }
 
-export async function move(number: number, status: Status): Promise<void> {
+async function putInColumn(number: number, status: Status): Promise<void> {
 	const url = `https://github.com/${REPO}/issues/${number}`;
 	const board = [String(project.board), "--owner", project.owner, "--format", "json"];
 	const item = await gh("project", "item-add", ...board, "--url", url, "--jq", ".id");
@@ -244,6 +253,46 @@ export async function move(number: number, status: Status): Promise<void> {
 		...["project", "item-edit", "--id", item, "--project-id", id],
 		...["--field-id", field.id, "--single-select-option-id", columnId(field.options, status)],
 	);
+}
+
+async function columnOnBoardOf(number: number): Promise<string> {
+	const data = await query(
+		`query($number: Int!) { repository(owner: "${project.owner}", name: "${project.repo}") { issue(number: $number) { ${STATUS} } } }`,
+		{ number },
+	);
+	return columnOnBoard(data.repository.issue);
+}
+
+const board: Board = {
+	columnOf: columnOnBoardOf,
+	put: putInColumn,
+	refusedOf: (number) => progressOf(number).refused,
+	save: (number, refused) => saveProgress(number, { refused }),
+};
+
+/** An older move must not end after a newer one, also not one of another process. */
+async function aloneOnBoard(work: () => Promise<void>): Promise<void> {
+	fs.mkdirSync(logs, { recursive: true });
+	while (!take(boardLock)) await new Promise((done) => setTimeout(done, 100));
+	try {
+		await work();
+	} finally {
+		fs.rmSync(boardLock);
+	}
+}
+
+export const move = (number: number, to: Status) => aloneOnBoard(() => moveOrLater(board, number, to));
+
+/** A feature keeps its column until the user approves it, also when tickets under it are built. */
+export const moveFeature = (number: number, to: Status, from = BEING_BUILT) => aloneOnBoard(() => moveOrLater(board, number, to, from));
+
+/** Makes the columns right that GitHub refused before, and throws what is still wrong. */
+export async function moveRefused(): Promise<void> {
+	const numbers = fs.readdirSync(logs).filter((name) => /^\d+\.json$/.test(name)).map((name) => Number.parseInt(name));
+	const problems: string[] = [];
+	for (const number of numbers.filter(board.refusedOf))
+		await aloneOnBoard(() => moveAgain(board, number)).catch((error) => problems.push(`#${number} is not moved: ${error.message}`));
+	if (problems.length) throw new Error(problems.join(" "));
 }
 
 export async function newTicket(title: string, type: string, text: string, column: Status): Promise<number> {
@@ -368,7 +417,7 @@ export async function writeTicket(number: number, body: string, label: string, d
 	await move(number, "Refined");
 }
 
-export type Progress = { told?: string[]; branch?: string; build?: string; review?: string; built?: boolean; problem?: string; last?: string; said?: string; result?: Filled[]; found?: Finding[]; question?: string; loop?: Loop; ci?: Waiting; deliver?: boolean; holds?: number[]; delivery?: Delivery };
+export type Progress = { told?: string[]; branch?: string; build?: string; review?: string; built?: boolean; problem?: string; last?: string; said?: string; result?: Filled[]; found?: Finding[]; question?: string; loop?: Loop; ci?: Waiting; deliver?: boolean; holds?: number[]; delivery?: Delivery; refused?: Refused };
 
 export const progressOf = (number: number): Progress => {
 	const file = path.join(logs, `${number}.json`);
@@ -422,6 +471,7 @@ export async function tidyFeature(folder: string): Promise<number[]> {
 	if (request?.state !== "MERGED" || !(await isOnMain(request.headRefOid))) return [];
 	const done = [...delivery.tickets, ...(delivery.closesFeature ? [number] : [])];
 	for (const ticket of done) await move(ticket, "Done");
+	if (!delivery.closesFeature) await moveFeature(number, "Building", ["Review"]);
 	saveProgress(number, { delivery: undefined });
 	if (delivery.closesFeature && request.headRefOid === (await git("rev-parse", branch))) {
 		await git("worktree", "remove", path.join(trees, folder));

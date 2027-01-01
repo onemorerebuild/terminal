@@ -4,12 +4,14 @@ import * as fs from "node:fs";
 import { registerHooks } from "node:module";
 import * as os from "node:os";
 import * as path from "node:path";
-import { test, type TestContext } from "node:test";
+import { describe, test, type TestContext } from "node:test";
 import { stopCommands, stopped } from "./commands.ts";
+import { playBoard, type Played } from "./chain-in-test.ts";
+import { columnNow, moveAgain, moveOrLater, type Board, type Refused } from "./columns.ts";
 import { changedBy, featureTree, keep, putIn, startOfTicket, takeOut, wrongWork } from "./branches.ts";
 import { command } from "./github.ts";
 import { anotherBuilder, built as builtStep, commentOf, goesOn, inFeature as inFeatureStep, pullRequestOpen, reviewedGood, sentBack, started, stoppedAt, tellStep, testFailed, wentOn, wrongComment, type Step } from "./steps.ts";
-import { ALL_CHANGES, handoverText, wrongHandover, columnId, commentsText, ticketFile, deliveryOf, nextJobs, explain, featureText, fill, folderName, line, list, mayStart, orderChanges, readNews, readTemplate, section, toApprove, toBuild, toDeliver, toRefine, wrongClose, hasQuestion, type Ticket, wrongBody, wrongDelivery, wrongFound, wrongNew, wrongOrder, wrongParts, wrongTitle, wrongToBuild, wrongUpdate, hasText, refused, resultWithoutReview, wrongBack, wrongPlace, wrongToPlan, wrongWaits, ticketOfFinding, wrongResult, isSerious, type Finding, withAnswer, wrongAnswer, hasWorkForChain, wrongCommit, type Commit } from "./rules.ts";
+import { ALL_CHANGES, BEING_BUILT, handoverText, STATUSES, type Status, wrongHandover, columnId, commentsText, ticketFile, deliveryOf, nextJobs, explain, featureText, fill, folderName, line, list, mayStart, orderChanges, readNews, readTemplate, section, toApprove, toBuild, toDeliver, toRefine, wrongClose, hasQuestion, type Ticket, wrongBody, wrongDelivery, wrongFound, wrongNew, wrongOrder, wrongParts, wrongTitle, wrongToBuild, wrongUpdate, hasText, refused, resultWithoutReview, wrongBack, wrongPlace, wrongToPlan, wrongWaits, ticketOfFinding, wrongResult, isSerious, type Finding, withAnswer, wrongAnswer, hasWorkForChain, wrongCommit, type Commit } from "./rules.ts";
 import { startHost } from "./host.ts";
 import { buildAndReview, builderPrompt, buildUntilRight, featureReviewPrompt, newLoop, reviewPrompt, unreliableTests, useAnswer, waitFor, type Loop } from "./loop.ts";
 import { answerOf, mistakesIn, testsIn, type Answer, type RedAnswer, type Waiting } from "./ci.ts";
@@ -131,10 +133,10 @@ test("only our own approved tickets are built", () => {
 });
 
 test("an answer goes on only with a ticket that stopped", () => {
-	const ticket = { number: 74, status: "Building", isFeature: false };
+	const ticket = { number: 74, status: "Stopped", isFeature: false };
 	assert.equal(wrongAnswer(ticket, true, "Use the first one."), undefined);
 	assert.match(wrongAnswer(ticket, false, "Use the first one.")!, /did not stop/);
-	assert.match(wrongAnswer({ ...ticket, status: "Refined" }, true, "Use the first one.")!, /is in Refined/);
+	for (const status of ["Refined", "Building", "Checking"]) assert.match(wrongAnswer({ ...ticket, status }, true, "Use the first one.")!, new RegExp(`is in ${status}`));
 	assert.match(wrongAnswer({ ...ticket, isFeature: true }, true, "Use the first one.")!, /ticket_deliver/);
 	assert.match(wrongAnswer(ticket, true, " ")!, /empty/);
 	assert.match(wrongAnswer(ticket, true, ["It is in ", "home", "someone"].join("/"))!, /home folder/);
@@ -173,7 +175,7 @@ test("what is in Next is worked out, what is in Backlog is not", () => {
 	assert.deepEqual(toBuild(tickets, "me"), [4]);
 });
 
-const built = (number: number, feature?: number) => approved(number, [], { feature, status: "Building", built: true });
+const built = (number: number, feature?: number) => approved(number, [], { feature, status: "Checking", built: true });
 
 test("a ticket starts when it is still approved", () => {
 	assert.equal(mayStart(approved(1), [], "me"), true);
@@ -188,6 +190,15 @@ test("inside its feature a ticket only waits until the other one is built", () =
 	assert.deepEqual(toBuild([waiting, approved(2, [], { feature: 10 })], "me"), [2, 1]);
 });
 
+test("a ticket in Checking that is not built yet does not let another one start, one in Review does", () => {
+	const waiting = approved(1, [2], { feature: 10 });
+	for (const [status, starts] of [["Checking", false], ["Review", true]] as const) {
+		const other = approved(2, [], { feature: 10, status });
+		assert.equal(mayStart(waiting, [other], "me"), starts);
+		assert.deepEqual(toBuild([waiting, other], "me"), starts ? [1] : []);
+	}
+});
+
 test("outside of its feature a ticket waits until the other one is merged", () => {
 	for (const [feature, other] of [[10, 20], [10, undefined], [undefined, 10], [undefined, undefined]]) {
 		const waiting = approved(1, [2], { feature });
@@ -198,7 +209,7 @@ test("outside of its feature a ticket waits until the other one is merged", () =
 });
 
 test("a ticket that stopped is not built, so what waits for it does not start", () => {
-	const stopped = approved(2, [], { feature: 10, status: "Building" });
+	const stopped = approved(2, [], { feature: 10, status: "Stopped" });
 	const waiting = approved(1, [2], { feature: 10 });
 	assert.equal(mayStart(waiting, [stopped], "me"), false);
 	assert.deepEqual(toBuild([waiting, stopped], "me"), []);
@@ -304,7 +315,7 @@ test("a ticket is one line, and tells when it is from someone else", () => {
 });
 
 test("the line of a ticket that is built has (built)", () => {
-	assert.equal(line({ ...built(1, 10), difficulty: undefined }, "me"), "#1 Building Feature core  (built)");
+	assert.equal(line({ ...built(1, 10), difficulty: undefined }, "me"), "#1 Checking Feature core  (built)");
 });
 
 async function repository(context: TestContext) {
@@ -490,16 +501,16 @@ test("the pull request opens earlier when the user has to feel a ticket, and the
 	const rest = approved(2, [], { feature: 10 });
 	assert.deepEqual(toDeliver([felt, rest]), [10]);
 	assert.deepEqual(toBuild([felt, rest], "me"), []);
-	const testing = { ...felt, status: "Testing", built: false };
-	assert.equal(mayStart(rest, [testing], "me"), false);
+	const inReview = { ...felt, status: "Review", built: false };
+	assert.equal(mayStart(rest, [inReview], "me"), false);
 	assert.deepEqual(toBuild([rest], "me"), [2]);
 });
 
 test("the next pull request waits for the merge, the rest is built meanwhile", () => {
-	const testing = approved(1, [], { feature: 10, status: "Testing" });
-	assert.equal(mayStart(approved(2, [1], { feature: 10 }), [testing], "me"), true);
-	assert.deepEqual(toDeliver([testing, built(2, 10)]), []);
-	assert.match(wrongDelivery(10, [testing, built(2, 10)])!, /merged first/);
+	const inReview = approved(1, [], { feature: 10, status: "Review" });
+	assert.equal(mayStart(approved(2, [1], { feature: 10 }), [inReview], "me"), true);
+	assert.deepEqual(toDeliver([inReview, built(2, 10)]), []);
+	assert.match(wrongDelivery(10, [inReview, built(2, 10)])!, /merged first/);
 });
 
 test("only what the reviewer says has to be solved first holds the pull request", () => {
@@ -1002,8 +1013,8 @@ test("a circle is refused, also with the tool that only changes the order", () =
 });
 
 test("a ticket that is being built is not changed", () => {
-	const tickets = [inColumn(1, "Building"), inColumn(2, "Testing"), inColumn(3, "Refined"), inColumn(4, "Approved")];
-	for (const number of [1, 2]) {
+	const tickets = [inColumn(1, "Building"), inColumn(2, "Checking"), inColumn(3, "Refined"), inColumn(4, "Approved"), inColumn(5, "Review"), inColumn(6, "Stopped")];
+	for (const number of [1, 2, 5, 6]) {
 		assert.match(wrongToPlan(number, tickets)!, /not changed/);
 		assert.match(wrongWaits(number, [3], tickets)!, /not changed/);
 		assert.match(wrongPlace([3, number], tickets)!, /not changed/);
@@ -2003,7 +2014,7 @@ test("after a restart the watching goes on, and an answer is used once", async (
 	const save = (waiting?: Waiting) => fs.writeFileSync(file, JSON.stringify({ ci: waiting }));
 	const read = (): { ci?: Waiting } => JSON.parse(fs.readFileSync(file, "utf8"));
 	save(pushed);
-	const ticket = approved(1, [], { status: "Building", atCi: !!read().ci });
+	const ticket = approved(1, [], { status: "Checking", atCi: !!read().ci });
 	assert.equal(hasWorkForChain([ticket], [ticket], "me"), true);
 	assert.equal(hasWorkForChain([{ ...ticket, atCi: false }], [ticket], "me"), false);
 
@@ -2150,10 +2161,10 @@ test("something breaking in the review of a whole feature holds its pull request
 
 test("what a builder asks stays in the queue until its ticket goes on", () => {
 	const queue = queueWith(["question", "asks", 0, [1]]);
-	const building = [approved(1, [], { status: "Building" })];
-	settle(queue, building, () => true, 10);
+	const stopped = [approved(1, [], { status: "Stopped" })];
+	settle(queue, stopped, () => true, 10);
 	assert.equal(queue.items.length, 1);
-	settle(queue, building, () => false, 10);
+	settle(queue, stopped, () => false, 10);
 	assert.equal(queue.items.length, 0);
 });
 
@@ -2280,4 +2291,128 @@ test("a step is not told again after a restart", async () => {
 	const saved = JSON.stringify(await tellStep(started("some/model", ""), [], post, "started"));
 	await tellStep(started("some/model", ""), JSON.parse(saved), post, "started");
 	assert.equal(posted.length, 1);
+});
+
+const played = (number: number, other: Partial<Played> = {}): Played => ({ number, title: `Work ${number}`, body: fill(ticketTemplate("Feature"), parts(ticketParts)), ...other });
+
+function newFolder(context: TestContext): string {
+	const folder = fs.mkdtempSync(path.join(os.tmpdir(), "tickets-"));
+	context.after(() => fs.rmSync(folder, { recursive: true }));
+	return folder;
+}
+
+describe("the columns of the board while the chain runs", { concurrency: true }, () => {
+	test("a ticket moves when a step starts, and goes back to Building with its builder", async (context) => {
+		const script = { "ci-1": ["failure", "success"], "review-1": ["high"] };
+		const board = await playBoard(newFolder(context), [played(1)], { 1: "Approved" }, STATUSES, script);
+		await board.run();
+		const red = ["Building", "Checking"];
+		const sentBack = ["Building", "Checking"];
+		assert.deepEqual(board.movesOf(1), [...red, ...sentBack, "Building", "Checking", "Review"]);
+	});
+
+	test("a ticket that stops stays in Stopped, and goes on when the user drags it to Approved", async (context) => {
+		const script = { "build-1": ["asks"], "review-2": ["stops", "stops"] };
+		const board = await playBoard(newFolder(context), [played(1), played(2)], { 1: "Approved", 2: "Approved" }, STATUSES, script);
+		await board.run();
+		assert.deepEqual(board.movesOf(1), ["Building", "Stopped"]);
+		assert.deepEqual(board.movesOf(2), ["Building", "Checking", "Stopped"]);
+		await board.run();
+		assert.deepEqual([board.columnOf(1), board.columnOf(2)], ["Stopped", "Stopped"]);
+		for (const number of [1, 2]) board.drag(number, "Approved");
+		await board.run();
+		assert.deepEqual(board.movesOf(1).slice(2), ["Building", "Checking", "Review"]);
+		assert.deepEqual(board.movesOf(2).slice(3), ["Checking", "Review"]);
+		assert.equal(await board.builds(2), 1);
+	});
+
+	test("a feature is in Checking while the whole is reviewed, and in Review with its tickets", async (context) => {
+		const issues = [played(10, { isFeature: true }), played(1, { feature: 10 }), played(2, { feature: 10, waitsFor: [1] })];
+		const board = await playBoard(newFolder(context), issues, { 10: "Building", 1: "Approved", 2: "Approved" }, STATUSES, { "feature-10": ["stops", "stops"] });
+		await board.run();
+		assert.deepEqual(board.movesOf(10), ["Checking", "Stopped"]);
+		assert.deepEqual([board.columnOf(1), board.columnOf(2)], ["Checking", "Checking"]);
+		board.goesOn(10);
+		await board.run();
+		assert.deepEqual(board.movesOf(10).slice(2), ["Checking", "Review"]);
+		for (const number of [1, 2]) assert.deepEqual(board.movesOf(number), ["Building", "Checking", "Review"]);
+	});
+
+	test("a feature that the user did not approve keeps its column while a ticket under it is built", async (context) => {
+		const issues = [played(10, { isFeature: true }), played(1, { feature: 10 })];
+		const board = await playBoard(newFolder(context), issues, { 10: "Refined", 1: "Approved" }, STATUSES);
+		await board.run();
+		assert.equal(board.columnOf(1), "Review");
+		assert.equal(board.columnOf(10), "Refined");
+	});
+
+	test("the work goes on when GitHub refuses a move, and the column is made right later", async (context) => {
+		const refuse = ["1 Building", "1 Building", "1 Checking", "1 Checking", "1 Review", "1 Review"];
+		const board = await playBoard(newFolder(context), [played(1)], { 1: "Approved" }, STATUSES, { refuse });
+		await board.run();
+		assert.deepEqual(board.movesOf(1), ["Checking"]);
+		await board.run();
+		assert.deepEqual(board.movesOf(1), ["Checking", "Review"]);
+		assert.equal(await board.builds(1), 1);
+	});
+
+	test("a column that is missing on the board is named in the error, and the ticket still goes on after it", async (context) => {
+		const names = STATUSES.filter((name) => name !== "Stopped");
+		const board = await playBoard(newFolder(context), [played(1)], { 1: "Approved" }, names, { "build-1": ["asks"] });
+		assert.match(await board.run(), /#1 is not moved: The board has no column Stopped\./);
+		assert.equal(board.columnOf(1), "Building");
+		board.drag(1, "Approved");
+		await board.run();
+		assert.equal(board.columnOf(1), "Review");
+	});
+});
+
+/** A board in memory. What is in `broken` fails. */
+function smallBoard(column: string) {
+	const state = { column, broken: [] as ("read" | "put")[], refused: undefined as Refused | undefined };
+	const fail = (what: "read" | "put") => assert.ok(!state.broken.includes(what), "GitHub refuses it");
+	const board: Board = {
+		columnOf: async () => (fail("read"), state.column),
+		put: async (_number, to) => (fail("put"), void (state.column = to)),
+		refusedOf: () => state.refused,
+		save: (_number, refused) => void (state.refused = refused),
+	};
+	return { state, move: (to: Status, from?: readonly string[]) => moveOrLater(board, 1, to, from), again: () => moveAgain(board, 1), now: () => columnNow(state.column, state.refused) };
+}
+
+test("a refused move counts for the work, and only the last one is done later", async () => {
+	for (const broken of ["read", "put"] as const) {
+		const { state, move, again, now } = smallBoard("Approved");
+		state.broken = [broken];
+		await move("Building");
+		await move("Checking");
+		assert.equal(state.column, "Approved");
+		assert.equal(now(), "Checking");
+		await assert.rejects(again(), /refuses/);
+		state.broken = [];
+		await again();
+		assert.deepEqual([state.column, state.refused], ["Checking", undefined]);
+	}
+});
+
+test("what the user drags after a refused move stays where it is", async () => {
+	const { state, move, again, now } = smallBoard("Building");
+	state.broken = ["put"];
+	await move("Stopped");
+	state.broken = [];
+	state.column = "Approved";
+	assert.equal(now(), "Approved");
+	await again();
+	assert.deepEqual([state.column, state.refused], ["Approved", undefined]);
+});
+
+test("a feature that is not approved is also not moved later, one that is approved is", async () => {
+	for (const [column, after] of [["Refined", "Refined"], ["Checking", "Stopped"]]) {
+		const { state, move, again } = smallBoard(column);
+		state.broken = ["read"];
+		await move("Stopped", BEING_BUILT);
+		state.broken = [];
+		await again();
+		assert.equal(state.column, after);
+	}
 });
