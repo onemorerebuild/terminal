@@ -7,6 +7,8 @@
 	"refine_after_minutes": 15,
 	"quiet_minutes": 3,
 	"interrupt_after_minutes": 15,
+	"log_minutes": 5,
+	"log_model": "anthropic/claude-haiku-5-5:low",
 	"nearly_empty": 3,
 	"not_looked_at": 20,
 	"difficulties": {

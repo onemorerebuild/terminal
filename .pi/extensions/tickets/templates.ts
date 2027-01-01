@@ -43,6 +43,11 @@ export const stepProfile = (root: string, step: string): string | undefined => s
 /** How long nothing is added to Next before a round of refining starts. */
 export const refineAfterMinutes = (root: string): number => settings(root).refine_after_minutes;
 
+/** How often the new part of a session goes in the progress log. */
+export const logMinutes = (root: string): number => settings(root).log_minutes;
+
+export const logModel = (root: string): string => settings(root).log_model;
+
 /** When a round of the keeper starts by itself. */
 export const keeperLimits = (root: string): KeeperLimits => {
 	const { nearly_empty, not_looked_at } = settings(root);
