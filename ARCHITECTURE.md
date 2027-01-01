@@ -72,3 +72,5 @@ Resize:  window -> vt and pty
 The git hook of devenv refuses a commit that `cargo fmt` or `clippy` finds wrong, and `devenv test` runs the same hook. The lints are in the root `Cargo.toml`, their limits in `clippy.toml`. Every crate takes them over with `[lints] workspace = true`.
 
 A second hook, `.pi/extensions/tickets/commit-hook.ts`, refuses a new commit with a wrong name, without our signature, or with the path of a home folder. The rules are in `rules.ts`. `install-commit-check.sh` puts it in the config of git, not in the hooks folder: an older worktree can not put an old hook over it.
+
+CI takes its caches of Nix and Cargo from `main`: after each merge the workflow Test fills them there, without running the tests. Branches only read them.
