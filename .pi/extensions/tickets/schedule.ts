@@ -1,26 +1,72 @@
 // Which work runs at the same time, and what has to wait for each other.
-import type { Job, News, Ticket } from "./rules.ts";
+import { type Checked, hasQuestion, type Job, type News, questionText, type Ticket } from "./rules.ts";
+
+export type RoundTicket = Pick<Ticket, "number" | "title" | "status"> & { body: string };
 
 export type Round = {
 	refine: () => Promise<void>;
+	check: (tickets: RoundTicket[]) => Promise<void>;
+	/** What the last check found, nothing when the checker did not get to the ticket. */
+	pointsOf: (number: number) => string[] | undefined;
+	repair: (found: Checked[]) => Promise<void>;
+	sayOpen: (open: Checked) => Promise<void>;
 	plan: () => Promise<void>;
-	tickets: () => Promise<Pick<Ticket, "number" | "status">[]>;
+	tickets: () => Promise<RoundTicket[]>;
 	tell: (kind: News["kind"], text: string, tickets?: number[]) => void;
 	askApproval: (heading: string, numbers: number[]) => Promise<string>;
 	refineLog: string;
 };
 
 const named = (numbers: number[]) => numbers.map((number) => `#${number}`).join(", ");
+const numbersOf = (tickets: { number: number }[]) => tickets.map(({ number }) => number);
 
-/** The refiner, then the planner, and only then the user hears that there is something to read. */
-export async function runRound(numbers: number[], { refine, plan, tickets, tell, askApproval, refineLog }: Round): Promise<void> {
-	const inColumn = async (column: string) => (await tickets()).filter(({ status }) => status === column).map(({ number }) => number);
+/** Gives the tickets in which something was found. */
+async function look(tickets: RoundTicket[], { check, pointsOf, tell }: Round): Promise<Checked[]> {
+	if (!tickets.length) return [];
+	let why = "The checker said nothing about them.";
+	try {
+		await check(tickets);
+	} catch (error) {
+		console.error(error);
+		why = `The checker stopped: ${(error as Error).message}.`;
+	}
+	const checked = numbersOf(tickets).map((number) => ({ number, points: pointsOf(number) }));
+	const missed = checked.filter(({ points }) => !points);
+	if (missed.length) tell("stopped", `Not checked: ${named(numbersOf(missed))}. ${why}`);
+	return checked.flatMap(({ number, points }) => (points?.length ? [{ number, points }] : []));
+}
+
+/** What the checker finds goes back to the refiner once. Gives what is still open after that. */
+async function checkAndRepair(toRead: () => Promise<RoundTicket[]>, round: Round): Promise<Checked[]> {
+	const first = await toRead();
+	const found = await look(first, round);
+	if (!found.length) return [];
+	try {
+		await round.repair(found);
+	} catch (error) {
+		console.error(error);
+		round.tell("stopped", `The refiner stopped while it repaired ${named(numbersOf(found))}: ${(error as Error).message}.`);
+	}
+	// The repair can also have made new tickets.
+	const isFine = (number: number) => numbersOf(first).includes(number) && !numbersOf(found).includes(number);
+	return look((await toRead()).filter(({ number }) => !isFine(number)), round);
+}
+
+/** The refiner, the checker, then the planner, and only then the user hears that there is something to read. */
+export async function runRound(numbers: number[], round: Round): Promise<void> {
+	const { refine, plan, sayOpen, tickets, tell, askApproval, refineLog } = round;
+	const inColumn = async (column: string) => (await tickets()).filter(({ status }) => status === column);
 	const before = await inColumn("Refined");
-	const toRead = async () => (await inColumn("Refined")).filter((number) => !before.includes(number));
+	const toRead = async () => (await inColumn("Refined")).filter(({ number }) => !numbersOf(before).includes(number));
+	const tellQuestions = async () => {
+		const isOld = ({ number, body }: RoundTicket) => before.some((old) => old.number === number && old.body === body);
+		const asking = (await inColumn("Refined")).filter((ticket) => hasQuestion(ticket.body) && !isOld(ticket));
+		for (const { number } of asking) tell("refining", questionText(number), [number]);
+	};
 	let stopped = false;
 	try {
 		await refine();
-		const left = (await inColumn("Next")).filter((number) => numbers.includes(number));
+		const left = numbersOf(await inColumn("Next")).filter((number) => numbers.includes(number));
 		if (left.length) throw new Error(`${named(left)} did not get to Refined`);
 	} catch (error) {
 		stopped = true;
@@ -28,14 +74,18 @@ export async function runRound(numbers: number[], { refine, plan, tickets, tell,
 		// No tickets, so that it stays in the queue until the user heard it.
 		tell("stopped", `The refiner stopped: ${(error as Error).message}. The rest goes along with the next round, see ${refineLog}.`);
 	}
-	if (stopped && !(await toRead()).length) return;
+	if (stopped && !(await toRead()).length) return tellQuestions();
+	const open = await checkAndRepair(toRead, round);
 	try {
 		await plan();
 	} catch (error) {
 		console.error(error);
 		tell("stopped", `The planner stopped: ${(error as Error).message}. The order is not checked.`);
 	}
-	const ready = await toRead();
+	// After the planner, which would send a ticket with an open point back to the refiner.
+	for (const one of open) await sayOpen(one);
+	await tellQuestions();
+	const ready = numbersOf(await toRead());
 	if (ready.length) tell("approve", await askApproval("Ready to read in Refined", ready), ready);
 }
 

@@ -718,16 +718,46 @@ test("a ticket that goes back to Next starts a new round, also when no window sa
 	assert.deepEqual(startRound(queue, [7], 35 * MINUTE, 15, false), [7]);
 });
 
-async function roundOf(statusAfterRefiner: string[], planner: () => void = () => {}) {
-	let tickets = statusAfterRefiner.map((_status, index) => ({ number: index + 1, status: "Next" }));
+const QUESTION = "**Question for you:** which key?";
+
+/** What one round does. Each `looks` is what the checker finds at that look, "stops" is when it stops halfway. */
+async function roundOf({ refined, before = Object.fromEntries(Object.keys(refined).map((number) => [number, "Next"])), repaired = refined, looks = [], planner = () => {}, repair = () => {} }: {
+	before?: Record<number, string>;
+	refined: Record<number, string>;
+	repaired?: Record<number, string>;
+	looks?: (Record<number, string[]> | "stops")[];
+	planner?: () => void;
+	repair?: () => void;
+}) {
+	const NOT_REFINED = ["Next", "Approved"];
+	const ticketsOf = (texts: Record<number, string>) =>
+		Object.entries(texts).map(([number, text]) => ({ number: Number(number), title: "A", status: NOT_REFINED.includes(text) ? text : "Refined", body: text }));
+	let tickets = ticketsOf(before);
+	let points: Record<number, string[]> = {};
 	const happened: string[] = [];
 	const queue = queueWith();
-	await runRound(tickets.map(({ number }) => number), {
+	await runRound(toRefine(tickets as Ticket[]), {
 		askApproval: async (heading, numbers) => `${heading}: ${numbers.map((number) => `#${number}`).join(", ")}`,
 		refine: async () => {
 			happened.push("refiner");
-			tickets = statusAfterRefiner.map((status, index) => ({ number: index + 1, status }));
+			tickets = ticketsOf(refined);
 		},
+		check: async (given) => {
+			const look = looks.shift() ?? {};
+			happened.push(`checker of ${given.map(({ number, body }) => `#${number} ${body}`).join(", ")}`);
+			if (look === "stops") {
+				points = { [given[0].number]: [] };
+				throw new Error("no model");
+			}
+			points = Object.fromEntries(given.map(({ number }) => [number, look[number] ?? []]));
+		},
+		pointsOf: (number) => points[number],
+		repair: async (found) => {
+			happened.push(`repair of ${found.map(({ number, points }) => `#${number} ${points}`).join(", ")}`);
+			repair();
+			tickets = ticketsOf(repaired);
+		},
+		sayOpen: async ({ number, points }) => void happened.push(`under #${number}: ${points}`),
 		plan: async () => {
 			happened.push("planner");
 			planner();
@@ -739,43 +769,68 @@ async function roundOf(statusAfterRefiner: string[], planner: () => void = () =>
 			put(queue, { kind, text, tickets: numbers }, 0);
 		},
 	});
-	return { happened, queue };
+	return { happened, queue, told: queue.items.map(({ text }) => text) };
 }
+
+const stopsWith = (reason: string) => () => {
+	throw new Error(reason);
+};
 
 test("the message that a round is ready comes once, after the planner", async (context) => {
 	context.mock.method(console, "error", () => {});
-	const { happened, queue } = await roundOf(["Refined", "Refined"]);
-	assert.deepEqual(happened, ["refiner", "planner", "approve"]);
+	const { happened, queue } = await roundOf({ refined: { 1: "a", 2: "b" } });
+	assert.deepEqual(happened, ["refiner", "checker of #1 a, #2 b", "planner", "approve"]);
 	assert.deepEqual(queue.items.map(({ text, tickets }) => [text, tickets]), [["Ready to read in Refined: #1, #2", [1, 2]]]);
 
-	assert.deepEqual((await roundOf(["Refined", "Next"])).happened, ["refiner", "stopped", "planner", "approve"]);
-	assert.deepEqual((await roundOf(["Next"])).happened, ["refiner", "stopped"]);
-	const stopped = await roundOf(["Refined"], () => {
-		throw new Error("no model");
-	});
-	assert.deepEqual(stopped.happened, ["refiner", "planner", "stopped", "approve"]);
+	assert.deepEqual((await roundOf({ refined: { 1: "a", 2: "Next" } })).happened, ["refiner", "stopped", "checker of #1 a", "planner", "approve"]);
+	assert.deepEqual((await roundOf({ refined: { 1: "Next" } })).happened, ["refiner", "stopped"]);
+	assert.deepEqual((await roundOf({ refined: { 1: "a" }, planner: stopsWith("no model") })).happened, ["refiner", "checker of #1 a", "planner", "stopped", "approve"]);
 });
 
 test("what the refiner made itself is ready to read too, and what was in Refined already is not told again", async () => {
-	const told: string[] = [];
-	let tickets = [{ number: 1, status: "Next" }, { number: 2, status: "Refined" }];
-	const round = {
-		plan: async () => void told.push("planner"),
-		tickets: async () => tickets,
-		refineLog: "refine.log",
-		askApproval: async (heading: string, numbers: number[]) => `${heading}: ${numbers.map((number) => `#${number}`).join(", ")}`,
-		tell: (_kind: string, text: string) => void told.push(text),
-	};
-	await runRound([1], {
-		...round,
-		refine: async () => void (tickets = [{ number: 1, status: "Refined" }, { number: 2, status: "Refined" }, { number: 3, status: "Refined" }]),
-	});
-	assert.deepEqual(told, ["planner", "Ready to read in Refined: #1, #3"]);
+	const made = await roundOf({ before: { 1: "Next", 2: "old" }, refined: { 1: "a", 2: "old", 3: "c" } });
+	assert.deepEqual(made.happened, ["refiner", "checker of #1 a, #3 c", "planner", "approve"]);
+	assert.deepEqual(made.told, ["Ready to read in Refined: #1, #3"]);
+	assert.deepEqual((await roundOf({ before: { 1: "Next", 2: "old" }, refined: { 2: "old" } })).happened, ["refiner", "planner"]);
+});
 
-	told.length = 0;
-	tickets = [{ number: 1, status: "Next" }, { number: 2, status: "Refined" }];
-	await runRound([1], { ...round, refine: async () => void (tickets = [{ number: 2, status: "Refined" }]) });
-	assert.deepEqual(told, ["planner"]);
+test("what the checker finds goes back once, and what is still open then is under the ticket before the user hears of it", async () => {
+	const solved = await roundOf({ refined: { 1: "a", 2: "b" }, repaired: { 1: "a", 2: "better" }, looks: [{ 2: ["Which key?"] }] });
+	assert.deepEqual(solved.happened, ["refiner", "checker of #1 a, #2 b", "repair of #2 Which key?", "checker of #2 better", "planner", "approve"]);
+
+	const open = await roundOf({ refined: { 2: "b" }, looks: [{ 2: ["Which key?"] }, { 2: ["Still which key?"] }] });
+	assert.deepEqual(open.happened, ["refiner", "checker of #2 b", "repair of #2 Which key?", "checker of #2 b", "planner", "under #2: Still which key?", "approve"]);
+});
+
+test("a ticket that the repair made is checked too, and one that the user approved meanwhile is left alone", async () => {
+	const { happened } = await roundOf({ refined: { 1: "a", 2: "b" }, repaired: { 1: "a", 2: "Approved", 3: "c" }, looks: [{ 2: ["Too much."] }] });
+	assert.deepEqual(happened, ["refiner", "checker of #1 a, #2 b", "repair of #2 Too much.", "checker of #3 c", "planner", "approve"]);
+});
+
+test("a checker or a repair that stops does not stop the round, and the user hears which tickets were not checked", async (context) => {
+	context.mock.method(console, "error", () => {});
+	const first = await roundOf({ refined: { 1: "a", 2: "b", 3: "c" }, looks: ["stops"] });
+	assert.deepEqual(first.told, ["Not checked: #2, #3. The checker stopped: no model.", "Ready to read in Refined: #1, #2, #3"]);
+	// The queue throws away what is about a ticket without a problem.
+	assert.deepEqual(first.queue.items[0].tickets, []);
+
+	const repair = await roundOf({ refined: { 1: "a" }, looks: [{ 1: ["Which key?"] }, { 1: ["Which key?"] }], repair: stopsWith("no model") });
+	assert.deepEqual(repair.happened, ["refiner", "checker of #1 a", "repair of #1 Which key?", "stopped", "checker of #1 a", "planner", "under #1: Which key?", "approve"]);
+});
+
+test("a question of the refiner comes at the end of the round, once, and not for a text that did not change", async (context) => {
+	context.mock.method(console, "error", () => {});
+	const { happened, queue } = await roundOf({ before: { 1: "Next", 2: QUESTION, 3: "old" }, refined: { 1: QUESTION, 2: QUESTION, 3: `new ${QUESTION}` }, looks: [{ 1: ["Which key?"] }] });
+	assert.deepEqual(happened.slice(-4), ["planner", "refining", "refining", "approve"]);
+	assert.deepEqual(queue.items.filter(({ kind }) => kind === "refining").map(({ tickets }) => tickets), [[1], [3]]);
+	// The refiner stopped after it changed what was in Refined already.
+	assert.deepEqual((await roundOf({ before: { 1: "Next", 3: "old" }, refined: { 1: "Next", 3: QUESTION } })).happened, ["refiner", "stopped", "refining"]);
+});
+
+test("the checker can read the code and give what it found, and nothing else", async (context) => {
+	const { tools, startsWith } = readProfile(path.resolve(import.meta.dirname, "../../.."), "check");
+	assert.deepEqual(await toolsOfRole(context, { TICKET_ROLE: "check" }), ["ticket_check"]);
+	assert.deepEqual([tools, startsWith], [["read", "grep", "find", "ls", "ticket_check"], []]);
 });
 
 /** pi gives these packages to an extension, a test does not have them. */
@@ -1656,7 +1711,7 @@ test("the last part is done when pi is gone, also when it was killed", async (co
 });
 
 test("the session of every agent is followed for the log", async (context) => {
-	for (const role of ["build", "review", "refine", "plan", "keep", "research"]) {
+	for (const role of ["build", "review", "refine", "check", "plan", "keep", "research"]) {
 		const { events } = await startRole(context, { TICKET: "1", TICKET_ROLE: role });
 		for (const event of ["session_start", "session_shutdown"]) assert.ok(events.includes(event), `${role} ${event}`);
 	}
@@ -2442,7 +2497,7 @@ test("what only looks like one of these is not stopped", () => {
 
 test("every agent of the ticket tools is stopped, the session of the user is not", async (context) => {
 	const push = { toolName: "bash", input: { command: "git push" } };
-	for (const role of ["build", "review", "refine", "plan", "keep", "research"])
+	for (const role of ["build", "review", "refine", "check", "plan", "keep", "research"])
 		assert.ok((await callsOfRole(context, { TICKET: "1", TICKET_ROLE: role }, push)).includes(insteadOfPush), role);
 	assert.ok(!(await callsOfRole(context, {}, push)).includes(insteadOfPush));
 });
@@ -3404,6 +3459,26 @@ describe("what stands still is tried again once", { concurrency: true }, () => {
 		assert.deepEqual(triedLines(board), ["#4 Nothing ran for it. This step was started again: refine.", "#4 The refiner took longer than its 0.05 minutes, and was stopped and started again."]);
 		const [first, second, ...more] = board.sessionsOf("refine");
 		assert.deepEqual([second, more, board.sessionsOf("plan").length], [first, [], 1]);
+	});
+
+	test("the checker gets its ticket back from the same refiner once, and a checker that stops is told", async (context) => {
+		const board = await playBoard(newFolder(context), [played(4), played(5)], { 4: "Next", 5: "Next" }, STATUSES, { "check-4": ["Which key?", "Still which key?"] });
+		await seeTwice(board);
+		await board.waitFor(() => board.told().length > 0);
+		const [refiner, checker] = ["refine", "check"].map((role) => board.sessionsOf(role));
+		assert.deepEqual([refiner, checker].map((sessions) => [sessions.length, new Set(sessions).size]), [[2, 1], [2, 1]]);
+		assert.match(board.repair(), /#4:\n- Which key\?/);
+		assert.match(board.commentsOf(4), /^\*\*checker\*\*\n\nStill open after the check:\n\n- Still which key\?$/m);
+		assert.doesNotMatch(board.commentsOf(5), /checker/);
+		assert.deepEqual(board.told().map((text) => text.split("\n")[0]), ["Ready to read in Refined:"]);
+
+		const stops = await playBoard(newFolder(context), [played(4), played(5)], { 4: "Next", 5: "Next" }, STATUSES, { "check-5": ["stops"] });
+		// An earlier round found nothing in it.
+		stops.log("5.json", JSON.stringify({ points: [] }));
+		await seeTwice(stops);
+		await stops.waitFor(() => stops.told().length > 1);
+		assert.match(stops.told()[0], /^Not checked: #5\. The checker stopped: env stopped with 1, see check-\d+-1\.log\.$/);
+		assert.match(stops.told()[1], /^Ready to read in Refined:/);
 	});
 });
 
