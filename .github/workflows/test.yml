@@ -25,7 +25,7 @@ jobs:
           # To see where the branch left main
           fetch-depth: 0
 
-      # Nothing is tested when a pull request has all of main, and its commit was green at its push.
+      # Nothing is tested when a pull request has all of main, and its commit was green at the push of its branch.
       # Only the ticket tools are tested when every changed file is in .pi or is a document.
       # A test of Rust reads docs/settings.md.
       - name: Look what to test
@@ -35,9 +35,10 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           PULL_REQUEST_COMMIT: ${{ github.event.pull_request.head.sha }}
+          PULL_REQUEST_BRANCH: ${{ github.head_ref }}
         run: |
           if [[ -n $PULL_REQUEST_COMMIT ]] && git merge-base --is-ancestor origin/main "$PULL_REQUEST_COMMIT"; then
-            green=$(gh run list --workflow test.yml --event push --commit "$PULL_REQUEST_COMMIT" --status success --limit 1 --json databaseId --jq length)
+            green=$(gh run list --workflow test.yml --event push --branch "$PULL_REQUEST_BRANCH" --commit "$PULL_REQUEST_COMMIT" --status success --limit 1 --json databaseId --jq length)
             if [[ $green == 1 ]]; then
               echo tests=none >> "$GITHUB_OUTPUT"
               exit
