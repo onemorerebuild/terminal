@@ -11,7 +11,7 @@ import { columnNow, moveAgain, moveOrLater, type Board, type Refused } from "./c
 import { changedBy, DEV, mergeWithDev, wrongWork } from "./branches.ts";
 import { command, isAlive } from "./github.ts";
 import { anotherBuilder, built as builtStep, commentOf, goesOn, inDev, reviewedGood, sentBack, started, stoppedAt, tellStep, testFailed, waits, wentOn, wrongComment, type Step } from "./steps.ts";
-import { ALL_CHANGES, countWords, approvalText, firstSentence, reviewText, BEING_BUILT, handoverText, STATUSES, type Status, wrongHandover, columnId, commentsText, ticketFile, nextJobs, explain, fill, folderName, line, list, mayStart, orderChanges, readNews, readTemplate, section, toApprove, toBuild, toRefine, wrongClose, hasQuestion, type Ticket, wrongBody, wrongFound, wrongNew, wrongOrder, wrongParts, wrongTitle, wrongToBuild, wrongUpdate, hasText, refused, resultWithoutReview, withRepair, wrongBack, wrongToNext, neededText, wrongPlace, wrongToPlan, wrongWaits, ticketOfFinding, wrongResult, type Finding, withAnswer, wrongAnswer, hasWorkForChain, wrongCommit, type Commit, asSaid, isAnswered, wrongReply, wrongText, wrongKeptText, wrongToKeep } from "./rules.ts";
+import { ALL_CHANGES, countWords, approvalText, firstSentence, reviewText, BEING_BUILT, handoverText, STATUSES, type Status, wrongHandover, columnId, commentsText, ticketFile, nextJobs, explain, fill, folderName, line, list, mayStart, orderChanges, readNews, readTemplate, section, toApprove, toBuild, toRefine, wrongClose, hasQuestion, type Ticket, wrongBody, wrongFound, wrongNew, wrongOrder, wrongParts, wrongTitle, wrongToBuild, wrongUpdate, hasText, refused, resultWithoutReview, withRepair, wrongBack, wrongFeature, wrongToNext, neededText, wrongPlace, wrongToPlan, wrongWaits, ticketOfFinding, wrongResult, type Finding, withAnswer, wrongAnswer, hasWorkForChain, wrongCommit, type Commit, asSaid, isAnswered, wrongReply, wrongText, wrongKeptText, wrongToKeep } from "./rules.ts";
 import { startHost } from "./host.ts";
 import { reloadWhenNewer } from "./reload.ts";
 import { isNewComment, kindIn, newsForHost, readComments, refineComments, rewrite, sortComments, takeComments, toRefineFor, toSort, whoAnswers, type CommentKind, type Taken, type Written } from "./comments.ts";
@@ -451,8 +451,8 @@ test("the list only counts what is for later", () => {
 test("dragging a feature approves what is in Refined, and nothing else", () => {
 	const under = (number: number, status: string, feature = 10) => approved(number, [], { feature, status });
 	const tickets = [
-		approved(10, [], { isFeature: true }), approved(20, [], { isFeature: true, status: "Refined" }),
-		under(1, "Refined"), under(2, "Ideas"), under(3, "Backlog"), under(4, "Next"), under(5, "Building"), under(6, "Refined", 20),
+		approved(10, [], { isFeature: true }), approved(20, [], { isFeature: true, status: "Refined" }), approved(30, [], { isFeature: true, status: "Building" }),
+		under(1, "Refined"), under(2, "Ideas"), under(3, "Backlog"), under(4, "Next"), under(5, "Building"), under(6, "Refined", 20), under(8, "Refined", 30),
 		approved(7, [], { status: "Refined" }),
 	];
 	assert.deepEqual(toApprove(tickets), [1]);
@@ -664,7 +664,7 @@ test("the researcher can not change the project or send another researcher", () 
 test("the planner only gets the tools for the order", async (context) => {
 	const planner = await toolsOfRole(context, { TICKET_ROLE: "plan" });
 	const { tools } = readProfile(path.resolve(import.meta.dirname, "../../.."), "plan");
-	assert.deepEqual([...planner].sort(), ["ticket_back", "ticket_difficulty", "ticket_feature", "ticket_list", "ticket_next", "ticket_place", "ticket_read", "ticket_waits"]);
+	assert.deepEqual([...planner].sort(), ["ticket_back", "ticket_difficulty", "ticket_feature", "ticket_list", "ticket_new_feature", "ticket_next", "ticket_place", "ticket_read", "ticket_waits"]);
 	assert.deepEqual(tools.filter((tool) => !["read", "grep", "find", "ls"].includes(tool)).sort(), [...planner].sort());
 });
 
@@ -689,6 +689,16 @@ test("a ticket that is being built is not changed", () => {
 	assert.match(wrongPlace([3, 4], tickets)!, /one column/);
 	assert.equal(wrongBack(4, "Too big.", tickets), undefined);
 	assert.match(wrongBack(4, " ", tickets)!, /empty/);
+});
+
+test("a new feature takes only tickets that can go under it", () => {
+	const tickets = [inColumn(1, "Refined"), inColumn(2, "Refined", [1], 10), inColumn(3, "Building"), inColumn(10, "Refined"), { ...inColumn(20, "Refined"), isFeature: true }];
+	const wrong = (...numbers: number[]) => wrongFeature("Title", "What it is for.", numbers, tickets);
+	assert.equal(wrong(1, 2), undefined);
+	assert.match(wrong(1, 3)!, /#3 is in Building/);
+	assert.match(wrong(1, 4)!, /#4 is not open/);
+	assert.match(wrong(1, 20)!, /#20 has tickets under it/);
+	assert.match(wrongFeature("Title", " ", [1, 2], tickets)!, /empty/);
 });
 
 test("only a ticket in Ideas or Backlog that a worked out ticket waits for goes to Next", () => {
@@ -726,7 +736,7 @@ async function roundOf({ refined, before = Object.fromEntries(Object.keys(refine
 	refined: Record<number, string>;
 	repaired?: Record<number, string>;
 	looks?: (Record<number, string[]> | "stops")[];
-	planner?: () => void;
+	planner?: (fresh: number[]) => void;
 	repair?: () => void;
 }) {
 	const NOT_REFINED = ["Next", "Approved"];
@@ -758,9 +768,9 @@ async function roundOf({ refined, before = Object.fromEntries(Object.keys(refine
 			tickets = ticketsOf(repaired);
 		},
 		sayOpen: async ({ number, points }) => void happened.push(`under #${number}: ${points}`),
-		plan: async () => {
+		plan: async (fresh) => {
 			happened.push("planner");
-			planner();
+			planner(fresh);
 		},
 		tickets: async () => tickets,
 		refineLog: "refine.log",
@@ -775,6 +785,12 @@ async function roundOf({ refined, before = Object.fromEntries(Object.keys(refine
 const stopsWith = (reason: string) => () => {
 	throw new Error(reason);
 };
+
+test("the planner hears which tickets are new in Refined", async () => {
+	let heard: number[] = [];
+	await roundOf({ before: { 1: "Next", 2: "old" }, refined: { 1: "a", 2: "old", 3: "c" }, planner: (fresh) => (heard = fresh) });
+	assert.deepEqual(heard, [1, 3]);
+});
 
 test("the message that a round is ready comes once, after the planner", async (context) => {
 	context.mock.method(console, "error", () => {});

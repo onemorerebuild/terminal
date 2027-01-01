@@ -8,7 +8,7 @@ import { Type } from "typebox";
 import { checkAccount, closeAsSame, commentsFile, fetchOrigin, giveEyes, isAlive, isTaken, keepLock, lock, logs, move, newBug, newTicket, nextMilestone, openTickets, placeInColumn, progressLog, progressOf, project, pullRequestFile, putUnder, queueFile, readTicket, refineLock, root, saidLog, say, putInNext, setDifficulty, setWaits, signal, sortLock, startScript, tell, tidy, trees, waitingTickets, writeTicket, writeBody, writtenSince, moveRefused, addComment, addReason, saveProgress, sessions } from "./github.ts";
 import { addFindings, addLine, addProposal, closedQuestions, decisions, giveAtStart, gitStatus, LINE_KINDS, linesOf, openQuestions, readLog, showLines } from "./progress.ts";
 import { addAgain, changeQueue, finish, isForBrief, listQueue, offer, put, putRefused, questionAnswered, readQueue, rememberLookedAt, settle, startKeeping, startRound, takeFirst, takeForBriefs, withTickets, type Item } from "./queue.ts";
-import { approvedFeatures, commentsText, explain, fill, FOR_LATER, hasQuestion, isAnswered, LABELS, line, list, type News, outsiderNote, pointsText, questionText, PLACES_TO_PROPOSE, proposalText, readNews, refused, STATUSES, toApprove, hasWorkForChain, toRefine, wrongBack, wrongToNext, neededText, wrongClose, wrongFound, wrongKeptText, wrongNew, wrongOrder, wrongParts, wrongPlace, wrongReply, wrongToKeep, wrongText, wrongToPlan, wrongToRewrite, wrongUpdate, wrongWaits, WEIGHTS, findingsText, isSerious, wrongResult, withAnswer, wrongAnswer, wrongReasons, type Wait } from "./rules.ts";
+import { approvedFeatures, commentsText, explain, fill, FOR_LATER, hasQuestion, isAnswered, LABELS, line, list, type News, outsiderNote, pointsText, questionText, PLACES_TO_PROPOSE, proposalText, readNews, refused, STATUSES, toApprove, hasWorkForChain, toRefine, wrongBack, wrongToNext, neededText, wrongClose, wrongFeature, wrongFound, wrongKeptText, wrongNew, wrongOrder, wrongParts, wrongPlace, wrongReply, wrongToKeep, wrongText, wrongToPlan, wrongToRewrite, wrongUpdate, wrongWaits, WEIGHTS, findingsText, isSerious, wrongResult, withAnswer, wrongAnswer, wrongReasons, type Wait } from "./rules.ts";
 import { briefsOf } from "./brief.ts";
 import { readPullRequest } from "./pull-request.ts";
 import { built, goesOn, waits, wrongComment } from "./steps.ts";
@@ -370,6 +370,21 @@ function planningTools(pi: ExtensionAPI): void {
 	readingTools(pi);
 	placingTools(pi);
 	orderTool(pi);
+
+	pi.registerTool({
+		name: "ticket_new_feature",
+		label: "Make a feature for tickets that belong together",
+		description: "Make a feature for tickets that belong together and that no feature holds, and put them under it. The feature lands in Next, where the refiner writes its text in its next round. The title is at most 72 characters. The text is at most 300 words: what the whole is for.",
+		promptSnippet: "Make a new feature and put tickets under it",
+		parameters: Type.Object({ title: Type.String(), text: Type.String(), tickets: Type.Array(Type.Integer(), { minItems: 2, uniqueItems: true }) }),
+		async execute(_id, { title, text, tickets }) {
+			refuse(wrongFeature(title, text, tickets, await openTickets()));
+			await checkAccount();
+			const feature = await newTicket(title.trim(), "Feature", text.trim(), "Next");
+			for (const number of tickets) await putUnder(number, feature);
+			return answer(`#${feature} is in Next, with ${tickets.map((number) => `#${number}`).join(", ")} under it.`);
+		},
+	});
 
 	pi.registerTool({
 		name: "ticket_waits",

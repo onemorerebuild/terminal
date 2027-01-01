@@ -26,7 +26,7 @@ Read the rules of a step before you do it.
 
 1. **Map** Read everything in Next together, and what is open around it: features, and tickets that are refined, approved or being built.
    - [rules/map-first.md](rules/map-first.md)
-2. **Link** Put each one with the feature or ticket it belongs to. Double ones become one. A group without a feature gets one, and you say why.
+2. **Link** Put each one with the feature or ticket it belongs to. Double ones become one. An idea that you split gets a feature, and you say why.
    - [rules/link-and-merge.md](rules/link-and-merge.md)
 3. **Clear?** Is it clear what the user means, and what the result is? What the user would notice and did not say becomes a question.
    - [rules/ask-what-was-not-said.md](rules/ask-what-was-not-said.md)

@@ -526,6 +526,15 @@ export function wrongWaits(number: number, waitsFor: number[], tickets: (Placed 
 	return wrongToPlan(number, tickets) ?? wrongOrder(number, waitsFor, feature, tickets);
 }
 
+// A feature that is not made yet has no number, and no ticket has this one.
+const NOT_MADE_YET = 0;
+
+/** A feature that the planner makes, with the tickets that go under it. */
+export function wrongFeature(title: string, text: string, numbers: number[], tickets: (Placed & Pick<Ticket, "status">)[]): string | undefined {
+	const wrongUnderIt = (number: number) => wrongToPlan(number, tickets) ?? wrongOrder(number, tickets.find((ticket) => ticket.number === number)!.blockers, NOT_MADE_YET, tickets);
+	return wrongNew(title, text) ?? numbers.map(wrongUnderIt).find(Boolean);
+}
+
 export function wrongPlace(numbers: number[], tickets: Pick<Ticket, "number" | "status">[]): string | undefined {
 	const wrong = numbers.map((number) => wrongToPlan(number, tickets)).find(Boolean);
 	if (wrong) return wrong;
