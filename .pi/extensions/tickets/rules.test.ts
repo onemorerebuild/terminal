@@ -3466,7 +3466,7 @@ test("the standstill of a feature that waits for a test that never starts is tol
 	// Before the folder is made, so that the chain stops before the folder is removed.
 	let stopChain = async (): Promise<unknown> => undefined;
 	context.after(() => stopChain());
-	const board = await playBoard(newFolder(context), issues, { 10: "Building", 1: "Approved" }, STATUSES, { "mergeable-10": ["CONFLICTING"], "ci-10": ["success", "never"] });
+	const board = await playBoard(newFolder(context), issues, { 10: "Building", 1: "Approved" }, STATUSES, { "mergeable-10": ["CONFLICTING"], "ci-10": ["never"] });
 	const running = () => JSON.parse(board.logged("10.json") || "{}").running;
 	stopChain = await board.runUntil(() => running()?.step === "CI");
 	await board.look();
@@ -3476,6 +3476,8 @@ test("the standstill of a feature that waits for a test that never starts is tol
 	board.log("chain.log", "the last thing that the chain said\n");
 	await board.look();
 	await board.look();
+	// It did not go on, so the wait is real.
+	assert.equal(board.columnOf(10), "Checking");
 	assert.deepEqual(early, []);
 	assert.deepEqual(board.told().filter((text) => text.includes("stands still")), [
 		"#10 stands still: CI, 31 minutes, longer than its 30.\nThe last lines of chain.log:\nthe last thing that the chain said",
