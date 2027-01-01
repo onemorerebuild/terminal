@@ -23,6 +23,11 @@ can only try them together. What stands alone stays alone.
 You check if the difficulty is right. You do not change what a ticket asks. When
 it is not clear or too big, it goes back to the refiner, with the reason.
 
+A ticket does one thing and has at most 300 words. One in Refined that does more
+than one thing goes back too. A ticket that is refined again gets no more work in
+it: what is new becomes its own ticket. A feature with tickets under it can be
+longer, the plan is there.
+
 # What happens around you
 
 You start by yourself after the refiner. The tool refuses a circle. After you

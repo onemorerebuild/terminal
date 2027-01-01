@@ -45,6 +45,7 @@ const FOUND_IN_A_SESSION = 3;
 const UPDATE_CHARACTERS = 280;
 export const TITLE_CHARACTERS = 72;
 const TICKET_WORDS = 300;
+const SPLIT = "Split it into more tickets.";
 const HOME_FOLDER = /\/(home|Users)\/\w+/;
 
 /** Each check gives the reason to refuse a text, or nothing when it is good. */
@@ -74,19 +75,19 @@ const LIST_NUMBER_OR_FENCE = /^\s*(\d+\. |```.*$)/gm;
 /** Markup, such as a dash, the number of a step or the line of a table, is not a word. */
 export const countWords = (text: string) => text.replace(LIST_NUMBER_OR_FENCE, "\n").split(/\s+/).filter((word) => /[\p{L}\p{N}]/u.test(word)).length;
 
-function wrongLength(what: string, text: string): string | undefined {
+function wrongLength(what: string, text: string, advice = ""): string | undefined {
 	const words = countWords(text);
 	if (!words) return `The ${what} is empty.`;
-	if (words > TICKET_WORDS) return `The ${what} has ${words} words, at most ${TICKET_WORDS} are allowed.`;
+	if (words > TICKET_WORDS) return `The ${what} has ${words} words, at most ${TICKET_WORDS} are allowed. ${advice}`.trim();
 	return personal(text);
 }
 
-export const wrongBody = (body: string) => wrongLength("ticket", body);
+export const wrongBody = (body: string, advice?: string) => wrongLength("ticket", body, advice);
 
 /** What is put under a ticket. */
 export const wrongReply = (text: string) => wrongLength("answer", text);
 
-export const wrongNew = (title: string, text: string) => wrongTitle(title) ?? wrongBody(text);
+export const wrongNew = (title: string, text: string) => wrongTitle(title) ?? wrongBody(text, SPLIT);
 
 export type Part = { name: string; hint: string; neverNone: boolean; isList: boolean; byItself: boolean };
 export type Template = { words: number; parts: Part[] };
@@ -123,7 +124,9 @@ export function wrongParts({ words, parts }: Template, filled: Filled[]): string
 		if (!isNone(text) && list && !isList(text)) return `"${name}" is a list, start each line with a dash.`;
 	}
 	const text = filled.map(({ text }) => text).join("\n");
-	if (countWords(text) > words) return `The text has ${countWords(text)} words, at most ${words} are allowed.`;
+	// Only a ticket has this limit, what has a longer one is not split.
+	const advice = words === TICKET_WORDS ? SPLIT : "";
+	if (countWords(text) > words) return `The text has ${countWords(text)} words, at most ${words} are allowed. ${advice}`.trim();
 	return personal(text);
 }
 
@@ -177,6 +180,7 @@ export const ticketOfFinding = (template: Template, { weight, wrong, where, seen
 		{ part: "Should happen", text: should },
 		{ part: "Measured", text: `${seen}\n\nWhere: ${where}\nA review found it, weight ${weight}, pitfall ${pitfall}.` },
 		{ part: "Do", text: should },
+		{ part: "Changes", text: `- ${where}` },
 		{ part: "Feel first", text: "None" },
 		{ part: "Expected", text: `- ${should}` },
 	]);

@@ -6,6 +6,8 @@ The test is one sentence: "After this ticket, ...". It has to be a result somebo
 
 **Do not split** when the parts only do something together: a setting, the code that reads it and its documentation are one ticket. A piece that is too small to be tried on its own goes with the piece it serves.
 
+A ticket does one thing and has at most 300 words, the tool refuses more. A ticket that is refined again gets no more work in it: what is new becomes its own ticket (`ticket_new`). A feature with tickets under it can be longer, the plan is there.
+
 There are no estimates or sprints here. Size is only about the result. Several results that together make one larger thing are a feature with tickets under it.
 
 ## Wrong

@@ -17,7 +17,7 @@
 
 The planner has tools that only change the order, the text and the column stay:
 
-- `ticket_waits`: what a ticket waits for. `waits_for` is the full list, a wait that you leave out is removed.
+- `ticket_waits`: what a ticket waits for. `waits_for` is the full list, a wait that you leave out is removed. Each one has a `part`: the file or part that both change, or what is needed. It is written under the ticket.
 - `ticket_place`: the order of step 6, the tickets of one column from the top.
 - `ticket_feature` moves a ticket to another feature and does not change its waits. `ticket_difficulty` changes the difficulty.
 - `ticket_back`: a ticket that is not clear or too big goes back to Next, with the reason.

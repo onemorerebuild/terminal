@@ -1,4 +1,4 @@
-At most 800 words.
+At most 300 words.
 
 ## What goes wrong (never None)
 
@@ -19,6 +19,10 @@ How it was measured, and what came out. Say it when something was only read in t
 ## Do (never None)
 
 The result, not the steps to get there.
+
+## Changes (a list)
+
+The files or parts that this will probably change, as read in the code. The planner keeps work on the same parts apart.
 
 ## Feel first
 

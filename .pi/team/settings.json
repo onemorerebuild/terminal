@@ -4,7 +4,7 @@
 	"agents_at_once": 3,
 	"skill_triggers": "~/private/pi-stack/extensions/skill-triggers",
 	"red_before_new_builder": 3,
-	"refine_after_minutes": 15,
+	"refine_after_minutes": 1,
 	"quiet_minutes": 3,
 	"interrupt_after_minutes": 15,
 	"longest_minutes": { "build": 45, "review": 30, "CI": 30, "refine": 45 },
