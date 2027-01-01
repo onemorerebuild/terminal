@@ -107,6 +107,35 @@ async function query(text: string, values: Record<string, string | number> = {})
 	return JSON.parse(await gh("api", "graphql", "-f", `query=${text}`, ...fields)).data;
 }
 
+const PAGE = "pageInfo { hasNextPage endCursor }";
+
+/** GitHub gives at most 100 at a time. The query takes `$after` and asks for `PAGE`. */
+async function allPages(text: string, connectionOf: (data: any) => any): Promise<any[]> {
+	const nodes: any[] = [];
+	let after: string | undefined;
+	do {
+		const { nodes: page, pageInfo } = connectionOf(await query(text, after ? { after } : {}));
+		nodes.push(...page);
+		after = pageInfo.hasNextPage ? pageInfo.endCursor : undefined;
+	} while (after);
+	return nodes;
+}
+
+const openIssues = (fields: string) =>
+	allPages(
+		`query($after: String) { repository(owner: "${project.owner}", name: "${project.repo}") { issues(states: OPEN, first: 100, after: $after, orderBy: { field: CREATED_AT, direction: ASC }) {
+			${PAGE} nodes { ${fields} } } } }`,
+		(data) => data.repository.issues,
+	);
+
+/** The cards of open issues. `search` narrows them down, `order` is how they come. */
+const openCards = (search: string, order = "") =>
+	allPages(
+		`query($after: String) { organization(login: "${project.owner}") { projectV2(number: ${project.board}) {
+			items(first: 100, after: $after, query: "${search} is:open"${order}) { ${PAGE} nodes { id content { ... on Issue { number } } } } } } }`,
+		(data) => data.organization.projectV2.items,
+	);
+
 export async function checkAccount(): Promise<void> {
 	const login = await gh("api", "user", "--jq", ".login");
 	const email = await git("config", "user.email");
@@ -152,11 +181,8 @@ export const logOfRun = (run: number) => gh("run", "view", String(run), "-R", RE
 export const runAgain = (run: number) => gh("run", "rerun", String(run), "-R", REPO);
 
 export async function openTickets(): Promise<Ticket[]> {
-	const data = await query(
-		`{ repository(owner: "${project.owner}", name: "${project.repo}") { issues(states: OPEN, first: 100, orderBy: { field: CREATED_AT, direction: ASC }) {
-			nodes { number title body author { login } ${LABEL_NAMES} issueType { name } ${BLOCKERS} ${FEATURE} ${STATUS} } } } }`,
-	);
-	return data.repository.issues.nodes.map((issue: any) => ({
+	const issues = await openIssues(`number title body author { login } ${LABEL_NAMES} issueType { name } ${BLOCKERS} ${FEATURE} ${STATUS}`);
+	return issues.map((issue: any) => ({
 		number: issue.number,
 		title: issue.title,
 		author: issue.author?.login ?? "unknown",
@@ -173,11 +199,8 @@ export async function openTickets(): Promise<Ticket[]> {
 
 /** Only our own, someone from outside can write the name of a test in a bug too. */
 export async function openBugs(): Promise<Bug[]> {
-	const data = await query(
-		`{ repository(owner: "${project.owner}", name: "${project.repo}") { issues(states: OPEN, first: 100, orderBy: { field: CREATED_AT, direction: ASC }) {
-			nodes { number title body author { login } issueType { name } } } } }`,
-	);
-	return data.repository.issues.nodes.filter((issue: any) => issue.issueType?.name === "Bug" && issue.author?.login === project.agent);
+	const issues = await openIssues("number title body author { login } issueType { name }");
+	return issues.filter((issue: any) => issue.issueType?.name === "Bug" && issue.author?.login === project.agent);
 }
 
 function checkingStateOf(number: number, status: string) {
@@ -193,11 +216,8 @@ function deliveryStateOf(number: number, feature: number | undefined) {
 
 /** What is in Next, or approved and not merged, in the order of the board. What is built there is not waited for in its feature. */
 export async function waitingTickets(): Promise<Ticket[]> {
-	const data = await query(
-		`{ organization(login: "${project.owner}") { projectV2(number: ${project.board}) {
-			items(first: 100, query: "status:Next,Approved,${BEING_BUILT.join(",")} is:open", orderBy: { field: POSITION, direction: ASC }) { nodes { content { ... on Issue { number } } } } } } }`,
-	);
-	const numbers: number[] = data.organization.projectV2.items.nodes.map((item: any) => item.content?.number);
+	const cards = await openCards(`status:Next,Approved,${BEING_BUILT.join(",")}`, ", orderBy: { field: POSITION, direction: ASC }");
+	const numbers: number[] = cards.map((item: any) => item.content?.number);
 	if (!numbers.length) return [];
 	const tickets = await openTickets();
 	return numbers.flatMap((number) => tickets.filter((ticket) => ticket.number === number));
@@ -390,14 +410,12 @@ export const nextMilestone = () => firstMilestone(`"\\(.title): \\(.description)
 
 /** From the top of their column, in this order. */
 export async function placeInColumn(numbers: number[]): Promise<void> {
-	const data = await query(
-		`{ organization(login: "${project.owner}") { projectV2(number: ${project.board}) {
-			id items(first: 100, query: "is:open") { nodes { id content { ... on Issue { number } } } } } } }`,
-	);
-	const { id, items } = data.organization.projectV2;
+	const { organization } = await query(`{ organization(login: "${project.owner}") { projectV2(number: ${project.board}) { id } } }`);
+	const { id } = organization.projectV2;
+	const cards = await openCards("");
 	let above: string | undefined;
 	for (const number of numbers) {
-		const item: string | undefined = items.nodes.find((node: any) => node.content?.number === number)?.id;
+		const item: string | undefined = cards.find((node: any) => node.content?.number === number)?.id;
 		if (!item) throw new Error(`#${number} is not on the board.`);
 		await query(
 			`mutation($project: ID!, $item: ID!, $above: ID) { updateProjectV2ItemPosition(input: { projectId: $project, itemId: $item, afterId: $above }) { clientMutationId } }`,

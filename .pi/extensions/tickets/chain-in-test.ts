@@ -1,12 +1,13 @@
 // The real chain with real git, in a temporary folder. Only GitHub and the agents are played, by this same file.
-import { spawn } from "node:child_process";
+import { execFile, spawn } from "node:child_process";
 import * as fs from "node:fs";
 import * as path from "node:path";
+import { promisify } from "node:util";
 
 const EMAIL = "after@thelastrebuild.net";
 const NAME = "AfterTheLastRebuild";
 
-export type Played = { number: number; title: string; body: string; feature?: number; isFeature?: boolean; waitsFor?: number[] };
+export type Played = { number: number; title: string; body: string; feature?: number; isFeature?: boolean; type?: string; waitsFor?: number[] };
 
 /** What the chain asks for, in files, so that every process sees it. */
 const inFolder = (folder: string) => {
@@ -21,12 +22,19 @@ const inFolder = (folder: string) => {
 	return { file, read, next, write: (name: string, text: string) => fs.writeFileSync(file(name), text) };
 };
 
+/** Like GitHub: never more than asked for, the rest comes after the cursor. */
+function pageOf(query: string, nodes: unknown[]) {
+	const start = Number(query.match(/after=(\d+)/)?.[1] ?? 0);
+	const end = start + Number(query.match(/(?:issues|items)\([^)]*?first: (\d+)/)![1]);
+	return { nodes: nodes.slice(start, end), pageInfo: { hasNextPage: end < nodes.length, endCursor: String(end) } };
+}
+
 function playGitHub(folder: string, args: string[]): string {
 	const { read, next, write, file } = inFolder(folder);
 	const after = (name: string) => args[args.indexOf(name) + 1];
 	const issues: Played[] = JSON.parse(read("issues"));
-	const issueOf = ({ number, title, body, feature, isFeature, waitsFor = [] }: Played) => ({
-		number, title, body, author: { login: NAME }, issueType: { name: "Feature" },
+	const issueOf = ({ number, title, body, feature, isFeature, type = "Feature", waitsFor = [] }: Played) => ({
+		number, title, body, author: { login: NAME }, issueType: { name: type },
 		labels: { nodes: [{ name: "tools" }, { name: "difficulty: Normal" }] },
 		blockedBy: { nodes: waitsFor.map((other) => ({ number: other, state: "OPEN" })) },
 		parent: feature ? { number: feature, title: issues.find((issue) => issue.number === feature)!.title, blockedBy: { nodes: [] } } : null,
@@ -39,9 +47,11 @@ function playGitHub(folder: string, args: string[]): string {
 	if (command === "api graphql") {
 		const query = args.join("\n");
 		if (query.includes("field(name:")) return JSON.stringify({ data: { organization: { projectV2: { id: "board", field: { id: "status", options: read("columns").split("\n").map((name) => ({ id: name, name })) } } } } });
-		if (query.includes("projectV2(")) return JSON.stringify({ data: { organization: { projectV2: { items: { nodes: issues.map(({ number }) => ({ content: { number } })) } } } } });
+		if (query.includes("updateProjectV2ItemPosition")) return JSON.stringify({ data: {} });
+		if (query.includes("items(")) return JSON.stringify({ data: { organization: { projectV2: { items: pageOf(query, issues.map(({ number }) => ({ id: String(number), content: { number } }))) } } } });
+		if (query.includes("projectV2(")) return JSON.stringify({ data: { organization: { projectV2: { id: "board" } } } });
 		const number = Number(query.match(/number=(\d+)/)?.[1]);
-		const repository = number ? { issue: issueOf(issues.find((issue) => issue.number === number)!) } : { issues: { nodes: issues.map(issueOf) } };
+		const repository = number ? { issue: issueOf(issues.find((issue) => issue.number === number)!) } : { issues: pageOf(query, issues.map(issueOf)) };
 		return JSON.stringify({ data: { repository } });
 	}
 	if (command === "project item-add") return after("--url").split("/").pop()!;
@@ -123,6 +133,13 @@ export async function playBoard(folder: string, issues: Played[], columns: Recor
 	await git("push", "-q", "origin", "main");
 
 	return {
+		/** Calls `github.ts` on this board, and gives what it gives. */
+		async ask(call: string): Promise<any> {
+			const github = JSON.stringify(path.join(repo, ".pi/extensions/tickets/github.ts"));
+			const work = `import * as github from ${github}; console.log(JSON.stringify((await github.${call}) ?? null));`;
+			const env = { ...process.env, HOME: home, PATH: `${bin}:${process.env.PATH}` };
+			return JSON.parse((await promisify(execFile)("node", ["--input-type=module", "-e", work], { env })).stdout);
+		},
 		drag: (number: number, column: string) => write(`column-${number}`, column),
 		columnOf: (number: number) => read(`column-${number}`),
 		/** What the chain told the user, oldest first. */
