@@ -1781,6 +1781,22 @@ test("the tests that failed and passed are read from the log", () => {
 	assert.deepEqual(passed, ["lines_wrap", "stops", "a good one"]);
 });
 
+test("the failed tests are found in the log of a run with only the ticket tools", () => {
+	const log = [
+		"##[group]Run node --test .pi/extensions/tickets/rules.test.ts",
+		"✔ a good one (0.30766ms)",
+		"✖ two (or more) stop (0.330919ms)",
+		"ℹ fail 1",
+		"✖ failing tests:",
+		"test at .pi/extensions/tickets/rules.test.ts:2:27",
+		"✖ two (or more) stop (0.330919ms)",
+		"  AssertionError [ERR_ASSERTION]: 1 == 2",
+		"##[error]Process completed with exit code 1.",
+	].map((line) => `devenv test\tTest the ticket tools\t2026-01-02T10:00:00.1Z ${line}`).join("\n");
+	assert.deepEqual(testsIn(log).failed, ["two (or more) stop"]);
+	assert.match(mistakesIn(log), /two \(or more\) stop.*\n +AssertionError/s);
+});
+
 const fails = (...failed: string[]): RedAnswer => ({ ...red, mistakes: `failed: ${failed}`, failed, passed: ["a", "b", "c"].filter((test) => !failed.includes(test)) });
 const askedAgain = (loop: Loop, waiting: Waiting, answer: Answer) => {
 	const { next, waiting: again } = useAnswer(loop, waiting, answer, 3);
