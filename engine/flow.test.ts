@@ -122,3 +122,8 @@ test("the command shows what is wrong and ends with an error code", (context) =>
 test("a step that is written twice is refused, not silently dropped", (context) => {
 	assert.deepEqual(mistakes(context, `${FLOW}  check:\n    script: check\n    next: { right: done, wrong: build }\n`), ["the flow: not YAML. check is there twice"]);
 });
+
+test("the flow of the engine is right", () => {
+	const read = readFlow(fs.readFileSync(path.join(import.meta.dirname, "flow.yaml"), "utf8"));
+	assert.deepEqual("mistakes" in read ? read.mistakes : [], []);
+});

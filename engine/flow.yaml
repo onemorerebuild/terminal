@@ -1,0 +1,53 @@
+# The flow of one ticket. The engine reads it again at each look, a ticket keeps the one it started with.
+name: ticket
+column: Engine
+look_every_seconds: 60
+steps:
+  prepare:
+    script: prepare
+    next: { ready: build }
+
+  build:
+    agent: builder
+    skills: &builder_skills [think-out-the-work, unit-tests, writing-rust]
+    model: &builder_models
+      Simple: anthropic/claude-haiku-5-5:medium
+      Light: anthropic/claude-sonnet-5-6:low
+      Normal: anthropic/claude-sonnet-5-6:medium
+      Heavy: anthropic/claude-opus-5-6:high
+    at_most: 5
+    next: { built: check, question: user }
+
+  check:
+    script: check
+    next: { right: review, wrong: build }
+
+  review:
+    agent: reviewer
+    skills: [review]
+    model:
+      Simple: anthropic/claude-sonnet-5-6:medium
+      Light: anthropic/claude-sonnet-5-6:medium
+      Normal: anthropic/claude-opus-5-6:medium
+      Heavy: anthropic/claude-opus-5-6:high
+    at_most: 2
+    next: { good: ci, high: build }
+
+  ci:
+    script: ci
+    next: { green: pull-request, red: repair, broken: user, refused: user }
+
+  repair:
+    agent: builder
+    skills: *builder_skills
+    model: *builder_models
+    at_most: 5
+    next: { built: check-repair, question: user }
+
+  check-repair:
+    script: check
+    next: { right: ci, wrong: repair }
+
+  pull-request:
+    script: pull-request
+    next: { merged: done, collides: repair, failed: user }

@@ -19,6 +19,8 @@ Versions are pinned in the root `Cargo.toml`.
 
 `agent.ts` does one step with `pi`, and takes the outcome and the costs from its session.
 
+`flow.yaml` is the flow of one ticket. `install.sh` makes the engine a service of the user from `terminal-engine.service`, and runs it in the main folder in `devenv shell`. A run is a unit of its own, so it goes on when the service starts again.
+
 # Overview:
 
 ```
@@ -36,6 +38,9 @@ crates/
   settings/         serde, toml: settings file
     src/lib.rs
 engine/             the new engine for tickets
+  flow.yaml         the flow of one ticket
+  install.sh        installs and starts the service
+  terminal-engine.service  the service, without its folder
   agreement.ts      the types and paths of its parts
   main.ts           the engine: looks, and does what is decided
   decide.ts         what a ticket does now
