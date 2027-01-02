@@ -13,7 +13,7 @@ Versions are pinned in the root `Cargo.toml`.
 
 `pty` and `vt` never depend on `window`.
 
-`engine/` is not part of the terminal: it is the new engine for tickets, in TypeScript, beside the tools in `.pi/`. `agreement.ts` has the types and paths that all its parts use, with an example.
+`engine/` is not part of the terminal: it is the new engine for tickets, in TypeScript, beside the tools in `.pi/`. `agreement.ts` has the types and paths that all its parts use, with an example. `memory.ts` keeps the tickets and their runs, with what each run cost, in one SQLite file. `node engine/memory.ts [ticket]` shows the runs.
 
 # Overview:
 
@@ -33,6 +33,7 @@ crates/
     src/lib.rs
 engine/             the new engine for tickets
   agreement.ts      the types and paths of its parts
+  memory.ts         SQLite: tickets, runs and their cost
   script.ts         reads the job of a script and writes its result
   steps/            one script for each step of the flow that needs no agent
 ```
