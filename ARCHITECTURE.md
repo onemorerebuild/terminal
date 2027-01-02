@@ -17,6 +17,8 @@ Versions are pinned in the root `Cargo.toml`.
 
 `node engine/main.ts <flow>` is the engine itself. At each look it takes the results of the runs that ended, reads the board, and then `decide.ts` says for each ticket what happens now, from its own flow, its runs and its place on the board. `main.ts` does that. It writes in the memory before it starts something, so it can be killed at any moment. A lock on `engine.lock` in its folder keeps a second engine out. `status` and `again` are other processes, that only use the memory.
 
+`agent.ts` does one step with `pi`, and takes the outcome and the costs from its session.
+
 # Overview:
 
 ```
@@ -41,6 +43,9 @@ engine/             the new engine for tickets
   status.ts         what the user sees of every ticket
   board.ts          reads its tickets from the board, writes under them
   flow.ts           reads and checks a flow
+  agent.ts          one step with an agent
+  step-done.ts      the tool with which the agent ends it, loaded by pi
+  profiles/         what each kind of agent is told
   memory.ts         SQLite: tickets, runs and their cost
   script.ts         reads the job of a script and writes its result
   steps/            one script for each step of the flow that needs no agent
