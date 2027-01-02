@@ -2,7 +2,7 @@
 import { createHash } from "node:crypto";
 import * as fs from "node:fs";
 import * as path from "node:path";
-import { take } from "./github.ts";
+import { holdingNow, replaceFile } from "./github.ts";
 import type { OpenPullRequest } from "./pull-request.ts";
 import type { Refiner } from "./refiners.ts";
 import { isForLater, KINDS, names, type News, type Ticket, type WaitingKind } from "./rules.ts";
@@ -218,20 +218,13 @@ export function listQueue(queue: Queue): string {
 
 export const readQueue = (file: string): Queue => ({ ...empty(), ...(fs.existsSync(file) && JSON.parse(fs.readFileSync(file, "utf8"))) });
 
-const pause = () => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 5);
-
 /** Only one window changes the queue at a time. */
 export function changeQueue<T>(file: string, work: (queue: Queue) => T): T {
 	fs.mkdirSync(path.dirname(file), { recursive: true });
-	const lock = `${file}.lock`;
-	while (!take(lock)) pause();
-	try {
+	return holdingNow(`${file}.lock`, () => {
 		const queue = readQueue(file);
 		const result = work(queue);
-		fs.writeFileSync(`${file}.new`, JSON.stringify(queue));
-		fs.renameSync(`${file}.new`, file);
+		replaceFile(file, JSON.stringify(queue));
 		return result;
-	} finally {
-		fs.rmSync(lock);
-	}
+	});
 }

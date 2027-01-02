@@ -1156,6 +1156,40 @@ test("several programs can change the queue at the same time", async (context) =
 	assert.equal(readQueue(file).lastId, 900);
 });
 
+/** Runs each piece of work in a process of its own, with the progress of the tickets in an empty home. */
+async function withProgressOfTickets(context: TestContext, ...works: string[]): Promise<string[]> {
+	const home = fs.mkdtempSync(path.join(os.tmpdir(), "tickets-"));
+	context.after(() => fs.rmSync(home, { recursive: true }));
+	const github = JSON.stringify(path.join(import.meta.dirname, "github.ts"));
+	const run = (work: string) => command("env", [`HOME=${home}`, "node", "--input-type=module", "-e", `import { logs, progressOf, saveProgress } from ${github};\n${work}`]);
+	await run(`saveProgress(1, { last: "x".repeat(10_000) });`);
+	return Promise.all(works.map(run));
+}
+
+test("the progress of a ticket is read whole while it is saved", async (context) => {
+	const save = `for (let count = 0; count < 3000; count++) saveProgress(1, { said: String(count) });`;
+	const read = `for (let count = 0; count < 20_000; count++) if (!progressOf(1).last) throw new Error("It read nothing.");`;
+	await withProgressOfTickets(context, save, read);
+});
+
+test("two programs that save the progress of a ticket do not undo each other", async (context) => {
+	const save = (field: string) => `let lost = 0;
+		for (let count = 0; count < 2000; count++) {
+			saveProgress(1, { ${field}: String(count) });
+			if (progressOf(1).${field} !== String(count)) lost++;
+		}
+		console.log(lost);`;
+	assert.deepEqual(await withProgressOfTickets(context, save("said"), save("question")), ["0", "0"]);
+});
+
+test("a lock that a dead program left does not block the next save", async (context) => {
+	const save = `import * as fs from "node:fs";
+		fs.writeFileSync(\`\${logs}/1.json.lock\`, String(2 ** 30));
+		saveProgress(1, { said: "saved" });
+		console.log(progressOf(1).said);`;
+	assert.deepEqual(await withProgressOfTickets(context, save), ["saved"]);
+});
+
 test("what came after the tickets were read is not solved by them", () => {
 	const queue = queueWith(["test", "new", 2, [1]]);
 	settle(queue, [], () => false, MINUTE);
