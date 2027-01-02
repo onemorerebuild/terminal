@@ -2950,10 +2950,21 @@ describe("the columns of the board while the chain runs", { concurrency: true },
 
 	test("a ticket that goes back once has all its steps under it, in order", async (context) => {
 		const board = await playBoard(newFolder(context), [played(1)], { 1: "Approved" }, STATUSES, { "review-1": ["high"] });
-		await board.run();
-		const comments = board.commentsOf(1);
-		assert.deepEqual([...comments.matchAll(/^\*\*(.+)\*\*$/gm)].map(([, name]) => name), ["Started", "Built", "Reviewed, sent back", "Built", "In dev"]);
-		assert.match(comments, /\*\*Reviewed, sent back\*\*\n\nRead\./);
+		await board.tellingErrors(async () => {
+			await board.run();
+			const comments = board.commentsOf(1);
+			assert.deepEqual([...comments.matchAll(/^\*\*(.+)\*\*$/gm)].map(([, name]) => name), ["Started", "Built", "Reviewed, sent back", "Built", "In dev"]);
+			assert.match(comments, /\*\*Reviewed, sent back\*\*\n\nRead\./);
+		});
+	});
+
+	test("a failure tells the error of a played agent that stopped, also after it was started again", async (context) => {
+		const board = await playBoard(newFolder(context), [played(1)], { 1: "Approved" }, STATUSES, { "review-1": ["throws"] });
+		const failing = board.tellingErrors(async () => {
+			await board.run();
+			assert.fail("one comment too many");
+		});
+		await assert.rejects(failing, /one comment too many\nreview: Error: The played reviewer throws\./);
 	});
 
 	test("a ticket that stops stays in Stopped, and goes on when the user drags it to Approved", async (context) => {

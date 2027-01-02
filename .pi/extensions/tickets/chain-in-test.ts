@@ -294,6 +294,7 @@ async function playAgent(folder: string, prompt: string): Promise<void> {
 	}
 	await hangs(folder, isStartedAgain);
 	if (does === "stops") process.exit(1);
+	if (does === "throws") throw new Error("The played reviewer throws.");
 	fs.appendFileSync(inFolder(folder).file("reviews"), `${number}\n`);
 	const serious = { weight: "high" as const, wrong: "It jumps.", where: "a", seen: "b", should: "c", pitfall: "new" };
 	const result = [{ part: "What works now", text: "It works." }, { part: "To try", text: "None" }, { part: "Not solved", text: "None" }];
@@ -411,6 +412,14 @@ export async function playBoard(folder: string, issues: Played[], columns: Recor
 		/** A chain runs. */
 		isBuilding: isHeld,
 		hangs: () => read("step").endsWith(" hangs"),
+		/** A failure of `work` also has the error of each played agent that stopped. Its log is empty again when it was started again. */
+		async tellingErrors(work: () => Promise<void>): Promise<void> {
+			try {
+				await work();
+			} catch (error) {
+				throw new Error(`${(error as Error).message}\n${read("errors")}`, { cause: error });
+			}
+		},
 		/** One look for what stands still. */
 		look: () => ended("watch.ts"),
 		/** One look at the comments of the user. */
@@ -565,6 +574,7 @@ if (import.meta.main) {
 	else if (program === "gh") console.log(playGitHub(folder, args));
 	else {
 		fs.appendFileSync(inFolder(folder).file("sessions"), `${process.env.TICKET_ROLE} ${args[args.indexOf("--session-id") + 1]}\n`);
+		process.on("uncaughtExceptionMonitor", (error) => fs.appendFileSync(inFolder(folder).file("errors"), `${process.env.TICKET_ROLE}: ${error.stack}\n`));
 		await playAgent(folder, args.at(-1)!);
 	}
 }
