@@ -48,19 +48,26 @@ const linesOf = (log: string) => log.split("\n").map((line) => line.replace(PREF
 type Tests = { failed: string[]; passed: string[] };
 
 const RUST_RESULT = /^\s*test (?:\w+::)*(\w+)(?: - should panic)? \.\.\. (ok|FAILED)$/;
-const NODE_RESULT = /^\s*([✔✖]) (.+) \([\d.]+ms\)$/;
+const NODE_RESULT = /^(\s*)([✔✖]) (.+) \([\d.]+ms\)$/;
 
 /** The names of the tests, without the module of a Rust test. */
 export function testsIn(log: string): Tests {
 	const failed = new Set<string>();
 	const passed = new Set<string>();
+	const groups = new Set<string>();
+	// A group comes after its tests, and is indented less than them.
+	let crossIndent = 0;
 	for (const line of linesOf(log)) {
 		const [, rust, result] = line.match(RUST_RESULT) ?? [];
 		if (rust) (result === "ok" ? passed : failed).add(rust);
-		const [, mark, node] = line.match(NODE_RESULT) ?? [];
-		if (node) (mark === "✔" ? passed : failed).add(node);
+		const [, indent, mark, node] = line.match(NODE_RESULT) ?? [];
+		if (!node) continue;
+		(mark === "✔" ? passed : failed).add(node);
+		if (mark === "✔") continue;
+		if (indent.length < crossIndent) groups.add(node);
+		crossIndent = indent.length;
 	}
-	return { failed: [...failed], passed: [...passed] };
+	return { failed: [...failed].filter((test) => !groups.has(test)), passed: [...passed] };
 }
 
 type Block = { starts: RegExp; ends: (line: string) => boolean };

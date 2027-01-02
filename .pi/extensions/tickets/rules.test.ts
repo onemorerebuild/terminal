@@ -2148,6 +2148,28 @@ test("the tests that failed and passed are read from the log", () => {
 	assert.deepEqual(passed, ["lines_wrap", "stops", "a good one"]);
 });
 
+test("a group is only a failed test when none of the tests in it failed", () => {
+	const log = [
+		"▶ outer",
+		"  ▶ inner",
+		"    ✖ one (0.4ms)",
+		"    ✖ two (0.1ms)",
+		"  ✖ inner (0.9ms)",
+		"✖ outer (1.1ms)",
+		"▶ by itself",
+		"  ✔ fine (0.1ms)",
+		"✖ by itself (0.1ms)",
+		"▶ both",
+		"  ✖ three (0.1ms)",
+		"✖ both (0.2ms)",
+		"✖ failing tests:",
+		"✖ three (0.1ms)",
+		// A group that also failed by itself is listed here once more.
+		"✖ both (0.2ms)",
+	];
+	assert.deepEqual(testsIn(log.map((line) => `test\tTest the ticket tools\t2026-01-02T10:00:00.1Z ${line}`).join("\n")).failed, ["one", "two", "by itself", "three"]);
+});
+
 test("the failed tests are found in the log of a run with only the ticket tools", () => {
 	const log = [
 		"##[group]Run node --test .pi/extensions/tickets/rules.test.ts",
