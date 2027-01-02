@@ -61,9 +61,9 @@ async function followClosed(job: Job, run: string, { url }: PullRequest): Promis
 
 const named = (checks: Check[]) => checks.map(({ name }) => `"${name}"`).join(", ");
 
-async function runAgainWhenEnded(run: string, once: Once, checks: Check[], old: Check[]): Promise<void> {
+async function runAgainWhenEnded(run: string, once: Once, running: Check[], old: Check[]): Promise<void> {
 	// GitHub refuses to run a run again before it ended.
-	const going = runsOf(checks.filter((check) => check.bucket === "pending" && isOfActions(check)));
+	const going = runsOf(running);
 	for (const id of runsOf(old)) {
 		if (going.includes(id) || once.ranAgain?.includes(id)) continue;
 		await runAgain(id);
@@ -81,8 +81,9 @@ async function followChecks(job: Job, run: string, { url }: PullRequest): Promis
 		saveOnce(run, once);
 	}
 	const failedBefore = ({ name, link }: Check) => once.failedBefore?.[name] === link;
-	const old = checks.filter((check) => hasFailed(check) && isOfActions(check) && failedBefore(check));
-	await runAgainWhenEnded(run, once, checks, old);
+	const isActions = (check: Check) => isOfActions(check, url);
+	const old = checks.filter((check) => hasFailed(check) && isActions(check) && failedBefore(check));
+	await runAgainWhenEnded(run, once, checks.filter((check) => check.bucket === "pending" && isActions(check)), old);
 	// The old answer of a check that runs again does not count.
 	const running = checks.filter((check) => check.bucket === "pending" || old.includes(check));
 	const failed = checks.filter((check) => hasFailed(check) && !old.includes(check));
@@ -90,7 +91,7 @@ async function followChecks(job: Job, run: string, { url }: PullRequest): Promis
 	const passedOver = failed.filter((check) => failedBefore(check) && !required.has(check.name));
 	const blocking = failed.filter((check) => !passedOver.includes(check));
 	if (blocking.length) {
-		const stuck = job.answer === undefined ? [] : blocking.filter((check) => !isOfActions(check));
+		const stuck = job.answer === undefined ? [] : blocking.filter((check) => !isActions(check));
 		const why = stuck.length ? `\nGitHub can not run ${named(stuck)} again: only checks of GitHub Actions can be.` : "";
 		return { outcome: "failed", text: `These checks of the pull request failed: ${named(blocking)}.${why}\n${url}` };
 	}

@@ -167,6 +167,19 @@ test("after the user let it go on, a failed required app check is told again, wi
 	assert.equal(asked("run rerun"), 1);
 });
 
+for (const required of [true, false]) {
+	test(`a failed app check that is ${required ? "" : "not "}required, with a link like a run of GitHub Actions, is not run again`, (context) => {
+		const { play, newTry, asked } = setUp(context);
+		newTry()();
+		const link = "https://app.stepsecurity.test/github/owner/repo/actions/runs/1";
+		play({ checks: [check("pass"), { ...app("fail", required), link }] });
+		const result = newTry({ answer: "" })();
+		assert.equal(result.outcome, required ? "failed" : "wait");
+		assert.match(result.text, required ? /can not run "app" again/ : /Failed, and not required: "app"/);
+		assert.equal(asked("run rerun"), 0);
+	});
+}
+
 test("a run that still goes is run again only when it ended", (context) => {
 	const { play, newTry, asked } = setUp(context);
 	newTry()();

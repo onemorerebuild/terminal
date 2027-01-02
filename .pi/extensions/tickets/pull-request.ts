@@ -38,8 +38,8 @@ export const hasFailed = ({ bucket }: Check) => bucket === "fail" || bucket === 
 
 const runIn = (link: string) => link.match(/\/actions\/runs\/(\d+)/)?.[1];
 
-/** Only a check of GitHub Actions can be run again, one of an app can not. */
-export const isOfActions = ({ link }: Check) => runIn(link) !== undefined;
+/** Only a check of GitHub Actions can be run again. An app can have a link that looks like a run, on its own site. */
+export const isOfActions = ({ link }: Check, pullRequest: string) => link.startsWith(`${new URL(pullRequest).origin}/`) && runIn(link) !== undefined;
 
 type ChecksAnswer = { state: "checks" | "ready" } | { state: "failed"; failed: string[] } | { state: "run again"; checks: Check[] };
 
