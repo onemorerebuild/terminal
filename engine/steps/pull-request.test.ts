@@ -1,0 +1,183 @@
+// The real script with real git, in a copy of the engine. Only GitHub is played.
+import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import * as fs from "node:fs";
+import * as os from "node:os";
+import * as path from "node:path";
+import { test, type TestContext } from "node:test";
+import { type Job, jobFile, type PastRun, resultFile } from "../agreement.ts";
+
+const SOURCE = path.resolve(import.meta.dirname, "../..");
+const BRANCH = "ticket/7-the-cursor-blinks";
+
+type Request = { state: string; title: string; body: string; headRefOid: string; url: string };
+type Check = { name: string; bucket: string; link: string };
+type GitHub = { request?: Request; checks: Check[]; asked: string[] };
+
+/** A `gh` that keeps one pull request in a file. */
+const PLAYED_GH = `#!/usr/bin/env node
+const fs = require("node:fs");
+const { execFileSync } = require("node:child_process");
+const file = process.env.HOME + "/github.json";
+const github = JSON.parse(fs.readFileSync(file, "utf8"));
+const args = process.argv.slice(2);
+const after = (name) => args[args.indexOf(name) + 1];
+const what = args.slice(0, 2).join(" ");
+github.asked.push(what);
+if (what === "api user") console.log("AfterTheLastRebuild");
+if (what === "api graphql") console.log(JSON.stringify({ data: { repository: { issue: { projectItems: { nodes: [] } } } } }));
+if (what === "pr list") console.log(JSON.stringify(github.request ? [github.request] : []));
+if (what === "pr create") github.request = { state: "OPEN", title: after("--title"), body: after("--body"), url: "https://github.test/pull/1", headRefOid: execFileSync("git", ["rev-parse", after("--head")]).toString().trim() };
+if (what === "pr edit") Object.assign(github.request, { title: after("--title"), body: after("--body") });
+if (what === "pr reopen") github.request.state = "OPEN";
+if (what === "pr checks") console.log(JSON.stringify(github.checks));
+fs.writeFileSync(file, JSON.stringify(github));
+`;
+
+function setUp(context: TestContext) {
+	const home = fs.mkdtempSync(path.join(os.tmpdir(), "engine-"));
+	context.after(() => fs.rmSync(home, { recursive: true, force: true }));
+	const [origin, repo, tree] = ["origin", "repo", "tree"].map((name) => path.join(home, name));
+	const env = { ...process.env, HOME: home, XDG_CONFIG_HOME: home, PATH: `${home}/bin:${process.env.PATH}` };
+	const git = (folder: string, ...args: string[]) => execFileSync("git", args, { cwd: folder, env, encoding: "utf8" }).trim();
+	const commit = (folder: string, file: string, text: string) => {
+		fs.writeFileSync(path.join(folder, file), text);
+		git(folder, "add", file);
+		git(folder, "commit", "-qm", file);
+	};
+
+	fs.mkdirSync(path.join(home, "bin"));
+	fs.writeFileSync(path.join(home, "bin/gh"), PLAYED_GH, { mode: 0o755 });
+	git(home, "config", "--global", "user.email", "after@thelastrebuild.net");
+	git(home, "config", "--global", "user.name", "AfterTheLastRebuild");
+	git(home, "init", "-q", "--bare", "-b", "main", origin);
+	git(home, "clone", "-q", origin, repo);
+	for (const folder of ["engine", ".pi/extensions/tickets"]) fs.cpSync(path.join(SOURCE, folder), path.join(repo, folder), { recursive: true });
+	commit(repo, "shared", "start\n");
+	git(repo, "push", "-q", "origin", "main");
+	git(repo, "worktree", "add", "-q", tree, "-b", BRANCH);
+	commit(tree, "shared", "ticket\n");
+	git(tree, "push", "-q", "origin", BRANCH);
+
+	const file = path.join(home, "github.json");
+	const github = (): GitHub => JSON.parse(fs.readFileSync(file, "utf8"));
+	const play = (news: Partial<GitHub>) => fs.writeFileSync(file, JSON.stringify({ ...github(), ...news }));
+	fs.writeFileSync(file, JSON.stringify({ checks: [], asked: [] }));
+
+	let tries = 0;
+	/** A try of the step, which can look more than once. */
+	const newTry = (job: Partial<Job> = {}) => {
+		const run = path.join(home, `pull-request-${++tries}`);
+		fs.mkdirSync(run);
+		const ticket = { number: 7, title: "The cursor blinks" };
+		fs.writeFileSync(jobFile(run), JSON.stringify({ ticket, branch: BRANCH, worktree: tree, runs: [], ...job }));
+		return () => {
+			execFileSync("node", [path.join(repo, "engine/steps/pull-request.ts"), run], { cwd: repo, env });
+			return JSON.parse(fs.readFileSync(resultFile(run), "utf8")) as { outcome: string; text: string };
+		};
+	};
+	const asked = (what: string) => github().asked.filter((one) => one === what).length;
+	return { origin, repo, tree, git, commit, github, play, newTry, asked };
+}
+
+const ran = (agent: string, outcome: string, text: string): PastRun => ({ step: agent, try: 1, agent, outcome, text });
+const check = (bucket: string, run = 1): Check => ({ name: "test", bucket, link: `https://github.test/actions/runs/${run}/job/1` });
+
+test("ten looks give one pull request, whose text names the review and every repair since it", (context) => {
+	const { github, newTry, asked } = setUp(context);
+	const runs = [ran("builder", "built", "First build."), ran("reviewer", "high", "Old review."), ran("builder", "built", "Old repair."), ran("reviewer", "good", "Try the cursor."), ran("builder", "built", "Repaired red CI.")];
+	const first = newTry({ runs });
+	for (let looks = 0; looks < 10; looks++) assert.equal(first().outcome, "wait");
+	assert.equal(asked("pr create"), 1);
+	assert.equal(asked("pr edit"), 0);
+	assert.equal(github().request!.title, "Ticket 7: The cursor blinks");
+	assert.equal(github().request!.body, "Try the cursor.\n\nRepaired red CI.\n\nCloses #7");
+
+	const later = newTry({ runs: [...runs, ran("builder", "question", "Which file?"), ran("builder", "built", "Solved the collision.")] });
+	later();
+	later();
+	assert.equal(github().request!.body, "Try the cursor.\n\nRepaired red CI.\n\nSolved the collision.\n\nCloses #7");
+	assert.equal(asked("pr edit"), 1);
+});
+
+test("the link comes only when all checks are done and none failed, and it never merges", (context) => {
+	const { play, newTry, github } = setUp(context);
+	const look = newTry();
+	look();
+	for (const checks of [[], [check("pending")], [check("fail"), { ...check("pending"), name: "other" }]]) {
+		play({ checks });
+		assert.deepEqual(look(), { outcome: "wait", text: "" }, JSON.stringify(checks));
+	}
+	play({ checks: [check("pass")] });
+	const ready = look();
+	assert.equal(ready.outcome, "wait");
+	assert.match(ready.text, /you can merge it.*\n.*pull\/1/);
+	assert.ok(!github().asked.includes("pr merge"));
+});
+
+test("a failed check is run again once, only after the user let it go on", (context) => {
+	const { play, newTry, asked } = setUp(context);
+	const first = newTry();
+	first();
+	play({ checks: [check("fail")] });
+	const failed = first();
+	assert.equal(failed.outcome, "failed");
+	assert.match(failed.text, /"test"/);
+	assert.equal(asked("run rerun"), 0);
+
+	const again = newTry({ answer: "" });
+	// GitHub still gives the old check for a while.
+	assert.equal(again().outcome, "wait");
+	assert.equal(again().outcome, "wait");
+	assert.equal(asked("run rerun"), 1);
+	play({ checks: [check("fail", 2)] });
+	assert.equal(again().outcome, "failed");
+	assert.equal(asked("run rerun"), 1);
+	// Also when another check fails than the one that was run again.
+	play({ checks: [check("pass", 2), { ...check("fail", 2), name: "other" }] });
+	assert.equal(again().outcome, "failed");
+	assert.equal(asked("run rerun"), 1);
+});
+
+test("a pull request that the user closed is reopened once, only after the user let it go on", (context) => {
+	const { play, newTry, github, asked } = setUp(context);
+	const first = newTry();
+	first();
+	const close = () => play({ request: { ...github().request!, state: "CLOSED" } });
+	close();
+	const failed = first();
+	assert.equal(failed.outcome, "failed");
+	assert.match(failed.text, /You closed/);
+
+	const again = newTry({ answer: "" });
+	assert.equal(again().outcome, "wait");
+	assert.equal(github().request!.state, "OPEN");
+	close();
+	assert.equal(again().outcome, "failed");
+	assert.equal(asked("pr reopen"), 1);
+});
+
+test("a collision with main names the files", (context) => {
+	const { repo, git, commit, newTry } = setUp(context);
+	const look = newTry();
+	look();
+	commit(repo, "shared", "main\n");
+	git(repo, "push", "-q", "origin", "main");
+	const collides = look();
+	assert.equal(collides.outcome, "collides");
+	assert.match(collides.text, /in shared\./);
+});
+
+test("after the merge the ticket is closed, worktree and branch are gone, and it stays merged", (context) => {
+	const { origin, repo, tree, git, play, newTry, github, asked } = setUp(context);
+	const look = newTry();
+	look();
+	play({ request: { ...github().request!, state: "MERGED" } });
+
+	assert.equal(look().outcome, "merged");
+	assert.equal(asked("issue close"), 1);
+	assert.ok(!fs.existsSync(tree));
+	assert.equal(git(repo, "branch", "--list", BRANCH), "");
+	assert.equal(git(origin, "branch", "--list", BRANCH), "");
+	assert.equal(look().outcome, "merged");
+});

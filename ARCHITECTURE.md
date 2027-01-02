@@ -33,6 +33,7 @@ crates/
     src/lib.rs
 engine/             the new engine for tickets
   agreement.ts      the types and paths of its parts
+  steps/            the scripts of the flow, such as the pull request to main
 ```
 
 # Data flow
