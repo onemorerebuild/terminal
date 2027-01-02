@@ -5,7 +5,7 @@ import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 import { test, type TestContext } from "node:test";
-import { look, type Run, start, stop } from "./units.ts";
+import { look, prepare as prepareFolder, type Run, start, stop } from "./units.ts";
 
 const units = path.join(import.meta.dirname, "units.ts");
 
@@ -23,7 +23,8 @@ let made = 0;
 /** A run with its own folder and name, and the program that it will run. */
 function prepare(context: TestContext, code: string): Run & { program: string } {
 	const folder = fs.mkdtempSync(path.join(os.tmpdir(), "units "));
-	const run = { unit: `terminal-engine-test-${process.pid}-${++made}`, folder, program: path.join(folder, "program.mjs") };
+	const run = { unit: `terminal-engine-test-${process.pid}-${++made}`, folder, start: 1, program: path.join(folder, "program.mjs") };
+	prepareFolder(folder);
 	fs.writeFileSync(run.program, PRELUDE + code);
 	context.after(async () => {
 		await stop(run);
@@ -78,6 +79,9 @@ test("starting a run twice gives one process, and what it prints is in its log",
 	letGo(run);
 
 	assert.deepEqual(await ended(run), done("built"));
+	// Also when it is asked again after the end, as by an engine that was killed.
+	await start(run, run.program);
+	assert.deepEqual(await ended(run), done("built"));
 	assert.equal(log(run), "out\nerr\n");
 });
 
@@ -94,8 +98,9 @@ test("a program that crashes or writes half a result is gone", async (context) =
 		assert.deepEqual(await ended(run), { state: "gone" }, code);
 		assert.equal(log(run), "ran\n", code);
 		// Its name is free again.
-		await start(run, run.program);
-		await ended(run);
+		const again = { ...run, start: 2 };
+		await start(again, run.program);
+		assert.deepEqual(await ended(again), { state: "gone" }, code);
 		assert.equal(log(run), "ran\nran\n", code);
 	}
 });
@@ -106,9 +111,11 @@ test("a run that gave wait runs again under the same name, without its old resul
 	assert.deepEqual(await ended(run), done("wait"));
 
 	fs.writeFileSync(run.program, `${PRELUDE} console.log("again"); process.exit(1);`);
-	await start(run, run.program);
+	const again = { ...run, start: 2 };
+	assert.deepEqual(await look(again), { state: "not started" });
+	await start(again, run.program);
 
-	assert.deepEqual(await ended(run), { state: "gone" });
+	assert.deepEqual(await ended(again), { state: "gone" });
 	assert.equal(log(run), "again\n");
 });
 
