@@ -79,4 +79,4 @@ async function look(job: Job, run: string): Promise<Result> {
 	return request.state === "CLOSED" ? followClosed(job, run, request) : followOpen(job, run, request);
 }
 
-await runScript((job) => look(job, process.argv[2]));
+await runScript(look);
