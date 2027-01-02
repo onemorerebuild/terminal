@@ -344,6 +344,7 @@ test("with a wrong flow no new ticket starts, and those that started go on with 
 	startEngine();
 	await until(() => started(old).length === 1);
 	fs.writeFileSync(flowFile, FLOW.replace("on: second", "on: elsewhere"));
+	await until(() => command("status").said.includes("The flow is wrong"));
 	card(fresh, { column: "Motor" });
 	go();
 	await until(() => command("status").said.includes(": done"));
