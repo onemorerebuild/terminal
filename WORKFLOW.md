@@ -95,6 +95,20 @@ The board does some things by itself. These switches are set in the browser: the
 - The keeper tidies Ideas and Backlog when little is left to do, when much is new there, or when the user asks. It proposes, the user decides.
 - The progress log is written by itself. A mistake that comes back becomes a proposal for a rule or a linter.
 
+## The new engine
+
+It takes the tickets in the column `Engine` of the board through `engine/flow.yaml`, also when pi is closed. A ticket there needs what an approved one needs, and you merge its pull request to `main` yourself.
+
+| What | Command, in the main folder |
+|---|---|
+| Install and start, also after a change of the engine on `main` | `engine/install.sh` |
+| See every ticket | `devenv shell -- node engine/main.ts status` |
+| Let a ticket that waits for you go on | drag it out of `Engine` and back, or `devenv shell -- node engine/main.ts again <ticket> "<answer>"` |
+| See what the engine says | `journalctl --user -u terminal-engine` |
+| Stop it | `systemctl --user disable --now terminal-engine` |
+
+Running agents go on while it starts again or is stopped.
+
 ## For everyone
 
 - Everything on GitHub is public.
