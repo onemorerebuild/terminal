@@ -4,7 +4,8 @@ import * as path from "node:path";
 import { collisions, MAIN } from "../../.pi/extensions/tickets/branches.ts";
 import { changePullRequest, checkAccount, checksOf, closeAsDone, command, fetchOrigin, git, openPullRequest, type PullRequest, pullRequestOf, root, runAgain, withOrigin } from "../../.pi/extensions/tickets/github.ts";
 import { answerOfChecks, runsOf } from "../../.pi/extensions/tickets/pull-request.ts";
-import { type Job, jobFile, type Result, resultFile, WAIT } from "../agreement.ts";
+import { type Job, type Result, WAIT } from "../agreement.ts";
+import { runScript } from "../script.ts";
 
 /** What is done only once in a try, also when a later look still sees what asked for it. */
 type Once = { reopened?: boolean; ranAgain?: Record<string, string> };
@@ -78,8 +79,4 @@ async function look(job: Job, run: string): Promise<Result> {
 	return request.state === "CLOSED" ? followClosed(job, run, request) : followOpen(job, run, request);
 }
 
-const run = process.argv[2];
-const result = await look(JSON.parse(fs.readFileSync(jobFile(run), "utf8")), run);
-// In one go: the engine never reads half a result.
-fs.writeFileSync(`${resultFile(run)}.new`, JSON.stringify(result));
-fs.renameSync(`${resultFile(run)}.new`, resultFile(run));
+await runScript((job) => look(job, process.argv[2]));
