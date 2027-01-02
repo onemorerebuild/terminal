@@ -240,10 +240,10 @@ const featureOf = (issue: any) => ({
 });
 
 const DIFFICULTY_LABEL = "difficulty: ";
-const LABEL_NAMES = "labels(first: 20) { nodes { name } }";
+export const LABEL_NAMES = "labels(first: 20) { nodes { name } }";
 
 /** The difficulty is a label too, beside the one that says which part it is. */
-function labelsOf(issue: any): { label: string; difficulty?: string } {
+export function labelsOf(issue: any): { label: string; difficulty?: string } {
 	const names: string[] = issue.labels.nodes.map((label: any) => label.name);
 	return {
 		label: names.find((name) => !name.startsWith(DIFFICULTY_LABEL)) ?? "-",
