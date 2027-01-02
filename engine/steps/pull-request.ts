@@ -1,10 +1,12 @@
 // One look at the pull request that brings the branch of a ticket to main. The user merges it.
 import * as fs from "node:fs";
+import * as os from "node:os";
 import * as path from "node:path";
 import { collisions, MAIN } from "../../.pi/extensions/tickets/branches.ts";
-import { changePullRequest, checkAccount, checksOf, closeAsDone, command, fetchOrigin, git, openPullRequest, type PullRequest, pullRequestOf, root, runAgain, withOrigin } from "../../.pi/extensions/tickets/github.ts";
+import { changePullRequest, checkAccount, checksOf, closeAsDone, command, fetchOrigin, git, isIn, openPullRequest, type PullRequest, pullRequestOf, root, runAgain, withOrigin } from "../../.pi/extensions/tickets/github.ts";
 import { answerOfChecks, runsOf } from "../../.pi/extensions/tickets/pull-request.ts";
 import { type Job, type Result, WAIT } from "../agreement.ts";
+import { comment } from "../board.ts";
 import { runScript } from "../script.ts";
 
 /** What is done only once in a try, also when a later look still sees what asked for it. */
@@ -24,11 +26,21 @@ function textOf({ ticket, runs }: Job): { title: string; body: string } {
 	return { title: `Ticket ${ticket.number}: ${ticket.title}`, body: texts.filter(Boolean).join("\n\n").trim() };
 }
 
-async function removeBranch({ worktree, branch }: Job): Promise<void> {
-	if (fs.existsSync(worktree)) await git("worktree", "remove", worktree);
-	if (await git("branch", "--list", branch)) await git("branch", "-D", branch);
+/** Removes nothing when the branch, here or on GitHub, has a commit that was not merged. */
+async function removeBranch({ ticket, step, try: attempt, worktree, branch }: Job, merged: string): Promise<void> {
+	const here = await git("branch", "--list", branch);
 	// GitHub may have removed it at the merge.
-	if (await git("branch", "-r", "--list", `origin/${branch}`)) await withOrigin(() => git("push", "-q", "origin", "--delete", branch));
+	const onGitHub = await git("branch", "-r", "--list", `origin/${branch}`);
+	const tips = [here && branch, onGitHub && `origin/${branch}`].filter((tip) => tip !== "");
+	const areMerged = await Promise.all(tips.map((tip) => isIn(tip, merged)));
+	if (areMerged.includes(false)) {
+		const folder = worktree.replace(os.homedir(), "~");
+		await comment(ticket.number, step, attempt, `Not everything of the branch \`${branch}\` was merged, so it and the folder \`${folder}\` are kept. Clean them up yourself.`);
+		return;
+	}
+	if (fs.existsSync(worktree)) await git("worktree", "remove", worktree);
+	if (here) await git("branch", "-D", branch);
+	if (onGitHub) await withOrigin(() => git("push", "-q", "origin", "--delete", branch));
 }
 
 async function followClosed(job: Job, run: string, { url }: PullRequest): Promise<Result> {
@@ -73,7 +85,7 @@ async function look(job: Job, run: string): Promise<Result> {
 	}
 	if (request.state === "MERGED") {
 		await closeAsDone(job.ticket.number);
-		await removeBranch(job);
+		await removeBranch(job, request.headRefOid);
 		return { outcome: "merged", text: `Merged into \`main\`.\n${request.url}` };
 	}
 	return request.state === "CLOSED" ? followClosed(job, run, request) : followOpen(job, run, request);
