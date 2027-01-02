@@ -34,7 +34,7 @@ test("what was written is there after the program is killed", (t) => {
 	const program = `
 		import { openMemory } from ${JSON.stringify(MEMORY)};
 		const memory = openMemory(${JSON.stringify(file)});
-		memory.addTicket(302, "name: ticket", "prepare");
+		memory.addTicket(302, "The cursor blinks", "name: ticket", "prepare");
 		memory.startRun(${JSON.stringify(BUILD)});
 		process.kill(process.pid, "SIGKILL");
 	`;
@@ -47,19 +47,22 @@ test("what was written is there after the program is killed", (t) => {
 	assert.equal(memory.runs()[0]?.step, "build");
 });
 
-test("a ticket goes on, to the user and to done, and keeps its flow", (t) => {
+test("a ticket goes on, to the user and to done, and keeps its title and flow", (t) => {
 	const memory = temporaryMemory(t);
-	const flow = "name: ticket";
-	memory.addTicket(302, flow, "prepare");
+	const [title, flow] = ["The cursor blinks", "name: ticket"];
+	memory.addTicket(302, title, flow, "prepare");
 
 	memory.moveTicket(302, "build", 2);
-	memory.giveToUser(302, "a question");
-	const [waiting] = memory.tickets();
-	assert.deepEqual({ ...waiting, since: null }, { number: 302, flow, step: "build", try: 2, state: "user", why: "a question", since: null });
-	assert.ok(waiting?.since);
+	memory.giveToUser(302, "a question", "2027-01-02T10:00:00Z");
+	const ticket = () => ({ ...memory.tickets()[0], since: "" });
+	assert.deepEqual(ticket(), { number: 302, title, flow, step: "build", try: 2, state: "user", why: "a question", placed: "2027-01-02T10:00:00Z", since: "", answer: null });
+
+	assert.equal(memory.letGoOn(302, 3, "Slow."), true);
+	assert.equal(memory.letGoOn(302, 4, ""), false);
+	assert.deepEqual(ticket(), { number: 302, title, flow, step: "build", try: 3, state: "runs", why: null, placed: null, since: "", answer: "Slow." });
 
 	memory.moveTicket(302, "check", 1);
-	assert.deepEqual(memory.tickets(), [{ number: 302, flow, step: "check", try: 1, state: "runs", why: null, since: null }]);
+	assert.deepEqual(ticket(), { number: 302, title, flow, step: "check", try: 1, state: "runs", why: null, placed: null, since: "", answer: null });
 
 	memory.finishTicket(302);
 	assert.equal(memory.tickets()[0]?.state, "done");
@@ -78,6 +81,18 @@ test("the same ticket, step and try is one run", (t) => {
 	assert.deepEqual([run?.starts, run?.main_commit, run?.ended, run?.outcome], [2, "def456", null, null]);
 });
 
+test("how often a run was gone is counted until it has a result", (t) => {
+	const memory = temporaryMemory(t);
+	memory.startRun(BUILD);
+	memory.loseRun(BUILD);
+	memory.startAgain(BUILD);
+	memory.loseRun(BUILD);
+	assert.equal(memory.runs()[0]?.gone, 2);
+	memory.startAgain(BUILD);
+	memory.endRun(BUILD, { outcome: "wait", text: "" });
+	assert.equal(memory.runs()[0]?.gone, 0);
+});
+
 test("a run keeps what the agent used", (t) => {
 	const memory = temporaryMemory(t);
 	memory.startRun(BUILD);
@@ -89,6 +104,7 @@ test("a run keeps what the agent used", (t) => {
 		{
 			...BUILD,
 			starts: 1,
+			gone: 0,
 			started: "",
 			ended: "",
 			outcome: "built",

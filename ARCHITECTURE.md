@@ -15,6 +15,8 @@ Versions are pinned in the root `Cargo.toml`.
 
 `engine/` is not part of the terminal: it is the new engine for tickets, in TypeScript, beside the tools in `.pi/`. `agreement.ts` has the types and paths that all its parts use, with an example. `flow.ts` reads a flow from YAML, with `yq`, and refuses a wrong one. `memory.ts` keeps the tickets and their runs, with what each run cost, in one SQLite file. `node engine/memory.ts [ticket]` shows the runs. `board.ts` reads its tickets from the board and writes under them, with the account and the rules of the tools in `.pi/`.
 
+`node engine/main.ts <flow>` is the engine itself. At each look it takes the results of the runs that ended, reads the board, and then `decide.ts` says for each ticket what happens now, from its own flow, its runs and its place on the board. `main.ts` does that. It writes in the memory before it starts something, so it can be killed at any moment. A lock on `engine.lock` in its folder keeps a second engine out. `status` and `again` are other processes, that only use the memory.
+
 # Overview:
 
 ```
@@ -33,6 +35,10 @@ crates/
     src/lib.rs
 engine/             the new engine for tickets
   agreement.ts      the types and paths of its parts
+  main.ts           the engine: looks, and does what is decided
+  decide.ts         what a ticket does now
+  job.ts            what the program of a new try gets to know
+  status.ts         what the user sees of every ticket
   board.ts          reads its tickets from the board, writes under them
   flow.ts           reads and checks a flow
   memory.ts         SQLite: tickets, runs and their cost
