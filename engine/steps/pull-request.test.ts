@@ -12,7 +12,7 @@ const BRANCH = "ticket/7-the-cursor-blinks";
 
 type Request = { state: string; title: string; body: string; headRefOid: string; url: string };
 type Check = { name: string; bucket: string; link: string };
-type GitHub = { request?: Request; checks: Check[]; asked: string[] };
+type GitHub = { request?: Request; checks: Check[]; asked: string[]; comments: { author: { login: string }; body: string; createdAt: string }[] };
 
 /** A `gh` that keeps one pull request in a file. */
 const PLAYED_GH = `#!/usr/bin/env node
@@ -25,7 +25,9 @@ const after = (name) => args[args.indexOf(name) + 1];
 const what = args.slice(0, 2).join(" ");
 github.asked.push(what);
 if (what === "api user") console.log("AfterTheLastRebuild");
-if (what === "api graphql") console.log(JSON.stringify({ data: { repository: { issue: { projectItems: { nodes: [] } } } } }));
+const issue = { labels: { nodes: [] }, blockedBy: { nodes: [] }, subIssues: { totalCount: 0 }, comments: { nodes: github.comments }, projectItems: { nodes: [] } };
+if (what === "api graphql") console.log(JSON.stringify({ data: { repository: { issue } } }));
+if (args[1].endsWith("/issues/7/comments")) github.comments.push({ author: { login: "AfterTheLastRebuild" }, body: after("-f").slice("body=".length), createdAt: new Date().toISOString() });
 if (what === "pr list") console.log(JSON.stringify(github.request ? [github.request] : []));
 if (what === "pr create") github.request = { state: "OPEN", title: after("--title"), body: after("--body"), url: "https://github.test/pull/1", headRefOid: execFileSync("git", ["rev-parse", after("--head")]).toString().trim() };
 if (what === "pr edit") Object.assign(github.request, { title: after("--title"), body: after("--body") });
@@ -62,7 +64,7 @@ function setUp(context: TestContext) {
 	const file = path.join(home, "github.json");
 	const github = (): GitHub => JSON.parse(fs.readFileSync(file, "utf8"));
 	const play = (news: Partial<GitHub>) => fs.writeFileSync(file, JSON.stringify({ ...github(), ...news }));
-	fs.writeFileSync(file, JSON.stringify({ checks: [], asked: [] }));
+	fs.writeFileSync(file, JSON.stringify({ checks: [], asked: [], comments: [] }));
 
 	let tries = 0;
 	/** A try of the step, which can look more than once. */
@@ -70,7 +72,7 @@ function setUp(context: TestContext) {
 		const run = path.join(home, `pull-request-${++tries}`);
 		fs.mkdirSync(run);
 		const ticket = { number: 7, title: "The cursor blinks" };
-		fs.writeFileSync(jobFile(run), JSON.stringify({ ticket, branch: BRANCH, worktree: tree, runs: [], ...job }));
+		fs.writeFileSync(jobFile(run), JSON.stringify({ ticket, step: "pull-request", try: 1, branch: BRANCH, worktree: tree, runs: [], ...job }));
 		return () => {
 			execFileSync("node", [path.join(repo, "engine/steps/pull-request.ts"), run], { cwd: repo, env });
 			return JSON.parse(fs.readFileSync(resultFile(run), "utf8")) as { outcome: string; text: string };
@@ -180,4 +182,48 @@ test("after the merge the ticket is closed, worktree and branch are gone, and it
 	assert.equal(git(repo, "branch", "--list", BRANCH), "");
 	assert.equal(git(origin, "branch", "--list", BRANCH), "");
 	assert.equal(look().outcome, "merged");
+	assert.deepEqual(github().comments, []);
+});
+
+for (const where of ["in the worktree", "on GitHub"]) {
+	test(`a commit only ${where} that was not merged keeps worktree and branches, and is said once`, (context) => {
+		const { origin, repo, tree, git, commit, play, newTry, github, asked } = setUp(context);
+		const look = newTry();
+		look();
+		commit(tree, "later", "later\n");
+		const later = git(tree, "rev-parse", "HEAD");
+		if (where === "on GitHub") {
+			git(tree, "push", "-q", "origin", BRANCH);
+			git(tree, "reset", "-q", "--hard", "HEAD~1");
+		}
+		play({ request: { ...github().request!, state: "MERGED" } });
+
+		assert.equal(look().outcome, "merged");
+		assert.equal(look().outcome, "merged");
+		assert.equal(asked("issue close"), 2);
+		assert.ok(fs.existsSync(tree));
+		assert.notEqual(git(repo, "branch", "--list", BRANCH), "");
+		assert.equal(git(origin, "rev-parse", BRANCH), where === "on GitHub" ? later : git(tree, "rev-parse", "HEAD~1"));
+		if (where === "in the worktree") assert.equal(git(repo, "rev-parse", BRANCH), later);
+		assert.equal(github().comments.length, 1);
+		assert.ok(github().comments[0].body.includes(`\`${BRANCH}\``));
+		assert.ok(github().comments[0].body.includes("`~/tree`"));
+	});
+}
+
+test("worktree and branches are gone when more was merged than the branch here has", (context) => {
+	const { origin, repo, tree, git, commit, play, newTry, github } = setUp(context);
+	const look = newTry();
+	look();
+	commit(tree, "more", "more\n");
+	git(tree, "push", "-q", "origin", BRANCH);
+	const head = git(tree, "rev-parse", "HEAD");
+	git(tree, "reset", "-q", "--hard", "HEAD~1");
+	play({ request: { ...github().request!, state: "MERGED", headRefOid: head } });
+
+	assert.equal(look().outcome, "merged");
+	assert.ok(!fs.existsSync(tree));
+	assert.equal(git(repo, "branch", "--list", BRANCH), "");
+	assert.equal(git(origin, "branch", "--list", BRANCH), "");
+	assert.deepEqual(github().comments, []);
 });
