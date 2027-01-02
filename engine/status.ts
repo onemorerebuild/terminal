@@ -6,8 +6,8 @@ const indented = (text: string) => text.trim().replaceAll("\n", "\n  ");
 
 function doing({ state, why }: Ticket, run: Run | undefined, note: Note | undefined): string {
 	if (state === "done") return "done";
-	if (state === "user") return `waits for you. ${why}`;
 	if (note) return note.text;
+	if (state === "user") return `waits for you. ${why}`;
 	if (run?.outcome === WAIT) return `looks again. ${run.text}`;
 	return run && !run.ended ? "runs" : "starts at the next look";
 }

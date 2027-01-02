@@ -56,17 +56,21 @@ const given = (name) => args.find((arg) => arg.startsWith(name + "="))?.slice(na
 const github = JSON.parse(fs.readFileSync(home + "/github.json", "utf8"));
 if (github.down) { console.error("no connection"); process.exit(1); }
 const commentsOf = (number) => fs.existsSync(home + "/comments-" + number) ? fs.readFileSync(home + "/comments-" + number, "utf8").trim().split("\\n").map((line) => JSON.parse(line)) : [];
-const issue = (number) => ({ number, title: "Ticket " + number, body: github.body, author: { login: ${JSON.stringify(project.agent)} }, issueType: { name: "Task" }, labels: { nodes: [{ name: "tools" }, { name: "difficulty: Light" }] }, subIssues: { totalCount: 0 }, blockedBy: { nodes: [] }, parent: null, projectItems: { nodes: [] }, comments: { nodes: commentsOf(number) } });
+const issue = (number) => ({ number, title: "Ticket " + number, body: github.cards[number].body ?? github.body, author: { login: ${JSON.stringify(project.agent)} }, issueType: { name: "Task" }, labels: { nodes: [{ name: "tools" }, { name: "difficulty: Light" }] }, subIssues: { totalCount: 0 }, blockedBy: { nodes: [] }, parent: null, projectItems: { nodes: [] }, comments: { nodes: commentsOf(number) } });
 const status = ({ column, since }) => ({ name: column, updatedAt: since });
 const comment = args[1].match(/issues\\/(\\d+)\\/comments/);
 if (comment) {
-	if (github.refusesCommentOn === Number(comment[1])) { console.error("refused"); process.exit(1); }
+	if (github.refusesCommentOn === Number(comment[1]) || github.cards[comment[1]].deleted) { console.error("refused"); process.exit(1); }
 	fs.appendFileSync(home + "/comments-" + comment[1], JSON.stringify({ author: { login: ${JSON.stringify(project.agent)} }, body: given("body"), createdAt: new Date().toISOString() }) + "\\n");
 } else if (given("number")) console.log(JSON.stringify({ data: { repository: { issue: issue(Number(given("number"))) } } }));
 else {
-	const nodes = Object.entries(github.cards).filter(([, card]) => card.column === "Motor" && !card.closed).map(([number, card]) => ({ fieldValueByName: status(card), content: issue(Number(number)) }));
-	const repository = Object.fromEntries([...given("query").matchAll(/t(\\d+): issue/g)].map(([, number]) => ["t" + number, { state: github.cards[number].closed ? "CLOSED" : "OPEN", projectItems: { nodes: [{ project: { number: ${project.board} }, fieldValueByName: status(github.cards[number]) }] } }]));
-	console.log(JSON.stringify({ data: { organization: { projectV2: { field: { options: [{ id: "1", name: "Motor" }] }, items: { nodes, pageInfo: { hasNextPage: false } } } }, repository } }));
+	const nodes = Object.entries(github.cards).filter(([, card]) => card.column === "Motor" && !card.closed && !card.deleted).map(([number, card]) => ({ fieldValueByName: status(card), content: issue(Number(number)) }));
+	const asked = [...given("query").matchAll(/t(\\d+): issue/g)].map(([, number]) => number);
+	const errors = asked.filter((number) => github.cards[number].deleted).map((number) => ({ type: "NOT_FOUND", path: ["repository", "t" + number] }));
+	if (github.forbidden) errors.push({ type: "FORBIDDEN", path: ["repository", "t" + asked[0]] });
+	const repository = Object.fromEntries(asked.map((number) => ["t" + number, github.cards[number].deleted ? null : { state: github.cards[number].closed ? "CLOSED" : "OPEN", projectItems: { nodes: [{ project: { number: ${project.board} }, fieldValueByName: status(github.cards[number]) }] } }]));
+	console.log(JSON.stringify({ data: { organization: { projectV2: { field: { options: [{ id: "1", name: "Motor" }] }, items: { nodes, pageInfo: { hasNextPage: false } } } }, repository }, ...(errors.length && { errors }) }));
+	if (errors.length) { console.error("gh: Could not resolve it."); process.exit(1); }
 }
 `;
 
@@ -78,8 +82,8 @@ echo asked >> "$HOME/asked"
 exec ${execFileSync("which", ["systemd-run"], { encoding: "utf8" }).trim()} "$@"
 `;
 
-type Card = { column: string; since: string; closed?: boolean };
-type GitHub = { cards: Record<number, Card>; body: string; down?: boolean; refusesCommentOn?: number };
+type Card = { column: string; since: string; closed?: boolean; deleted?: boolean; body?: string };
+type GitHub = { cards: Record<number, Card>; body: string; down?: boolean; forbidden?: boolean; refusesCommentOn?: number };
 
 let made = 0;
 
@@ -293,6 +297,43 @@ test("without an answer of GitHub nothing starts, and one ticket that goes wrong
 	play({ down: false, refusesCommentOn: bad });
 	await until(() => command("status").said.includes(": done"));
 	assert.match(command("status").said, new RegExp(`#${bad} first, .*went wrong, and is tried again\\. refused`));
+});
+
+test("a deleted ticket stands still and says so, and the others go on", async (context) => {
+	const { numbers, plan, play, card, startEngine, command, started, go, until, looks } = setUp(context, 3);
+	const [runs, asks, good] = numbers;
+	plan({ [`${runs}-first`]: ["hold on"], [`${asks}-first`]: ["ask"] });
+	card(good, { column: "Next" });
+	startEngine();
+	await until(() => started(runs).length === 1 && command("status").said.includes("waits for you"));
+	card(runs, { deleted: true });
+	card(asks, { deleted: true });
+	card(good, { column: "Motor" });
+	await until(() => started(good).length === 3);
+	go();
+	await until(() => command("status").said.includes(": done"));
+	await looks();
+	for (const number of [runs, asks])
+		assert.match(command("status").said, new RegExp(`#${number} first, try 1, since 20\\S+: waits for nothing, GitHub does not have it any more`));
+	assert.deepEqual([started(runs), started(asks)], [["first-1"], ["first-1"]]);
+
+	play({ forbidden: true });
+	await until(() => command("status").said.includes("GitHub gives no answer, so nothing new starts."));
+});
+
+test("a refused Not built stops no others, and is said once when GitHub takes it again", async (context) => {
+	const { numbers, play, card, startEngine, command, started, comments, until, looks } = setUp(context, 2);
+	const [empty, good] = numbers;
+	card(empty, { body: "" });
+	play({ refusesCommentOn: empty });
+	startEngine();
+	await until(() => started(good).length === 3);
+	assert.match(command("status").said, new RegExp(`#${empty} not started, since \\S+: waits for a repair of the ticket: it has no text.*The comment "Not built" failed\\. refused`));
+	play({ refusesCommentOn: undefined });
+	await until(() => comments(empty).length > 0);
+	await looks();
+	assert.equal(comments(empty).length, 1);
+	assert.doesNotMatch(command("status").said, /failed/);
 });
 
 test("with a wrong flow no new ticket starts, and those that started go on with their own", async (context) => {
