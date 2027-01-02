@@ -34,11 +34,18 @@ export const withStopped = (now: OpenPullRequest, stopped: Check[]): OpenPullReq
 	runAgain: Object.fromEntries(Object.entries(now.runAgain).filter(([name]) => !stopped.some((check) => check.name === name))),
 });
 
+export const hasFailed = ({ bucket }: Check) => bucket === "fail" || bucket === "cancel";
+
+const runIn = (link: string) => link.match(/\/actions\/runs\/(\d+)/)?.[1];
+
+/** Only a check of GitHub Actions can be run again, one of an app can not. */
+export const isOfActions = ({ link }: Check) => runIn(link) !== undefined;
+
 type ChecksAnswer = { state: "checks" | "ready" } | { state: "failed"; failed: string[] } | { state: "run again"; checks: Check[] };
 
 /** Each check that failed is run once more. */
 export function answerOfChecks(checks: Check[], runAgain: RunAgain): ChecksAnswer {
-	const failed = checks.filter(({ bucket }) => bucket === "fail" || bucket === "cancel");
+	const failed = checks.filter(hasFailed);
 	// Just after it opened there are no checks yet, and just after a check is run again GitHub can still give the old one.
 	const isWaiting = !checks.length || checks.some(({ bucket }) => bucket === "pending") || failed.some(({ name, link }) => runAgain[name] === link);
 	if (isWaiting) return { state: "checks" };
@@ -50,7 +57,7 @@ export function answerOfChecks(checks: Check[], runAgain: RunAgain): ChecksAnswe
 /** The runs of GitHub that these checks are part of. */
 export function runsOf(checks: Check[]): number[] {
 	const runs = checks.map(({ name, link }) => {
-		const run = link.match(/\/actions\/runs\/(\d+)/)?.[1];
+		const run = runIn(link);
 		if (!run) throw new Error(`The check "${name}" of the pull request to main failed, and it can not be run again: ${link} is not a run of GitHub.`);
 		return Number(run);
 	});

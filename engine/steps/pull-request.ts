@@ -3,14 +3,22 @@ import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 import { collisions, MAIN } from "../../.pi/extensions/tickets/branches.ts";
-import { changePullRequest, checkAccount, checksOf, closeAsDone, command, fetchOrigin, git, isIn, openPullRequest, type PullRequest, pullRequestOf, root, runAgain, withOrigin } from "../../.pi/extensions/tickets/github.ts";
-import { answerOfChecks, runsOf } from "../../.pi/extensions/tickets/pull-request.ts";
+import { changePullRequest, checkAccount, checksOf, closeAsDone, command, fetchOrigin, git, isIn, openPullRequest, type PullRequest, pullRequestOf, requiredChecksOf, root, runAgain, withOrigin } from "../../.pi/extensions/tickets/github.ts";
+import { type Check, hasFailed, isOfActions, runsOf } from "../../.pi/extensions/tickets/pull-request.ts";
 import { type Job, type Result, WAIT } from "../agreement.ts";
 import { comment } from "../board.ts";
 import { runScript } from "../script.ts";
 
 /** What is done only once in a try, also when a later look still sees what asked for it. */
-type Once = { reopened?: boolean; ranAgain?: Record<string, string> };
+type Once = {
+	reopened?: boolean;
+	/** The link of each check that had failed when the user let the ticket go on, by its name. */
+	failedBefore?: Record<string, string>;
+	/** Runs of GitHub Actions. */
+	ranAgain?: number[];
+	/** What was said when the pull request could be merged. */
+	ready?: string;
+};
 
 const onceFile = (run: string) => path.join(run, "once.json");
 const readOnce = (run: string): Once => (fs.existsSync(onceFile(run)) ? JSON.parse(fs.readFileSync(onceFile(run), "utf8")) : {});
@@ -51,18 +59,55 @@ async function followClosed(job: Job, run: string, { url }: PullRequest): Promis
 	return wait();
 }
 
+const named = (checks: Check[]) => checks.map(({ name }) => `"${name}"`).join(", ");
+
+async function runAgainWhenEnded(run: string, once: Once, checks: Check[], old: Check[]): Promise<void> {
+	// GitHub refuses to run a run again before it ended.
+	const going = runsOf(checks.filter((check) => check.bucket === "pending" && isOfActions(check)));
+	for (const id of runsOf(old)) {
+		if (going.includes(id) || once.ranAgain?.includes(id)) continue;
+		await runAgain(id);
+		once.ranAgain = [...(once.ranAgain ?? []), id];
+		saveOnce(run, once);
+	}
+}
+
 async function followChecks(job: Job, run: string, { url }: PullRequest): Promise<Result> {
 	const once = readOnce(run);
-	const answer = answerOfChecks(await checksOf(job.branch), once.ranAgain ?? {});
-	if (answer.state === "checks") return wait();
-	if (answer.state === "ready") return wait(`The pull request is ready, you can merge it.\n${url}`);
-	if (answer.state === "run again" && job.answer !== undefined && !once.ranAgain) {
-		for (const id of runsOf(answer.checks)) await runAgain(id);
-		saveOnce(run, { ...once, ranAgain: Object.fromEntries(answer.checks.map(({ name, link }) => [name, link])) });
-		return wait();
+	const checks = await checksOf(job.branch);
+	const required = new Set((await requiredChecksOf(job.branch)).map(({ name }) => name));
+	if (job.answer !== undefined && !once.failedBefore) {
+		once.failedBefore = Object.fromEntries(checks.filter(hasFailed).map(({ name, link }) => [name, link]));
+		saveOnce(run, once);
 	}
-	const failed = answer.state === "failed" ? answer.failed : answer.checks.map(({ name }) => name);
-	return { outcome: "failed", text: `These checks of the pull request failed: ${failed.map((name) => `"${name}"`).join(", ")}.\n${url}` };
+	const failedBefore = ({ name, link }: Check) => once.failedBefore?.[name] === link;
+	const old = checks.filter((check) => hasFailed(check) && isOfActions(check) && failedBefore(check));
+	await runAgainWhenEnded(run, once, checks, old);
+	// The old answer of a check that runs again does not count.
+	const running = checks.filter((check) => check.bucket === "pending" || old.includes(check));
+	const failed = checks.filter((check) => hasFailed(check) && !old.includes(check));
+	// The user has seen these, and they can not be run again.
+	const passedOver = failed.filter((check) => failedBefore(check) && !required.has(check.name));
+	const blocking = failed.filter((check) => !passedOver.includes(check));
+	if (blocking.length) {
+		const stuck = job.answer === undefined ? [] : blocking.filter((check) => !isOfActions(check));
+		const why = stuck.length ? `\nGitHub can not run ${named(stuck)} again: only checks of GitHub Actions can be.` : "";
+		return { outcome: "failed", text: `These checks of the pull request failed: ${named(blocking)}.${why}\n${url}` };
+	}
+	// Without a required check that reported, there may be one still to come.
+	if (!required.size || running.some(({ name }) => required.has(name))) return wait();
+	if (!once.ready) {
+		const lines = [
+			"The pull request is ready, you can merge it.",
+			running.length && `Still running, and not required: ${named(running)}.`,
+			passedOver.length && `Failed, and not required: ${named(passedOver)}.`,
+			url,
+		];
+		// Kept, so that the link is said only once when the named checks change.
+		once.ready = lines.filter(Boolean).join("\n");
+		saveOnce(run, once);
+	}
+	return wait(once.ready);
 }
 
 async function followOpen(job: Job, run: string, request: PullRequest): Promise<Result> {

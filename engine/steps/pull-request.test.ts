@@ -11,7 +11,7 @@ const SOURCE = path.resolve(import.meta.dirname, "../..");
 const BRANCH = "ticket/7-the-cursor-blinks";
 
 type Request = { state: string; title: string; body: string; headRefOid: string; url: string };
-type Check = { name: string; bucket: string; link: string };
+type Check = { name: string; bucket: string; link: string; required: boolean };
 type GitHub = { request?: Request; checks: Check[]; asked: string[]; comments: { author: { login: string }; body: string; createdAt: string }[] };
 
 /** A `gh` that keeps one pull request in a file. */
@@ -32,7 +32,14 @@ if (what === "pr list") console.log(JSON.stringify(github.request ? [github.requ
 if (what === "pr create") github.request = { state: "OPEN", title: after("--title"), body: after("--body"), url: "https://github.test/pull/1", headRefOid: execFileSync("git", ["rev-parse", after("--head")]).toString().trim() };
 if (what === "pr edit") Object.assign(github.request, { title: after("--title"), body: after("--body") });
 if (what === "pr reopen") github.request.state = "OPEN";
-if (what === "pr checks") console.log(JSON.stringify(github.checks));
+if (what === "pr checks") {
+	const listed = github.checks.filter((check) => check.required || !args.includes("--required"));
+	if (listed.length || !args.includes("--required")) console.log(JSON.stringify(listed));
+	else {
+		console.error("no required checks reported on the 'ticket' branch");
+		process.exitCode = 1;
+	}
+}
 fs.writeFileSync(file, JSON.stringify(github));
 `;
 
@@ -83,7 +90,9 @@ function setUp(context: TestContext) {
 }
 
 const ran = (agent: string, outcome: string, text: string): PastRun => ({ step: agent, try: 1, agent, outcome, text });
-const check = (bucket: string, run = 1): Check => ({ name: "test", bucket, link: `https://github.test/actions/runs/${run}/job/1` });
+const check = (bucket: string, run = 1): Check => ({ name: "test", bucket, link: `https://github.test/actions/runs/${run}/job/1`, required: true });
+const extra = (bucket: string, run = 9): Check => ({ ...check(bucket, run), name: "extra", required: false });
+const app = (bucket: string, required = false): Check => ({ name: "app", bucket, link: "https://app.test/1", required });
 
 test("ten looks give one pull request, whose text names the review and every repair since it", (context) => {
 	const { github, newTry, asked } = setUp(context);
@@ -102,19 +111,74 @@ test("ten looks give one pull request, whose text names the review and every rep
 	assert.equal(asked("pr edit"), 1);
 });
 
-test("the link comes only when all checks are done and none failed, and it never merges", (context) => {
-	const { play, newTry, github } = setUp(context);
+test("no link while a required check runs or is not there yet, and a failed check is told while another runs", (context) => {
+	const { play, newTry } = setUp(context);
 	const look = newTry();
 	look();
-	for (const checks of [[], [check("pending")], [check("fail"), { ...check("pending"), name: "other" }]]) {
+	for (const checks of [[], [extra("pass")], [check("pending"), extra("pass")]]) {
 		play({ checks });
 		assert.deepEqual(look(), { outcome: "wait", text: "" }, JSON.stringify(checks));
 	}
-	play({ checks: [check("pass")] });
+	for (const checks of [[check("fail"), extra("pending")], [check("pending"), extra("cancel")], [check("pass"), app("fail")]]) {
+		play({ checks });
+		const failed = look();
+		assert.equal(failed.outcome, "failed", JSON.stringify(checks));
+		assert.match(failed.text, new RegExp(`failed: "${checks.find(({ bucket }) => bucket === "fail" || bucket === "cancel")!.name}"\\.`));
+	}
+});
+
+test("the link names what still runs, comes once, and a later failure is told", (context) => {
+	const { play, newTry, github } = setUp(context);
+	const look = newTry();
+	look();
+	play({ checks: [check("pass"), extra("pending")] });
 	const ready = look();
 	assert.equal(ready.outcome, "wait");
-	assert.match(ready.text, /you can merge it.*\n.*pull\/1/);
+	assert.match(ready.text, /you can merge it(.|\n)*"extra"(.|\n)*pull\/1/);
+	play({ checks: [check("pass"), extra("pass")] });
+	// The same text is not said twice under the ticket.
+	assert.deepEqual(look(), ready);
+	play({ checks: [check("pass"), extra("fail")] });
+	assert.equal(look().outcome, "failed");
 	assert.ok(!github().asked.includes("pr merge"));
+});
+
+test("after the user let it go on, a failed app check that is not required is named beside the link", (context) => {
+	const { play, newTry, asked } = setUp(context);
+	newTry()();
+	play({ checks: [check("pass"), app("fail")] });
+	const again = newTry({ answer: "" });
+	const ready = again();
+	assert.equal(ready.outcome, "wait");
+	assert.match(ready.text, /you can merge it(.|\n)*"app"/);
+	assert.equal(asked("run rerun"), 0);
+	// A new failure is not one that the user has seen.
+	play({ checks: [check("pass"), { ...app("fail"), link: "https://app.test/2" }] });
+	assert.equal(again().outcome, "failed");
+});
+
+test("after the user let it go on, a failed required app check is told again, with why", (context) => {
+	const { play, newTry, asked } = setUp(context);
+	newTry()();
+	play({ checks: [app("fail", true), extra("fail", 2)] });
+	const failed = newTry({ answer: "" })();
+	assert.equal(failed.outcome, "failed");
+	assert.match(failed.text, /"app"(.|\n)*can not run "app" again/);
+	assert.equal(asked("run rerun"), 1);
+});
+
+test("a run that still goes is run again only when it ended", (context) => {
+	const { play, newTry, asked } = setUp(context);
+	newTry()();
+	const sibling = { ...extra("pending", 1), name: "sibling" };
+	play({ checks: [check("fail"), sibling] });
+	const again = newTry({ answer: "" });
+	assert.deepEqual(again(), { outcome: "wait", text: "" });
+	assert.equal(asked("run rerun"), 0);
+	play({ checks: [check("fail"), { ...sibling, bucket: "pass" }] });
+	again();
+	again();
+	assert.equal(asked("run rerun"), 1);
 });
 
 test("a failed check is run again once, only after the user let it go on", (context) => {
