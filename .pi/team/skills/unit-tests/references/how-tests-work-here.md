@@ -24,7 +24,7 @@ devenv shell -- node --test --test-name-pattern="refused" .pi/extensions/tickets
 
 Test what the ticket touches. `devenv test` is only run when you are asked to. With a name filter, read the count: a filter that matches nothing is green with `0 passed`.
 
-**A test of the whole way** is `tests/real_terminal`, and every test of the ticket tools that uses `playBoard`. Only one process at a time runs those on this computer: the next one waits for its turn by itself. So the full `rules.test.ts` can stand still for a while. Run only your unit tests with a name filter, and start the full run in the background (`> /tmp/<ticket>.log 2>&1 &`) while you go on.
+**A test of the whole way** is `tests/real_terminal`, `engine/whole-way.test.ts`, and every test of the ticket tools that uses `playBoard`. Only one process at a time runs those on this computer: the next one waits for its turn by itself. So the full `rules.test.ts` can stand still for a while. Run only your unit tests with a name filter, and start the full run in the background (`> /tmp/<ticket>.log 2>&1 &`) while you go on.
 
 No test opens a window on the screen of the user.
 
