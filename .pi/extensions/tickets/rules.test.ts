@@ -3118,10 +3118,12 @@ const triedLines = (board: PlayedBoard) => board.logged("progress.jsonl").split(
 
 /** Makes what runs for a ticket older, instead of waiting for it. */
 function makeOlder(board: PlayedBoard, file: string, minutes: number): void {
-	const all = JSON.parse(board.logged(file));
-	const of = all.running ?? all;
-	of.since -= minutes * MINUTE;
-	board.log(file, JSON.stringify(all));
+	board.holding(file, () => {
+		const all = JSON.parse(board.logged(file));
+		const of = all.running ?? all;
+		of.since -= minutes * MINUTE;
+		board.log(file, JSON.stringify(all));
+	});
 }
 
 describe("the whole way from approved to main", { concurrency: true }, () => {

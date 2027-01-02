@@ -304,7 +304,7 @@ async function playAgent(folder: string, prompt: string): Promise<void> {
 export async function playBoard(folder: string, issues: Played[], columns: Record<number, string>, names: readonly string[], script: Record<string, string[]> = {}) {
 	await (turn ??= takeTurn());
 	const { file, read, write } = inFolder(folder);
-	const { command, isTaken } = await import("./github.ts");
+	const { command, holdingNow, isTaken, replaceFile } = await import("./github.ts");
 	const [repo, home, bin] = ["repo", "home", "bin"].map(file);
 	const logs = path.join(home, ".worktrees/terminal/logs");
 	for (const made of [home, bin, logs]) fs.mkdirSync(made, { recursive: true });
@@ -381,7 +381,9 @@ export async function playBoard(folder: string, issues: Played[], columns: Recor
 	return {
 		/** A script leaves what it knows here: `building`, `chain.log` or the progress of a ticket, `1.json`. */
 		logged: (name: string) => (fs.existsSync(path.join(logs, name)) ? fs.readFileSync(path.join(logs, name), "utf8") : ""),
-		log: (name: string, text: string) => fs.writeFileSync(path.join(logs, name), text),
+		log: (name: string, text: string) => replaceFile(path.join(logs, name), text),
+		/** No script saves the progress of this ticket while `work` runs. */
+		holding: <T>(name: string, work: () => T) => holdingNow(path.join(logs, `${name}.lock`), work),
 		/** Runs the chain until `isThere`, for a wait that does not end. Gives how to stop it. */
 		async runUntil(isThere: () => boolean): Promise<(signal?: NodeJS.Signals) => Promise<unknown>> {
 			const chain = startChain();
