@@ -101,7 +101,9 @@ A second hook, `.pi/extensions/tickets/commit-hook.ts`, refuses a new commit wit
 
 `crates/terminal/tests/real_terminal` runs the real program on an invisible screen with its own clipboard, from start to close, with the keys of `wtype` and a mouse of its own. It draws with the software driver lavapipe, here and in CI, which has no graphics card. After 25 seconds `timeout` ends the screen, and every step that still waits ends with it.
 
-Only one test of the whole way runs at a time on a computer: `real_terminal`, or those of the ticket tools that play the board. Each one locks the file `/tmp/terminal-whole-way.lock` first, and the lock is gone when its process ends. One that hangs is ended after 25 seconds, and the ticket tools after 10 minutes.
+`engine/whole-way.test.ts` lets the real engine bring one ticket from its column to `main`, with `flow.yaml` and real git, and kills the engine twice on the way. GitHub, `pi` and `systemd` are played by the `*-in-test.ts` files beside it, and a look comes sooner than in `flow.yaml`. After 30 seconds at one step it stops, and says at which.
+
+Only one test of the whole way runs at a time on a computer: `real_terminal`, `whole-way.test.ts`, or those of the ticket tools that play the board. Each one locks the file `/tmp/terminal-whole-way.lock` first, and the lock is gone when its process ends. One that hangs is ended after 25 seconds, and the engine and the ticket tools after 10 minutes.
 
 CI tests the push of a `ticket/**` branch, pull requests to `main`, and the merge queue of GitHub. A ticket is pushed as it is merged with `dev`, and after the review that same commit becomes `dev`. So the push of `dev` and of `to-main` starts nothing. A pull request runs no tests when its branch has all of `main` and its commit was green at the push of that same branch.
 
