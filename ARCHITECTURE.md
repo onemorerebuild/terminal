@@ -34,6 +34,8 @@ crates/
 engine/             the new engine for tickets
   agreement.ts      the types and paths of its parts
   memory.ts         SQLite: tickets, runs and their cost
+  script.ts         reads the job of a script and writes its result
+  steps/            one script for each step of the flow that needs no agent
 ```
 
 # Data flow
