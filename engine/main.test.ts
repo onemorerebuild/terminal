@@ -204,7 +204,7 @@ test("a ticket with the user goes on after it is put back, and after an answer, 
 	plan({ [`${number}-second`]: ["ask", "ask", "ask"] });
 	startEngine();
 	await until(() => comments(number).length === 1);
-	assert.match(comments(number)[0], /`second` gave `ask`[\s\S]*said by \d+-second[\s\S]*out of the column `Motor` and back[\s\S]*main\.ts again \d+ "<answer>"/);
+	assert.match(comments(number)[0], /`second` gave `ask`[\s\S]*said by \d+-second[\s\S]*out of the column `Motor` and back[\s\S]*`devenv shell -- node engine\/main\.ts again \d+ "<answer>"`/);
 	await until(() => /second, try 1, since 20\S+: waits for you/.test(command("status").said));
 
 	await pause(1000);

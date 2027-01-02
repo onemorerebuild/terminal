@@ -102,8 +102,8 @@ It takes the tickets in the column `Engine` of the board through `engine/flow.ya
 | What | Command, in the main folder |
 |---|---|
 | Install and start, also after a change of the engine on `main` | `engine/install.sh` |
-| See every ticket | `node engine/main.ts status` |
-| Let a ticket that waits for you go on | drag it out of `Engine` and back, or `node engine/main.ts again <ticket> "<answer>"` |
+| See every ticket | `devenv shell -- node engine/main.ts status` |
+| Let a ticket that waits for you go on | drag it out of `Engine` and back, or `devenv shell -- node engine/main.ts again <ticket> "<answer>"` |
 | See what the engine says | `journalctl --user -u terminal-engine` |
 | Stop it | `systemctl --user disable --now terminal-engine` |
 

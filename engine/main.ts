@@ -82,7 +82,7 @@ async function startAgain(memory: Memory, ticket: Ticket): Promise<void> {
 }
 
 async function giveToUser(memory: Memory, { number, step, try: attempt }: Ticket, why: string, place: Place, column: string): Promise<void> {
-	const goOn = `To let it go on, drag the ticket out of the column \`${column}\` and back, or answer with \`node engine/main.ts again ${number} "<answer>"\`.`;
+	const goOn = `To let it go on, drag the ticket out of the column \`${column}\` and back, or answer with \`devenv shell -- node engine/main.ts again ${number} "<answer>"\`.`;
 	// Said first: after a kill in between it is not said twice, and never forgotten.
 	await board.comment(number, step, attempt, `${why.trim()}\n\n${goOn}`);
 	memory.giveToUser(number, why, placedAt(place));
