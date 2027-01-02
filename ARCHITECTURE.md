@@ -33,6 +33,8 @@ crates/
     src/lib.rs
 engine/             the new engine for tickets
   agreement.ts      the types and paths of its parts
+  steps/            the programs of the script steps
+    ci.ts           pushes the branch and looks what CI says
 ```
 
 # Data flow
