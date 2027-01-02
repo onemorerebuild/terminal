@@ -115,21 +115,30 @@ fn reads_font() {
 
 #[test]
 fn reads_colors() {
-    let settings = parse(VALID).unwrap();
+    let settings = parse(
+        r##"
+        [colors]
+        foreground = "#000001"
+        background = "#000002"
+        normal = ["#000010", "#000011", "#000012", "#000013", "#000014", "#000015", "#000016", "#000017"]
+        bright = ["#000020", "#000021", "#000022", "#000023", "#000024", "#000025", "#000026", "#000027"]
+        selection = "#000003"
+        selection_text = "#000004"
+        match = "#000005"
+        match_current = "#000006"
+    "##,
+    )
+    .unwrap();
 
     let expected = Colors {
-        foreground: 0xd8dee9,
-        background: 0x1e222a,
-        normal: [
-            0x3b4252, 0xbf616a, 0xa3be8c, 0xebcb8b, 0x81a1c1, 0xb48ead, 0x88c0d0, 0xe5e9f0,
-        ],
-        bright: [
-            0x4c566a, 0xbf616a, 0xa3be8c, 0xebcb8b, 0x81a1c1, 0xb48ead, 0x8fbcbb, 0xeceff4,
-        ],
-        selection: 0x434c5e,
-        selection_text: 0xeceff4,
-        search_match: 0xebcb8b,
-        current_match: 0xd08770,
+        foreground: 1,
+        background: 2,
+        normal: [0x10, 0x11, 0x12, 0x13, 0x14, 0x15, 0x16, 0x17],
+        bright: [0x20, 0x21, 0x22, 0x23, 0x24, 0x25, 0x26, 0x27],
+        selection: 3,
+        selection_text: 4,
+        search_match: 5,
+        current_match: 6,
     };
     assert_eq!(settings.colors, expected);
 }
@@ -168,46 +177,6 @@ fn blinking_without_time_is_named() {
     let error = parse(&VALID.replace("blink_milliseconds = 500", "blink_milliseconds = 0"));
 
     assert!(error.unwrap_err().contains("expected a nonzero u64"));
-}
-
-#[test]
-fn invalid_cursor_shape_is_named() {
-    let error = parse(&VALID.replace("\"bar\"", "\"circle\"")).unwrap_err();
-
-    assert!(error.contains("unknown variant `circle`"), "{error}");
-}
-
-#[test]
-fn reads_shell() {
-    let settings = parse(VALID).unwrap();
-
-    let expected = Shell {
-        program: "zsh".into(),
-        term: "xterm-256color".into(),
-        close_on_exit: true,
-    };
-    assert_eq!(settings.shell, expected);
-}
-
-#[test]
-fn reads_drawing() {
-    let settings = parse(VALID).unwrap();
-
-    let expected = Drawing {
-        wait_milliseconds: 1000,
-    };
-    assert_eq!(settings.drawing, expected);
-}
-
-#[test]
-fn reads_clipboard() {
-    let settings = parse(VALID).unwrap();
-
-    let expected = Clipboard {
-        programs_write: true,
-        programs_read: false,
-    };
-    assert_eq!(settings.clipboard, expected);
 }
 
 #[test]

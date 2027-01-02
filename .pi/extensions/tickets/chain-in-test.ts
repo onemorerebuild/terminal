@@ -327,6 +327,8 @@ export async function playBoard(folder: string, issues: Played[], columns: Recor
 	// A test does not wait for what else runs on this computer.
 	tooMuch(100, 100);
 	fs.cpSync(import.meta.dirname, path.join(repo, ".pi/extensions/tickets"), { recursive: true });
+	// The ways that are played count on these, whatever the user has chosen.
+	changeSettings(() => ({ red_before_new_builder: 3, longest_minutes: { build: 45, review: 30, CI: 30, refine: 45 } }));
 	fs.writeFileSync(path.join(repo, ".gitignore"), "TICKET.md\n");
 	const git = (...args: string[]) => command("git", args, repo);
 	await git("init", "-q", "-b", "main");

@@ -4,8 +4,6 @@ A count of 0, an empty list, `None`, "no error": this is also what you get when 
 
 ## Wrong
 
-From `crates/window/src/tests.rs`, what `font_does_not_shrink_to_nothing` does:
-
 ```rust
 // font_size and font_step are both 14
 view.key_down(&press, window, cx); // ctrl--
@@ -16,18 +14,14 @@ This is also true when `ctrl--` does nothing at all. Alone, it can not tell "sto
 
 ## Right
 
-Show first that the same key works, then that it stops. `key` presses it:
+Show first that the same key works, then that it stops. From `crates/window/src/tests.rs`:
 
 ```rust
-let key = |view: &mut TerminalView, window: &mut Window, cx: &mut Context<TerminalView>| {
-    view.key_down(&key_down("ctrl--"), window, cx);
-    view.text.font_size
-};
 view.font_step = px(4.);
-assert_eq!(key(view, window, cx), px(10.));
-assert_eq!(key(view, window, cx), px(6.));
-assert_eq!(key(view, window, cx), px(2.));
-assert_eq!(key(view, window, cx), px(2.));
+for size in [10., 6., 2., 2.] {
+    view.key_down(&key_down("ctrl--"), window, cx);
+    assert_eq!(view.text.font_size, px(size));
+}
 ```
 
 Or run both sides in one loop, as `notification_of_a_program_is_shown_when_allowed` does:
