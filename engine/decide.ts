@@ -3,7 +3,7 @@ import { DONE, type Flow, USER, WAIT } from "./agreement.ts";
 import type { InColumn, Known } from "./board.ts";
 import type { Run, Ticket } from "./memory.ts";
 
-export type Place = InColumn | "out" | "closed";
+export type Place = InColumn | "out" | "closed" | "deleted";
 
 export type Decision =
 	| { do: "nothing"; because?: string }
@@ -14,7 +14,9 @@ export type Decision =
 const NOTHING: Decision = { do: "nothing" };
 
 export function placeOf(number: number, { inColumn, known }: { inColumn: InColumn[]; known: Known[] }): Place {
-	if (known.some((ticket) => ticket.number === number && ticket.closed)) return "closed";
+	const asked = known.find((ticket) => ticket.number === number);
+	if (asked && "deleted" in asked) return "deleted";
+	if (asked?.closed) return "closed";
 	return inColumn.find((ticket) => ticket.number === number) ?? "out";
 }
 
@@ -27,6 +29,7 @@ export const sentBy = (flow: Flow, runs: Run[], step: string) =>
 /** At a regular look a step that gave `wait` looks again. */
 export function decide(ticket: Ticket, flow: Flow, runs: Run[], place: Place, isRegularLook: boolean): Decision {
 	if (ticket.state === "done") return NOTHING;
+	if (place === "deleted") return { do: "nothing", because: whyNotStart(place) };
 	if (ticket.state === "user") return isBack(ticket, place) ? { do: "go on" } : NOTHING;
 	const run = runs.find((run) => run.step === ticket.step && run.try === ticket.try);
 	if (!run) return beforeStart(ticket, flow, runs, place);
@@ -73,6 +76,7 @@ const gave = ({ step, outcome, text }: Run) => `the step \`${step}\` gave \`${ou
 
 /** Gives what a new try waits for. */
 export function whyNotStart(place: Place): string | undefined {
+	if (place === "deleted") return "nothing, GitHub does not have it any more";
 	if (place === "closed") return "nothing, it is closed";
 	if (place === "out") return "you to put it back in the column";
 	if ("refused" in place) return `a repair of the ticket: ${place.refused}`;
