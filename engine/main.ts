@@ -26,14 +26,11 @@ const keyOf = ({ number, step, try: attempt }: Ticket): RunKey => ({ ticket: num
 const flowOf = (ticket: Ticket): Flow => JSON.parse(ticket.flow);
 const running = (memory: Memory) => memory.runs().filter(({ ended }) => ended === null);
 
-/** What a program said says more than that it failed. */
-const reasonOf = (error: unknown) => (error as { stderr?: string }).stderr?.trim() || (error as Error).message;
-
 function readFlowFile(file: string): ReadFlow {
 	try {
 		return readFlow(fs.readFileSync(file, "utf8"));
 	} catch (error) {
-		return { mistakes: [reasonOf(error)] };
+		return { mistakes: [board.reasonOf(error)] };
 	}
 }
 
@@ -44,7 +41,7 @@ async function noted(ticket: number, work: () => Promise<string | undefined>): P
 		text = await work();
 	} catch (error) {
 		console.error(`#${ticket}:`, error);
-		text = `went wrong, and is tried again. ${reasonOf(error)}`;
+		text = `went wrong, and is tried again. ${board.reasonOf(error)}`;
 	}
 	return text ? [{ ticket, since: null, text }] : [];
 }
@@ -137,7 +134,7 @@ async function lookOnce(memory: Memory, read: ReadFlow, column: string | undefin
 		looked = await board.look(column, memory.tickets().filter(({ state }) => state !== "done").map(({ number }) => number));
 	} catch (error) {
 		console.error(error);
-		return [...notes, about(`GitHub gives no answer, so nothing new starts. ${reasonOf(error)}`)];
+		return [...notes, about(`GitHub gives no answer, so nothing new starts. ${board.reasonOf(error)}`)];
 	}
 	if ("flow" in read) notes.push(...addNew(memory, looked.inColumn, read.flow));
 	const followed = await Promise.all(

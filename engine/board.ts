@@ -13,10 +13,22 @@ export type GitHub = {
 	say: (number: number, text: string) => Promise<void>;
 };
 
+/** What a program said says more than that it failed. */
+export const reasonOf = (error: unknown) => (error as { stderr?: string }).stderr?.trim() || (error as Error).message;
+
+const isGoneTicket = ({ type, path }: any) => type === "NOT_FOUND" && /^repository\.t\d+$/.test(path?.join("."));
+
+/** `gh` fails when a ticket that was asked for is gone, and still gives all the rest. */
+function answerWithoutGoneTickets(error: { stdout?: string }): string {
+	const { errors } = error.stdout?.startsWith("{") ? JSON.parse(error.stdout) : { errors: undefined };
+	if (!errors?.every(isGoneTicket)) throw error;
+	return error.stdout!;
+}
+
 const github: GitHub = {
 	query: async (text, values) => {
 		const fields = Object.entries(values).flatMap(([name, value]) => ["-f", `${name}=${value}`]);
-		return JSON.parse(await command("gh", ["api", "graphql", "-f", `query=${text}`, ...fields])).data;
+		return JSON.parse(await command("gh", ["api", "graphql", "-f", `query=${text}`, ...fields]).catch(answerWithoutGoneTickets)).data;
 	},
 	comments: async (number) => (await readTicket(number)).comments,
 	say: (number, text) => say(number, PROFILE, text),
@@ -25,8 +37,8 @@ const github: GitHub = {
 /** `since` is when it was put in the column. `refused` says why it can not be built. */
 export type InColumn = { number: number; since: string } & ({ ticket: Ticket } | { refused: string });
 
-/** `column` is `-` when it is not on the board. */
-export type Known = { number: number; column: string; closed: boolean };
+/** `column` is `-` when it is not on the board. `deleted` says that GitHub does not have it. */
+export type Known = { number: number } & ({ column: string; closed: boolean } | { deleted: true });
 
 const STATUS = `fieldValueByName(name: "Status") { ... on ProjectV2ItemFieldSingleSelectValue { name updatedAt } }`;
 
@@ -56,7 +68,9 @@ async function readBoard(column: string, known: number[], { query }: GitHub) {
 	return { cards, repository: data.repository };
 }
 
-function knownTicket(number: number, { state, projectItems }: any): Known {
+function knownTicket(number: number, issue: any): Known {
+	if (!issue) return { number, deleted: true };
+	const { state, projectItems } = issue;
 	const card = projectItems.nodes.find((item: any) => item.project.number === project.board);
 	return { number, column: card?.fieldValueByName?.name ?? "-", closed: state === "CLOSED" };
 }
@@ -81,6 +95,17 @@ const ticketOf = (issue: any): Ticket => {
 	return { number: issue.number, title: issue.title, text: issue.body, type: issue.issueType?.name ?? "-", label, difficulty: difficulty! };
 };
 
+/** Says under the ticket why it is not built, and gives why. That it could not be said is part of why. */
+async function sayRefused(number: number, why: string, comments: Comment[], github: GitHub): Promise<string> {
+	try {
+		await sayOnce(number, `Not built: ${why}.`, comments, github);
+		return why;
+	} catch (error) {
+		console.error(`#${number}:`, error);
+		return `${why}. The comment "Not built" failed. ${reasonOf(error)}`;
+	}
+}
+
 /** A ticket that can not be built gets a comment with why. */
 export async function look(column: string, known: number[], from = github): Promise<{ inColumn: InColumn[]; known: Known[] }> {
 	const { cards, repository } = await readBoard(column, known, from);
@@ -90,8 +115,7 @@ export async function look(column: string, known: number[], from = github): Prom
 		if (!issue?.number) continue;
 		const placed = { number: issue.number, since: fieldValueByName.updatedAt };
 		const refused = whyRefused(issue);
-		if (refused) await sayOnce(issue.number, `Not built: ${refused}.`, commentsOf(issue), from);
-		inColumn.push(refused ? { ...placed, refused } : { ...placed, ticket: ticketOf(issue) });
+		inColumn.push(refused ? { ...placed, refused: await sayRefused(issue.number, refused, commentsOf(issue), from) } : { ...placed, ticket: ticketOf(issue) });
 	}
 	return { inColumn, known: known.map((number) => knownTicket(number, repository[`t${number}`])) };
 }
