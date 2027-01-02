@@ -1156,6 +1156,40 @@ test("several programs can change the queue at the same time", async (context) =
 	assert.equal(readQueue(file).lastId, 900);
 });
 
+/** Runs each piece of work in a process of its own, with the progress of the tickets in an empty home. */
+async function withProgressOfTickets(context: TestContext, ...works: string[]): Promise<string[]> {
+	const home = fs.mkdtempSync(path.join(os.tmpdir(), "tickets-"));
+	context.after(() => fs.rmSync(home, { recursive: true }));
+	const github = JSON.stringify(path.join(import.meta.dirname, "github.ts"));
+	const run = (work: string) => command("env", [`HOME=${home}`, "node", "--input-type=module", "-e", `import { logs, progressOf, saveProgress } from ${github};\n${work}`]);
+	await run(`saveProgress(1, { last: "x".repeat(10_000) });`);
+	return Promise.all(works.map(run));
+}
+
+test("the progress of a ticket is read whole while it is saved", async (context) => {
+	const save = `for (let count = 0; count < 3000; count++) saveProgress(1, { said: String(count) });`;
+	const read = `for (let count = 0; count < 20_000; count++) if (!progressOf(1).last) throw new Error("It read nothing.");`;
+	await withProgressOfTickets(context, save, read);
+});
+
+test("two programs that save the progress of a ticket do not undo each other", async (context) => {
+	const save = (field: string) => `let lost = 0;
+		for (let count = 0; count < 2000; count++) {
+			saveProgress(1, { ${field}: String(count) });
+			if (progressOf(1).${field} !== String(count)) lost++;
+		}
+		console.log(lost);`;
+	assert.deepEqual(await withProgressOfTickets(context, save("said"), save("question")), ["0", "0"]);
+});
+
+test("a lock that a dead program left does not block the next save", async (context) => {
+	const save = `import * as fs from "node:fs";
+		fs.writeFileSync(\`\${logs}/1.json.lock\`, String(2 ** 30));
+		saveProgress(1, { said: "saved" });
+		console.log(progressOf(1).said);`;
+	assert.deepEqual(await withProgressOfTickets(context, save), ["saved"]);
+});
+
 test("what came after the tickets were read is not solved by them", () => {
 	const queue = queueWith(["test", "new", 2, [1]]);
 	settle(queue, [], () => false, MINUTE);
@@ -2148,6 +2182,28 @@ test("the tests that failed and passed are read from the log", () => {
 	assert.deepEqual(passed, ["lines_wrap", "stops", "a good one"]);
 });
 
+test("a group is only a failed test when none of the tests in it failed", () => {
+	const log = [
+		"▶ outer",
+		"  ▶ inner",
+		"    ✖ one (0.4ms)",
+		"    ✖ two (0.1ms)",
+		"  ✖ inner (0.9ms)",
+		"✖ outer (1.1ms)",
+		"▶ by itself",
+		"  ✔ fine (0.1ms)",
+		"✖ by itself (0.1ms)",
+		"▶ both",
+		"  ✖ three (0.1ms)",
+		"✖ both (0.2ms)",
+		"✖ failing tests:",
+		"✖ three (0.1ms)",
+		// A group that also failed by itself is listed here once more.
+		"✖ both (0.2ms)",
+	];
+	assert.deepEqual(testsIn(log.map((line) => `test\tTest the ticket tools\t2026-01-02T10:00:00.1Z ${line}`).join("\n")).failed, ["one", "two", "by itself", "three"]);
+});
+
 test("the failed tests are found in the log of a run with only the ticket tools", () => {
 	const log = [
 		"##[group]Run node --test .pi/extensions/tickets/rules.test.ts",
@@ -2894,10 +2950,21 @@ describe("the columns of the board while the chain runs", { concurrency: true },
 
 	test("a ticket that goes back once has all its steps under it, in order", async (context) => {
 		const board = await playBoard(newFolder(context), [played(1)], { 1: "Approved" }, STATUSES, { "review-1": ["high"] });
-		await board.run();
-		const comments = board.commentsOf(1);
-		assert.deepEqual([...comments.matchAll(/^\*\*(.+)\*\*$/gm)].map(([, name]) => name), ["Started", "Built", "Reviewed, sent back", "Built", "In dev"]);
-		assert.match(comments, /\*\*Reviewed, sent back\*\*\n\nRead\./);
+		await board.tellingErrors(async () => {
+			await board.run();
+			const comments = board.commentsOf(1);
+			assert.deepEqual([...comments.matchAll(/^\*\*(.+)\*\*$/gm)].map(([, name]) => name), ["Started", "Built", "Reviewed, sent back", "Built", "In dev"]);
+			assert.match(comments, /\*\*Reviewed, sent back\*\*\n\nRead\./);
+		});
+	});
+
+	test("a failure tells the error of a played agent that stopped, also after it was started again", async (context) => {
+		const board = await playBoard(newFolder(context), [played(1)], { 1: "Approved" }, STATUSES, { "review-1": ["throws"] });
+		const failing = board.tellingErrors(async () => {
+			await board.run();
+			assert.fail("one comment too many");
+		});
+		await assert.rejects(failing, /one comment too many\nreview: Error: The played reviewer throws\./);
 	});
 
 	test("a ticket that stops stays in Stopped, and goes on when the user drags it to Approved", async (context) => {
@@ -3062,10 +3129,12 @@ const triedLines = (board: PlayedBoard) => board.logged("progress.jsonl").split(
 
 /** Makes what runs for a ticket older, instead of waiting for it. */
 function makeOlder(board: PlayedBoard, file: string, minutes: number): void {
-	const all = JSON.parse(board.logged(file));
-	const of = all.running ?? all;
-	of.since -= minutes * MINUTE;
-	board.log(file, JSON.stringify(all));
+	board.holding(file, () => {
+		const all = JSON.parse(board.logged(file));
+		const of = all.running ?? all;
+		of.since -= minutes * MINUTE;
+		board.log(file, JSON.stringify(all));
+	});
 }
 
 describe("the whole way from approved to main", { concurrency: true }, () => {

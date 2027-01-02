@@ -294,6 +294,7 @@ async function playAgent(folder: string, prompt: string): Promise<void> {
 	}
 	await hangs(folder, isStartedAgain);
 	if (does === "stops") process.exit(1);
+	if (does === "throws") throw new Error("The played reviewer throws.");
 	fs.appendFileSync(inFolder(folder).file("reviews"), `${number}\n`);
 	const serious = { weight: "high" as const, wrong: "It jumps.", where: "a", seen: "b", should: "c", pitfall: "new" };
 	const result = [{ part: "What works now", text: "It works." }, { part: "To try", text: "None" }, { part: "Not solved", text: "None" }];
@@ -304,7 +305,7 @@ async function playAgent(folder: string, prompt: string): Promise<void> {
 export async function playBoard(folder: string, issues: Played[], columns: Record<number, string>, names: readonly string[], script: Record<string, string[]> = {}) {
 	await (turn ??= takeTurn());
 	const { file, read, write } = inFolder(folder);
-	const { command, isTaken } = await import("./github.ts");
+	const { command, holdingNow, isTaken, replaceFile } = await import("./github.ts");
 	const [repo, home, bin] = ["repo", "home", "bin"].map(file);
 	const logs = path.join(home, ".worktrees/terminal/logs");
 	for (const made of [home, bin, logs]) fs.mkdirSync(made, { recursive: true });
@@ -381,7 +382,9 @@ export async function playBoard(folder: string, issues: Played[], columns: Recor
 	return {
 		/** A script leaves what it knows here: `building`, `chain.log` or the progress of a ticket, `1.json`. */
 		logged: (name: string) => (fs.existsSync(path.join(logs, name)) ? fs.readFileSync(path.join(logs, name), "utf8") : ""),
-		log: (name: string, text: string) => fs.writeFileSync(path.join(logs, name), text),
+		log: (name: string, text: string) => replaceFile(path.join(logs, name), text),
+		/** No script saves the progress of this ticket while `work` runs. */
+		holding: <T>(name: string, work: () => T) => holdingNow(path.join(logs, `${name}.lock`), work),
 		/** Runs the chain until `isThere`, for a wait that does not end. Gives how to stop it. */
 		async runUntil(isThere: () => boolean): Promise<(signal?: NodeJS.Signals) => Promise<unknown>> {
 			const chain = startChain();
@@ -409,6 +412,14 @@ export async function playBoard(folder: string, issues: Played[], columns: Recor
 		/** A chain runs. */
 		isBuilding: isHeld,
 		hangs: () => read("step").endsWith(" hangs"),
+		/** A failure of `work` also has the error of each played agent that stopped. Its log is empty again when it was started again. */
+		async tellingErrors(work: () => Promise<void>): Promise<void> {
+			try {
+				await work();
+			} catch (error) {
+				throw new Error(`${(error as Error).message}\n${read("errors")}`, { cause: error });
+			}
+		},
 		/** One look for what stands still. */
 		look: () => ended("watch.ts"),
 		/** One look at the comments of the user. */
@@ -563,6 +574,7 @@ if (import.meta.main) {
 	else if (program === "gh") console.log(playGitHub(folder, args));
 	else {
 		fs.appendFileSync(inFolder(folder).file("sessions"), `${process.env.TICKET_ROLE} ${args[args.indexOf("--session-id") + 1]}\n`);
+		process.on("uncaughtExceptionMonitor", (error) => fs.appendFileSync(inFolder(folder).file("errors"), `${process.env.TICKET_ROLE}: ${error.stack}\n`));
 		await playAgent(folder, args.at(-1)!);
 	}
 }

@@ -142,6 +142,13 @@ export function isTaken(file: string): boolean {
 	return holder !== undefined && isAlive(holder);
 }
 
+/** A reader gets the old text or the new one, never half of it. Only one process at a time may replace a file. */
+export function replaceFile(file: string, text: string, time?: Date): void {
+	fs.writeFileSync(`${file}.new`, text);
+	if (time) fs.utimesSync(`${file}.new`, time, time);
+	fs.renameSync(`${file}.new`, file);
+}
+
 /** Only one process that is alive can have the file. What a dead one left is only removed, the next try can take it. */
 export function take(file: string): boolean {
 	const holder = holderOf(file);
@@ -154,6 +161,16 @@ export function take(file: string): boolean {
 		return true;
 	} catch {
 		return false;
+	}
+}
+
+/** For work that can not wait for anything else: the whole process stands still until its turn. */
+export function holdingNow<T>(file: string, work: () => T): T {
+	while (!take(file)) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 5);
+	try {
+		return work();
+	} finally {
+		fs.rmSync(file);
 	}
 }
 
@@ -240,10 +257,10 @@ const featureOf = (issue: any) => ({
 });
 
 const DIFFICULTY_LABEL = "difficulty: ";
-const LABEL_NAMES = "labels(first: 20) { nodes { name } }";
+export const LABEL_NAMES = "labels(first: 20) { nodes { name } }";
 
 /** The difficulty is a label too, beside the one that says which part it is. */
-function labelsOf(issue: any): { label: string; difficulty?: string } {
+export function labelsOf(issue: any): { label: string; difficulty?: string } {
 	const names: string[] = issue.labels.nodes.map((label: any) => label.name);
 	return {
 		label: names.find((name) => !name.startsWith(DIFFICULTY_LABEL)) ?? "-",
@@ -613,10 +630,16 @@ export async function stopLeftAgent(number: number): Promise<void> {
 
 export const sessions = ({ build, review }: Progress) => [build, review].filter(Boolean).map((name) => `\`${name}\``).join(" and ");
 
-export function saveProgress(number: number, news: Progress): void {
+function writeProgress(number: number, news: Progress, keepsTime: boolean): void {
 	fs.mkdirSync(logs, { recursive: true });
-	fs.writeFileSync(progressFile(number), JSON.stringify({ ...progressOf(number), ...news }));
+	const file = progressFile(number);
+	holdingNow(`${file}.lock`, () => {
+		const time = keepsTime ? (fs.statSync(file, { throwIfNoEntry: false })?.mtime ?? new Date(0)) : undefined;
+		replaceFile(file, JSON.stringify({ ...progressOf(number), ...news }), time);
+	});
 }
+
+export const saveProgress = (number: number, news: Progress) => writeProgress(number, news, false);
 
 export async function addComment(number: number, step: Step, once?: string, save = saveProgress): Promise<void> {
 	const post = (body: string) => gh("api", `repos/${REPO}/issues/${number}/comments`, "-f", `body=${body}`);
@@ -626,11 +649,7 @@ export async function addComment(number: number, step: Step, once?: string, save
 }
 
 /** The monitor takes the time of the file as the last change of the ticket, after which the user has to be told again. */
-function saveWithoutChange(number: number, news: Progress): void {
-	const before = fs.statSync(progressFile(number), { throwIfNoEntry: false })?.mtime ?? new Date(0);
-	saveProgress(number, news);
-	fs.utimesSync(progressFile(number), before, before);
-}
+const saveWithoutChange = (number: number, news: Progress) => writeProgress(number, news, true);
 
 /** Why a ticket waits for another, written under it once. */
 export const addReason = (number: number, step: Step, once: string) => addComment(number, step, once, saveWithoutChange);

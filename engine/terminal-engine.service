@@ -1,0 +1,11 @@
+[Unit]
+Description=The engine for the tickets of terminal
+
+[Service]
+# install.sh puts the main folder here
+WorkingDirectory=@FOLDER@
+# systemd itself does not look for a program in the PATH of the user
+ExecStart=/usr/bin/env devenv shell -- node engine/main.ts engine/flow.yaml
+
+[Install]
+WantedBy=default.target
