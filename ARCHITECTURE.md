@@ -13,7 +13,7 @@ Versions are pinned in the root `Cargo.toml`.
 
 `pty` and `vt` never depend on `window`.
 
-`engine/` is not part of the terminal: it is the new engine for tickets, in TypeScript, beside the tools in `.pi/`. `agreement.ts` has the types and paths that all its parts use, with an example.
+`engine/` is not part of the terminal: it is the new engine for tickets, in TypeScript, beside the tools in `.pi/`. `agreement.ts` has the types and paths that all its parts use, with an example. `agent.ts` does one step with `pi`, and takes the outcome and the costs from its session.
 
 # Overview:
 
@@ -33,6 +33,9 @@ crates/
     src/lib.rs
 engine/             the new engine for tickets
   agreement.ts      the types and paths of its parts
+  agent.ts          one step with an agent
+  step-done.ts      the tool with which the agent ends it, loaded by pi
+  profiles/         what each kind of agent is told
 ```
 
 # Data flow
