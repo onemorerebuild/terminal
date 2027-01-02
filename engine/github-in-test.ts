@@ -79,7 +79,12 @@ function answer(home: string, args: string[]): unknown {
 		return requests.map((request) => ({ ...request, state: merged ? "MERGED" : "OPEN", headRefOid: merged ?? headOf(request.branch) }));
 	}
 	if (what === "pr create") return github.addRequest({ branch: after("--head"), title: after("--title"), body: after("--body"), url: "https://github.test/pull/8" });
-	if (what === "pr checks") return [{ name: "devenv test", bucket: "pass", link: "https://github.test/actions/runs/2/job/1" }];
+	if (what === "pr checks") {
+		const required = { name: "devenv test", bucket: "pass", link: "https://github.test/actions/runs/2/job/1" };
+		// A check of an app that never ends.
+		const app = { name: "app", bucket: "pending", link: "https://app.test/1" };
+		return args.includes("--required") ? [required] : [required, app];
+	}
 	if (what === "issue close") return github.close();
 	throw new Error(`Not played: gh ${args.join(" ")}`);
 }

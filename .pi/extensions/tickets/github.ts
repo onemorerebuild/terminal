@@ -667,11 +667,15 @@ export async function changePullRequest(branch: string, title: string, body: str
 	await gh("pr", "edit", branch, "-R", REPO, "--title", title, "--body", body);
 }
 
-export const checksOf = (branch: string): Promise<Check[]> =>
-	gh("pr", "checks", branch, "-R", REPO, "--json", "name,bucket,link").then(JSON.parse, (error) => {
-		if (/no checks reported/.test(error.stderr)) return [];
+const listChecks = (branch: string, ...only: "--required"[]): Promise<Check[]> =>
+	gh("pr", "checks", branch, "-R", REPO, ...only, "--json", "name,bucket,link").then(JSON.parse, (error) => {
+		if (/no (required )?checks reported/.test(error.stderr)) return [];
 		throw error;
 	});
+
+export const checksOf = (branch: string) => listChecks(branch);
+/** Only those that have reported, GitHub does not list one that is not there yet. */
+export const requiredChecksOf = (branch: string) => listChecks(branch, "--required");
 
 export type PullRequest = { state: string; headRefOid: string; title: string; body: string; url: string };
 
