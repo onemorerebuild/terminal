@@ -33,6 +33,7 @@ crates/
     src/lib.rs
 engine/             the new engine for tickets
   agreement.ts      the types and paths of its parts
+  units.ts          a run as a `systemd` unit of the user: start, look, stop
 ```
 
 # Data flow
