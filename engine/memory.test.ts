@@ -89,6 +89,9 @@ test("how often a run was gone is counted until it has a result", (t) => {
 	memory.loseRun(BUILD);
 	assert.equal(memory.runs()[0]?.gone, 2);
 	memory.startAgain(BUILD);
+	memory.undoStart(BUILD);
+	assert.deepEqual([memory.runs()[0]?.starts, memory.runs()[0]?.gone], [2, 2]);
+	memory.startAgain(BUILD);
 	memory.endRun(BUILD, { outcome: "wait", text: "" });
 	assert.equal(memory.runs()[0]?.gone, 0);
 });

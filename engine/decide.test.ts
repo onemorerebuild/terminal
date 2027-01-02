@@ -60,11 +60,12 @@ test("only a ticket that is put back after it stopped goes on", () => {
 
 test("out of the column nothing starts, and a closed ticket only looks again when it waited", () => {
 	const wait = [run("build", 1, "wait")];
-	const starts = (place: Place) => [[], [gone(1, 1)], wait, [gone(1, 3)]].map((runs) => choose(ticket(), runs, place).do);
-	assert.deepEqual(starts(inColumn()), ["start", "start again", "start again", "start again"]);
-	assert.deepEqual(starts("out"), ["nothing", "nothing", "nothing", "nothing"]);
-	assert.deepEqual(starts("closed"), ["nothing", "nothing", "start again", "start again"]);
-	assert.deepEqual(starts(refused), ["nothing", "start again", "start again", "start again"]);
+	const notStarted = [gone(0, 0)];
+	const starts = (place: Place) => [[], notStarted, [gone(1, 1)], wait, [gone(1, 3)]].map((runs) => choose(ticket(), runs, place).do);
+	assert.deepEqual(starts(inColumn()), ["start", "start again", "start again", "start again", "start again"]);
+	assert.deepEqual(starts("out"), ["nothing", "nothing", "nothing", "nothing", "nothing"]);
+	assert.deepEqual(starts("closed"), ["nothing", "nothing", "nothing", "start again", "start again"]);
+	assert.deepEqual(starts(refused), ["nothing", "start again", "start again", "start again", "start again"]);
 	assert.equal(choose(ticket(), wait, inColumn(), false).do, "nothing");
 });
 

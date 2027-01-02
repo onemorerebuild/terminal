@@ -123,6 +123,10 @@ export function openMemory(file = memoryFile()) {
 		startAgain(run: Start) {
 			changeRun(run, "starts = starts + 1, main_commit = ?, started = ?, ended = NULL, outcome = NULL, text = NULL", run.main_commit, now());
 		},
+		/** The last start was only asked for, so it does not count. */
+		undoStart(run: RunKey) {
+			changeRun(run, "starts = starts - 1, ended = ?", now());
+		},
 		/** It stopped without a result. */
 		loseRun(run: RunKey) {
 			changeRun(run, "ended = ?, gone = gone + 1", now());

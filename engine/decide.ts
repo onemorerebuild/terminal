@@ -31,7 +31,7 @@ export function decide(ticket: Ticket, flow: Flow, runs: Run[], place: Place, is
 	const run = runs.find((run) => run.step === ticket.step && run.try === ticket.try);
 	if (!run) return beforeStart(ticket, flow, runs, place);
 	if (run.ended === null) return NOTHING;
-	if (run.outcome === null) return afterGone(run, place);
+	if (run.outcome === null) return withoutResult(run, place);
 	if (run.outcome === WAIT) return isRegularLook ? again(run, place) : { do: "nothing", because: whyNotAgain(run, place) };
 	return afterOutcome(run, flow);
 }
@@ -52,8 +52,8 @@ function beforeStart(ticket: Ticket, flow: Flow, runs: Run[], place: Place): Dec
 	return because ? { do: "nothing", because } : { do: "start" };
 }
 
-function afterGone(run: Run, place: Place): Decision {
-	if (run.gone === 1) return again(run, place);
+function withoutResult(run: Run, place: Place): Decision {
+	if (run.gone < 2) return again(run, place);
 	return { do: "give to user", why: `The step \`${run.step}\` stopped twice without a result. What it said is in \`runs/${run.ticket}/${run.step}-${run.try}/log\`, in the folder of the engine.` };
 }
 

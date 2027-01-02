@@ -9,7 +9,7 @@ import * as board from "./board.ts";
 import { decide, nextTry, placedAt, type Place, placeOf, whyNotStart } from "./decide.ts";
 import { readFlow, type ReadFlow } from "./flow.ts";
 import { jobOf } from "./job.ts";
-import { type Memory, type Note, openMemory, type RunKey, type Ticket } from "./memory.ts";
+import { type Memory, type Note, openMemory, type Run, type RunKey, type Ticket } from "./memory.ts";
 import { statusText } from "./status.ts";
 import * as units from "./units.ts";
 
@@ -19,7 +19,8 @@ const USE = `Use: node engine/main.ts <flow>
 const SECONDS_WITHOUT_FLOW = 60;
 const SECONDS_BETWEEN_ENDS = 1;
 
-const unitOf = ({ ticket, step, try: attempt }: RunKey): units.Run => ({ unit: unitName(ticket, step, attempt), folder: runFolder(ticket, step, attempt) });
+const folderOf = ({ ticket, step, try: attempt }: RunKey) => runFolder(ticket, step, attempt);
+const unitOf = (run: Run): units.Run => ({ unit: unitName(run.ticket, run.step, run.try), folder: folderOf(run), start: run.starts });
 const programOf = (step: Step) => ("script" in step ? scriptFile(step.script) : path.join(import.meta.dirname, "agent.ts"));
 const keyOf = ({ number, step, try: attempt }: Ticket): RunKey => ({ ticket: number, step, try: attempt });
 const flowOf = (ticket: Ticket): Flow => JSON.parse(ticket.flow);
@@ -48,30 +49,36 @@ async function noted(ticket: number, work: () => Promise<string | undefined>): P
 	return text ? [{ ticket, since: null, text }] : [];
 }
 
-async function takeResult(memory: Memory, key: RunKey): Promise<undefined> {
-	const now = await units.look(unitOf(key));
-	if (now.state === "gone") memory.loseRun(key);
+async function takeResult(memory: Memory, run: Run): Promise<undefined> {
+	const now = await units.look(unitOf(run));
+	if (now.state === "not started") memory.undoStart(run);
+	if (now.state === "gone") memory.loseRun(run);
 	if (now.state !== "ended") return;
 	const { outcome, text } = now.result;
-	memory.endRun(key, now.result);
-	if (outcome === WAIT && text.trim()) await board.comment(key.ticket, key.step, key.try, text);
+	memory.endRun(run, now.result);
+	if (outcome === WAIT && text.trim()) await board.comment(run.ticket, run.step, run.try, text);
+}
+
+async function startUnit(memory: Memory, ticket: Ticket): Promise<void> {
+	const run = memory.runs(ticket.number).find((run) => run.step === ticket.step && run.try === ticket.try)!;
+	await units.start(unitOf(run), programOf(flowOf(ticket).steps[ticket.step]));
 }
 
 async function startFirst(memory: Memory, ticket: Ticket, now: BoardTicket): Promise<void> {
 	const key = keyOf(ticket);
 	const step = flowOf(ticket).steps[ticket.step];
-	const { folder } = unitOf(key);
-	fs.mkdirSync(folder, { recursive: true });
+	const folder = folderOf(key);
+	units.prepare(folder);
 	fs.writeFileSync(jobFile(folder), JSON.stringify(jobOf(ticket, now, flowOf(ticket), memory.runs(ticket.number))));
-	// Remembered first: after a kill in between it is gone, and never started twice.
+	// Remembered first: after a kill in between it is not started, and its unit is known when it is.
 	memory.startRun({ ...key, main_commit: await git("rev-parse", "HEAD"), ...("agent" in step && { difficulty: now.difficulty }) });
-	await units.start(unitOf(key), programOf(step));
+	await startUnit(memory, ticket);
 }
 
 async function startAgain(memory: Memory, ticket: Ticket): Promise<void> {
 	const key = keyOf(ticket);
 	memory.startAgain({ ...key, main_commit: await git("rev-parse", "HEAD") });
-	await units.start(unitOf(key), programOf(flowOf(ticket).steps[ticket.step]));
+	await startUnit(memory, ticket);
 }
 
 async function giveToUser(memory: Memory, { number, step, try: attempt }: Ticket, why: string, place: Place, column: string): Promise<void> {
@@ -142,8 +149,8 @@ async function lookOnce(memory: Memory, read: ReadFlow, column: string | undefin
 /** Waits until it is time or until a run ends, and gives whether it is time. */
 async function isTime(memory: Memory, next: number): Promise<boolean> {
 	const runs = running(memory).map(unitOf);
-	// The next regular look tells why a run can not be asked.
-	const hasEnded = (run: units.Run) => units.look(run).then(({ state }) => state !== "runs", () => false);
+	// The next regular look starts what is not started, and tells why a run can not be asked.
+	const hasEnded = (run: units.Run) => units.look(run).then(({ state }) => state === "ended" || state === "gone", () => false);
 	while (Date.now() < next) {
 		if ((await Promise.all(runs.map(hasEnded))).includes(true)) return false;
 		await pause(Math.min(SECONDS_BETWEEN_ENDS * 1000, Math.max(0, next - Date.now())));

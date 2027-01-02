@@ -70,6 +70,14 @@ else {
 }
 `;
 
+/** With the file `slow` a run starts a second after it was asked, as on a slow computer, and with `broken` it does not start. */
+const PLAYED_SYSTEMD_RUN = `#!/bin/sh
+echo asked >> "$HOME/asked"
+[ -e "$HOME/slow" ] && sleep 1
+[ -e "$HOME/broken" ] && echo "no bus" >&2 && exit 1
+exec ${execFileSync("which", ["systemd-run"], { encoding: "utf8" }).trim()} "$@"
+`;
+
 type Card = { column: string; since: string; closed?: boolean };
 type GitHub = { cards: Record<number, Card>; body: string; down?: boolean; refusesCommentOn?: number };
 
@@ -84,6 +92,7 @@ function setUp(context: TestContext, tickets = 1) {
 	fs.writeFileSync(path.join(repo, "engine/profiles/someone.md"), "");
 	for (const program of ["steps/played.ts", "agent.ts"]) fs.writeFileSync(path.join(repo, "engine", program), PLAYED_STEP);
 	fs.writeFileSync(path.join(bin, "gh"), PLAYED_GH, { mode: 0o755 });
+	fs.writeFileSync(path.join(bin, "systemd-run"), PLAYED_SYSTEMD_RUN, { mode: 0o755 });
 	const env = { ...process.env, HOME: home, PATH: `${bin}:${process.env.PATH}` };
 	const git = (...args: string[]) => execFileSync("git", ["-c", "user.name=Test", "-c", "user.email=test@example.com", "-c", "commit.gpgsign=false", ...args], { cwd: repo, env });
 	git("init", "-q");
@@ -141,7 +150,7 @@ function setUp(context: TestContext, tickets = 1) {
 		for (const number of numbers) execFileSync("systemctl", ["--user", "stop", `terminal-engine-${number}-*`]);
 		fs.rmSync(folder, { recursive: true, force: true, maxRetries: 5 });
 	});
-	return { numbers, flowFile, home, play, card, plan, startEngine, kill, command, started, comments, jobOf, until, looks, go: () => fs.writeFileSync(path.join(home, "go"), ""), putBack: (number: number) => card(number, { since: new Date(Date.now() + 1000).toISOString() }) };
+	return { numbers, flowFile, home, play, card, plan, startEngine, kill, command, started, comments, jobOf, until, looks, read, go: () => fs.writeFileSync(path.join(home, "go"), ""), putBack: (number: number) => card(number, { since: new Date(Date.now() + 1000).toISOString() }) };
 }
 
 test("killed again and again, every try starts once and everything is said once", async (context) => {
@@ -158,6 +167,36 @@ test("killed again and again, every try starts once and everything is said once"
 	assert.deepEqual(started(one), ["first-1", "second-1", "third-1", "second-2", "third-2"]);
 	assert.deepEqual(started(two), ["first-1", "second-1"]);
 	assert.equal(comments(two).length, 1);
+});
+
+test("killed each time before its run started, a try still starts once and does not count as gone", async (context) => {
+	const { numbers: [number], home, startEngine, kill, command, started, comments, read, until } = setUp(context);
+	fs.writeFileSync(path.join(home, "slow"), "");
+	for (let time = 1; time <= 3; time++) {
+		const engine = startEngine();
+		await until(() => read("asked").length === time);
+		await kill(engine);
+	}
+	fs.rmSync(path.join(home, "slow"));
+	startEngine();
+	await until(() => command("status").said.includes(": done") || comments(number).length > 0);
+	assert.deepEqual(comments(number), []);
+	await pause(1500);
+	assert.deepEqual(started(number), ["first-1", "second-1", "third-1"]);
+});
+
+test("a run that systemd does not start is asked once each look, until it starts", async (context) => {
+	const { numbers: [number], home, flowFile, startEngine, command, started, comments, read, until } = setUp(context);
+	fs.writeFileSync(flowFile, FLOW.replace("0.3", "2"));
+	fs.writeFileSync(path.join(home, "broken"), "");
+	startEngine();
+	await until(() => read("asked").length === 1 && command("status").said.includes("went wrong, and is tried again. no bus"));
+	await pause(1000);
+	assert.equal(read("asked").length, 1);
+	await until(() => read("asked").length === 3);
+	fs.rmSync(path.join(home, "broken"));
+	await until(() => command("status").said.includes(": done"));
+	assert.deepEqual([started(number), comments(number)], [["first-1", "second-1", "third-1"], []]);
 });
 
 test("a ticket with the user goes on after it is put back, and after an answer, one try each time", async (context) => {
